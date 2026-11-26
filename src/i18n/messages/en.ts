@@ -473,7 +473,6 @@ const en = {
     clearIssueFilters: 'Clear filters',
     assigneeFilterHint:
       'Tasks need a system assignee ID; imported issues count if the display name exactly matches the user’s username (case-insensitive).',
-    filterBadge: 'Filters · {n}',
     filterButtonAriaActive: 'Filter ({n} active)',
     orderAscTitle: 'Ascending: older, smaller, A→Z',
     orderDescTitle: 'Descending: newer, larger, Z→A',

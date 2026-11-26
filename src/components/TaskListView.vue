@@ -927,7 +927,7 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
             />
             <div class="task-row-content">
               <span class="task-row-title-cluster">
-                <span class="task-row-title">{{ rowTitle(row) }}</span>
+                <span class="task-row-title" :title="rowTitle(row)">{{ rowTitle(row) }}</span>
                 <Loader2 v-if="props.openingTaskId === row.task.id" class="task-row-opening-spinner" :size="14" aria-label="正在打开任务" />
                 <button
                   type="button"
@@ -981,6 +981,7 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
                     v-for="lab in sortedTaskLabelsForList(row.task.labels)"
                     :key="lab.id"
                     class="task-row-label-pill"
+                    :title="lab.name"
                   >
                     <span
                       class="task-row-label-dot"
@@ -1095,6 +1096,7 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
 <style scoped>
 /* 任务列表区：统一表面、弱化分割与选中色块，减少干扰 */
 .list-view {
+  container: task-list / inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -1108,6 +1110,8 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   --task-row-meta-leading-gap: 3px;
   /** 任务编号列固定宽度，确保后续状态列在纵向列表中对齐 */
   --task-row-key-column-width: 148px;
+  --task-row-date-column-width: 88px;
+  --task-row-progress-column-width: 100px;
 }
 
 .list-view-scroll {
@@ -1518,8 +1522,8 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   font-weight: var(--font-weight-medium);
   color: var(--color-text-secondary);
   background: var(--color-bg-base);
-  border: 1px solid #e6e8eb;
-  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
   line-height: 1.2;
   white-space: nowrap;
 }
@@ -1566,12 +1570,43 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   width: 30px;
 }
 .task-meta-slot-date {
-  min-width: 88px;
-  width: 88px;
+  min-width: var(--task-row-date-column-width);
+  width: var(--task-row-date-column-width);
 }
 
 .task-meta-slot-progress {
-  min-width: 100px;
+  min-width: var(--task-row-progress-column-width);
+}
+
+@container task-list (max-width: 1000px) {
+  .task-row {
+    --task-row-key-column-width: 118px;
+    --task-row-date-column-width: 74px;
+    --task-row-progress-column-width: 75px;
+    --task-row-progress-track-width: 32px;
+    gap: 6px;
+    padding-inline-end: 8px;
+  }
+
+  .task-row-trailing {
+    column-gap: 8px;
+  }
+
+  .task-row-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .task-row-label-cluster {
+    max-width: min(144px, 26%);
+  }
+
+  .task-row-label-pill {
+    max-width: 100%;
+  }
 }
 
 .task-meta-with-icon {

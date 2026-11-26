@@ -131,7 +131,7 @@ onUnmounted(() => {
   min-width: 0;
 }
 .task-progress-track {
-  width: 52px;
+  width: var(--task-row-progress-track-width, 52px);
   height: 5px;
   border-radius: 999px;
   background: var(--color-bg-muted);

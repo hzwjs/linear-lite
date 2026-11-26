@@ -705,11 +705,12 @@ onUnmounted(() => {
   flex-direction: column;
   background: var(--color-bg-base);
 }
-/* 固定泳道宽度，列数超出视口时横向滚动 */
+/* 紧凑工作区给三列留出完整宽度，更多列沿用横向滚动。 */
 .board-columns {
-  --board-column-width: 300px;
+  container-type: inline-size;
+  --board-column-gap: 12px;
   display: flex;
-  gap: 12px;
+  gap: var(--board-column-gap);
   height: 100%;
   padding: 4px 0 0;
   overflow-x: auto;
@@ -718,6 +719,7 @@ onUnmounted(() => {
   scrollbar-width: thin;
 }
 .column {
+  --board-column-width: clamp(250px, calc((100cqw - var(--board-column-gap) * 2) / 3), 300px);
   flex: 0 0 var(--board-column-width);
   width: var(--board-column-width);
   display: flex;

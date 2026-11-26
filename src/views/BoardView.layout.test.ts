@@ -27,9 +27,11 @@ describe('BoardView toolbar layout', () => {
   })
 
   it('reserves space for the active filter badge instead of letting it overflow into view tabs', () => {
-    expect(boardViewSource).toMatch(
-      /\.toolbar-options \.command-btn-filter\.has-active-filters\s*\{[\s\S]*?width:\s*auto;[\s\S]*?padding-inline:\s*8px;/
-    )
+    const optionsLayout = boardViewSource.match(/\.toolbar-options\s*\{([^}]+)\}/)?.[1]
+    const commandStyle = boardViewSource.match(/\.command-btn\s*\{([^}]+)\}/)?.[1]
+    expect(optionsLayout).toContain('display: flex')
+    expect(commandStyle).toContain('flex-shrink: 0')
+    expect(commandStyle).not.toMatch(/^\s*(?:inline-)?width:/m)
   })
 
   it('opens the task workspace before detail-only preloading can block it', () => {

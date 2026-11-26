@@ -116,6 +116,7 @@ describe('BoardView display controls', () => {
     todo.click()
     await nextTick()
     expect(taskStore.filterStatusList).toEqual(['todo'])
+    expect(filter.querySelector('.filter-active-badge')?.textContent?.trim()).toBe('1')
     expect(todo.getAttribute('aria-pressed')).toBe('true')
     todo.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     await nextTick()

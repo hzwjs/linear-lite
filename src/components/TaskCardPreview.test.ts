@@ -49,7 +49,7 @@ describe('TaskCardPreview', () => {
     app.unmount()
   })
 
-  it('等待 400 毫秒后读取详情，滚动时关闭', async () => {
+  it('等待 400 毫秒后读取详情，预览内可滚动，滚动看板时关闭', async () => {
     vi.useFakeTimers()
     const get = vi.spyOn(taskApi, 'get').mockResolvedValue(task)
     const host = document.createElement('div')
@@ -64,6 +64,9 @@ describe('TaskCardPreview', () => {
     await nextTick()
     expect(get).toHaveBeenCalledWith('ENG-1')
     expect(document.querySelector('.task-preview')?.textContent).toContain('详情内容')
+    document.querySelector('.preview-description')!.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(document.querySelector('.task-preview')).not.toBeNull()
     window.dispatchEvent(new Event('scroll'))
     await nextTick()
     expect(document.querySelector('.task-preview')).toBeNull()

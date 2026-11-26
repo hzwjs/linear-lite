@@ -561,7 +561,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
             <Filter class="icon-14" />
             <span class="command-label">{{ t('common.filter') }}</span>
             <span v-if="activeFilterCount > 0" class="filter-active-badge" aria-hidden="true">
-              {{ t('boardView.filterBadge', { n: activeFilterCount }) }}
+              {{ activeFilterCount }}
             </span>
           </button>
           <div
@@ -741,13 +741,13 @@ function onClickOutsideDisplay(event: MouseEvent) {
         :loading="store.isLoading"
         @select="store.filterStatusList = $event == null ? [] : [$event]"
       />
-      <div v-if="hasActiveFilters" class="filter-bar">
+      <div v-if="hasActiveFilters" class="filter-bar" role="group" :aria-label="t('boardView.activeFilterChipsAria')">
         <div class="filter-bar-conditions">
           <div v-if="store.searchQuery.trim()" class="filter-condition">
             <TypeIcon class="filter-condition-icon" />
             <span class="filter-condition-dim">{{ t('common.title') }}</span>
             <span class="filter-condition-op">{{ t('boardView.filterOp.contains') }}</span>
-            <span class="filter-condition-value">{{ store.searchQuery.trim() }}</span>
+            <span class="filter-condition-value" :title="store.searchQuery.trim()">{{ store.searchQuery.trim() }}</span>
             <button
               type="button"
               class="filter-condition-remove"
@@ -779,7 +779,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
             <UserIcon class="filter-condition-icon" />
             <span class="filter-condition-dim">{{ t('common.assignee') }}</span>
             <span class="filter-condition-op">{{ t('boardView.filterOp.includeAnyOf') }}</span>
-            <span class="filter-condition-value">{{ assigneeFilterLabel }}</span>
+            <span class="filter-condition-value" :title="assigneeFilterLabel">{{ assigneeFilterLabel }}</span>
             <button type="button" class="filter-condition-remove" :aria-label="t('boardView.removeFilter', { field: t('common.assignee') })" @click="clearAssigneeFilter">
               <X class="icon-12" />
             </button>
@@ -839,6 +839,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
 }
 /* 顶部工具栏：所有视图保持与列表态一致的单行布局。 */
 .board-toolbar {
+  --board-toolbar-control-height: 30px;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
@@ -895,8 +896,8 @@ function onClickOutsideDisplay(event: MouseEvent) {
   background: var(--color-accent);
   color: var(--color-text-on-accent);
   padding: 4px 10px;
-  min-height: 26px;
-  border-radius: var(--radius-sm);
+  min-height: var(--board-toolbar-control-height);
+  border-radius: var(--radius-lg);
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
   transition: background var(--transition-fast);
@@ -917,7 +918,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
 }
 .scope-tab {
   padding: 5px 12px;
-  min-height: 30px;
+  min-height: var(--board-toolbar-control-height);
   font-size: var(--font-size-caption);
   color: var(--color-text-muted);
   background: transparent;
@@ -952,33 +953,33 @@ function onClickOutsideDisplay(event: MouseEvent) {
 
 .status-filter-row {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   min-width: 0;
   border-bottom: 1px solid var(--color-border-subtle);
 }
 .status-filter-row :deep(.status-navigation) {
-  flex: 0 1 auto;
   min-width: 0;
   border-bottom: 0;
 }
 .filter-bar {
   display: flex;
-  flex: 0 1 auto;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding-right: 20px;
+  min-height: 40px;
+  padding: 4px 20px;
 }
-.filter-bar:first-child {
-  min-height: 44px;
-  padding-left: 20px;
+.status-filter-row :deep(.status-navigation) + .filter-bar {
+  border-top: 1px solid var(--color-border-subtle);
 }
 .filter-bar-conditions {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
+  padding-block: 2px;
   overflow-x: auto;
+  scrollbar-width: thin;
 }
 .filter-condition {
   display: inline-flex;
@@ -1007,6 +1008,9 @@ function onClickOutsideDisplay(event: MouseEvent) {
   font-size: 11px;
 }
 .filter-condition-value {
+  max-inline-size: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--color-accent-text);
   font-weight: var(--font-weight-medium);
 }
@@ -1025,8 +1029,9 @@ function onClickOutsideDisplay(event: MouseEvent) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
   margin-left: 2px;
   padding: 0;
   border: none;
@@ -1047,6 +1052,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
   justify-content: center;
   width: 24px;
   height: 24px;
+  min-height: 24px;
   padding: 0;
   border: 1px dashed var(--color-border-subtle);
   background: transparent;
@@ -1125,15 +1131,15 @@ function onClickOutsideDisplay(event: MouseEvent) {
 .command-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex-shrink: 0;
   white-space: nowrap;
-  padding: 5px 8px;
-  min-height: 30px;
-  border-radius: 6px;
+  padding: 5px 9px;
+  min-height: var(--board-toolbar-control-height);
+  border-radius: var(--radius-lg);
   border: none;
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   font-size: var(--font-size-caption);
   cursor: pointer;
   transition: background var(--transition-fast), color var(--transition-fast);
@@ -1247,14 +1253,16 @@ function onClickOutsideDisplay(event: MouseEvent) {
   background: var(--color-accent-muted);
 }
 .filter-active-badge {
-  margin-left: 4px;
-  padding: 0 6px;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--color-accent);
-  background: var(--color-accent-muted);
-  border-radius: 999px;
+  min-inline-size: 17px;
+  padding: 1px 4px;
+  color: var(--color-text-on-accent);
+  background: var(--color-accent);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
   line-height: 1.4;
+  text-align: center;
 }
 .order-dir-btn {
   display: inline-flex;
@@ -1402,8 +1410,8 @@ function onClickOutsideDisplay(event: MouseEvent) {
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 .toggle-btn {
-  padding: var(--control-padding-y) var(--control-padding-x);
-  min-height: var(--input-min-height);
+  padding: var(--control-padding-y) 10px;
+  min-height: calc(var(--board-toolbar-control-height) - 2px);
   font-size: var(--font-size-caption);
   background: transparent;
   color: var(--color-text-secondary);
@@ -1419,30 +1427,6 @@ function onClickOutsideDisplay(event: MouseEvent) {
   background: var(--color-accent-muted);
   color: var(--color-accent-text);
   font-weight: var(--font-weight-semibold);
-}
-@media (min-width: 900px) {
-  .toolbar-options .command-btn {
-    width: 30px;
-    justify-content: center;
-    padding-inline: 0;
-  }
-  .toolbar-options .command-btn-filter.has-active-filters {
-    width: auto;
-    min-width: 30px;
-    justify-content: flex-start;
-    padding-inline: 8px;
-  }
-  .toolbar-options .command-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
 }
 .list-wrap {
   flex: 1;
@@ -1564,7 +1548,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
   background: var(--color-bg-hover);
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1099px) {
   .board-toolbar,
   .board-toolbar--single-row {
     grid-template-columns: minmax(0, 1fr);

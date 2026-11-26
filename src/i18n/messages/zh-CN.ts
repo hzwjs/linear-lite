@@ -473,7 +473,6 @@ const zhCN = {
     clearIssueFilters: '清除筛选条件',
     assigneeFilterHint:
       '仅系统用户的任务有负责人 ID；导入时填写与用户名完全一致的展示名也会被归入该用户。',
-    filterBadge: '筛选 · {n}',
     filterButtonAriaActive: '筛选（{n} 项条件生效）',
     orderAscTitle: '升序：较早、较小、A→Z',
     orderDescTitle: '降序：较晚、较大、Z→A',

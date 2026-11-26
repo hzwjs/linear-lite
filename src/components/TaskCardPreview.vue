@@ -15,14 +15,15 @@ const { t } = useI18n()
 const trigger = ref<HTMLElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
 const detail = ref<Task | null>(null)
-const position = ref({ left: 0, top: 0 })
+const position = ref({ left: 0, top: 0, width: 0 })
 let openTimer: ReturnType<typeof setTimeout> | undefined
 let closeTimer: ReturnType<typeof setTimeout> | undefined
 let requestId = 0
 const OPEN_DELAY = 400
 const CLOSE_DELAY = 150
 const VIEWPORT_MARGIN = 8
-const PANEL_WIDTH = 340
+const PANEL_GAP = 6
+const PANEL_WIDTH = 320
 
 const description = computed(() => {
   if (!detail.value?.description) return ''
@@ -34,7 +35,7 @@ function close() {
   clearTimeout(closeTimer)
   requestId++
   detail.value = null
-  window.removeEventListener('scroll', close, true)
+  window.removeEventListener('scroll', onScroll, true)
   window.removeEventListener('resize', close)
   window.removeEventListener('dragstart', close)
   window.removeEventListener('keydown', onKeydown)
@@ -56,7 +57,7 @@ function enter() {
   if (detail.value) return
   window.dispatchEvent(new Event('task-preview-enter'))
   window.addEventListener('task-preview-enter', close)
-  window.addEventListener('scroll', close, true)
+  window.addEventListener('scroll', onScroll, true)
   window.addEventListener('resize', close)
   window.addEventListener('dragstart', close)
   window.addEventListener('keydown', onKeydown)
@@ -67,9 +68,11 @@ function enter() {
       const task = await taskApi.get(props.task.id)
       if (id !== requestId || !trigger.value) return
       const rect = trigger.value.getBoundingClientRect()
-      const left = rect.right + PANEL_WIDTH <= window.innerWidth - VIEWPORT_MARGIN
-        ? rect.right : Math.max(VIEWPORT_MARGIN, rect.left - PANEL_WIDTH)
-      position.value = { left, top: rect.top }
+      const width = Math.min(PANEL_WIDTH, window.innerWidth - VIEWPORT_MARGIN * 2)
+      const preferredLeft = rect.right + PANEL_GAP + width <= window.innerWidth - VIEWPORT_MARGIN
+        ? rect.right + PANEL_GAP : rect.left - width - PANEL_GAP
+      const left = Math.max(VIEWPORT_MARGIN, Math.min(preferredLeft, window.innerWidth - width - VIEWPORT_MARGIN))
+      position.value = { left, top: rect.top, width }
       detail.value = task
       await nextTick()
       if (panel.value) {
@@ -79,6 +82,11 @@ function enter() {
       // 详情加载失败时保留卡片的点击入口。
     }
   }, OPEN_DELAY)
+}
+
+function onScroll(event: Event) {
+  if (event.target instanceof Node && panel.value?.contains(event.target)) return
+  close()
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -97,7 +105,7 @@ onBeforeUnmount(close)
       v-if="detail"
       ref="panel"
       class="task-preview"
-      :style="{ left: `${position.left}px`, top: `${position.top}px` }"
+      :style="{ left: `${position.left}px`, top: `${position.top}px`, width: `${position.width}px` }"
       @mouseenter="keepOpen"
       @mouseleave="scheduleClose"
     >
@@ -126,10 +134,9 @@ onBeforeUnmount(close)
   position: fixed;
   z-index: 1000;
   box-sizing: border-box;
-  width: min(340px, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
   overflow: auto;
-  padding: 16px;
+  padding: 14px;
   background: var(--color-bg-base);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -137,14 +144,39 @@ onBeforeUnmount(close)
   color: var(--color-text-primary);
 }
 .preview-id { color: var(--color-text-muted); font-size: var(--font-size-xs); }
-.preview-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-.preview-title { font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
-.preview-fields { display: grid; gap: 4px; margin-top: 8px; font-size: var(--font-size-xs); }
+.preview-heading { display: grid; gap: 4px; }
+.preview-title {
+  font-size: var(--font-size-subhead);
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+.preview-fields { display: grid; gap: 4px; margin-top: 8px; font-size: var(--font-size-caption); }
 .preview-field-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .preview-label { color: var(--color-text-muted); }
 .preview-status { display: inline-flex; align-items: center; gap: 5px; }
-.preview-description { max-height: 120px; overflow: hidden; overflow-wrap: anywhere; margin-top: 8px; color: var(--color-text-secondary); font-size: var(--font-size-xs); }
-.preview-description :deep(p), .preview-description :deep(ul), .preview-description :deep(ol) { margin: 0 0 4px; }
+.preview-description {
+  max-block-size: min(150px, 28vh);
+  margin-block-start: 10px;
+  padding: 9px 5px 0 0;
+  border-block-start: 1px solid var(--color-border-subtle);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: 1.5;
+}
+.preview-description :deep(h1),
+.preview-description :deep(h2),
+.preview-description :deep(h3) {
+  margin: 0 0 4px;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-body);
+}
+.preview-description :deep(p),
+.preview-description :deep(ul),
+.preview-description :deep(ol) { margin: 0 0 6px; }
 .preview-description :deep(ul), .preview-description :deep(ol) { padding-left: 20px; }
 .preview-description :deep(ul) { list-style: disc; }
 .preview-description :deep(ol) { list-style: decimal; }
