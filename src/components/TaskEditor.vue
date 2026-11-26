@@ -62,6 +62,7 @@ import CustomDatePicker from './ui/CustomDatePicker.vue'
 import AssigneeSelect from './ui/AssigneeSelect.vue'
 import TaskLabelCombobox from './TaskLabelCombobox.vue'
 import type { CustomSelectOption } from './ui/CustomSelect.vue'
+import TaskStatusIcon from './TaskStatusIcon.vue'
 import {
   PriorityUrgentIcon,
   PriorityHighIcon,
@@ -1838,7 +1839,11 @@ async function toggleDescriptionFullscreen() {
                     search-shortcut-badge="S"
                     :aria-label="t('common.status')"
                     trigger-class="prop-trigger prop-trigger--linear"
-                  />
+                  >
+                    <template #icon="{ option, size }">
+                      <TaskStatusIcon :status="option.value as Status" :size="size" />
+                    </template>
+                  </CustomSelect>
                 </div>
                 <div class="prop-item prop-item--priority">
                   <CustomSelect
@@ -2133,7 +2138,11 @@ async function toggleDescriptionFullscreen() {
                     search-shortcut-badge="S"
                     :aria-label="t('common.status')"
                     trigger-class="linear-inline-status-trigger"
-                  />
+                  >
+                    <template #icon="{ option, size }">
+                      <TaskStatusIcon :status="option.value as Status" :size="size" />
+                    </template>
+                  </CustomSelect>
                   <input
                     ref="subIssueTitleInputRef"
                     v-model="subIssueFormTitle"
@@ -2297,7 +2306,11 @@ async function toggleDescriptionFullscreen() {
                 search-shortcut-badge="S"
                 :aria-label="t('common.status')"
                 trigger-class="prop-trigger prop-trigger--linear"
-              />
+              >
+                <template #icon="{ option, size }">
+                  <TaskStatusIcon :status="option.value as Status" :size="size" />
+                </template>
+              </CustomSelect>
             </div>
             <div class="prop-row prop-row--inline">
               <CustomSelect
@@ -2330,7 +2343,7 @@ async function toggleDescriptionFullscreen() {
               <CustomDatePicker
                 id="task-planned-start-sidebar"
                 v-model="formPlannedStartDate"
-                :placeholder="t('common.plannedStartDate')"
+                placeholder="—"
                 :aria-label="t('common.plannedStartDate')"
                 trigger-class="prop-trigger prop-trigger--linear"
               />
@@ -2340,7 +2353,7 @@ async function toggleDescriptionFullscreen() {
               <CustomDatePicker
                 id="task-due-sidebar"
                 v-model="formDueDate"
-                :placeholder="t('common.dueDate')"
+                placeholder="—"
                 :aria-label="t('common.dueDate')"
                 :trigger-class="`prop-trigger prop-trigger--linear ${taskDueDateToneClass}`"
               />
@@ -3997,12 +4010,21 @@ async function toggleDescriptionFullscreen() {
   font-weight: var(--font-weight-medium);
 }
 .editor-props :deep(.prop-trigger .trigger-chevron) {
-  opacity: 0;
+  opacity: 0.7;
   transition: opacity var(--transition-fast);
 }
 .editor-props :deep(.prop-trigger:hover .trigger-chevron),
-.editor-props :deep(.prop-trigger:focus-visible .trigger-chevron) {
+.editor-props :deep(.prop-trigger:focus-visible .trigger-chevron),
+.editor-props :deep(.prop-trigger[aria-expanded='true'] .trigger-chevron) {
   opacity: 1;
+}
+.editor-props :deep(.prop-trigger[aria-expanded='true']) {
+  background: var(--color-accent-muted);
+  color: var(--color-accent-text);
+}
+.editor-props :deep(.prop-trigger:focus-visible) {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
 }
 .prop-row--readonly .read-only-value {
   margin-left: auto;

@@ -12,6 +12,7 @@ declare module 'frappe-gantt' {
 
   export interface FrappeGanttOptions {
     view_mode?: string
+    language?: string
     infinite_padding?: boolean
     scroll_to?: 'start' | 'end' | 'today' | string | Date | null
     today_button?: boolean
@@ -28,6 +29,7 @@ declare module 'frappe-gantt' {
     )
 
     refresh(tasks: FrappeGanttTask[]): void
+    update_options(options: FrappeGanttOptions): void
     scroll_current(): void
     clear(): void
   }

@@ -130,4 +130,22 @@ describe('新建任务面板的默认负责人', () => {
 
     expect(created[0]).toMatchObject({ assigneeKey: null })
   })
+
+  it('创建失败时保留标题并展示错误，重试时提交原有输入', async () => {
+    const { created } = await mountComposer()
+    const createTask = vi.mocked(useTaskStore().createTask)
+    createTask.mockRejectedValueOnce(new Error('网络不可用'))
+
+    await submit('待重试任务')
+
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toBe('网络不可用')
+    expect(document.body.querySelector<HTMLInputElement>('.composer-title-input')?.value).toBe('待重试任务')
+
+    document.body.querySelector<HTMLButtonElement>('.composer-submit')!.click()
+    await nextTick()
+    await nextTick()
+
+    expect(document.body.querySelector('[role="alert"]')).toBeNull()
+    expect(created[0]).toMatchObject({ title: '待重试任务' })
+  })
 })

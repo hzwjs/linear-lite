@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { TaskListScope, TaskSnapshotPageResponse } from '../../types/analytics'
+import type { Status } from '../../types/domain'
+import TaskStatusIcon from '../TaskStatusIcon.vue'
 
 const props = defineProps<{
   data: TaskSnapshotPageResponse
@@ -65,7 +67,7 @@ function dueDate(value: string | null): string {
                 <span class="task-title">{{ item.title }}</span>
               </RouterLink>
             </td>
-            <td><span class="status-label">{{ t(`status.${item.status}`) }}</span></td>
+            <td><span class="status-label"><TaskStatusIcon :status="item.status as Status" :size="14" />{{ t(`status.${item.status}`) }}</span></td>
             <td>{{ t(`priority.${item.priority}`) }}</td>
             <td>{{ assigneeName(item.assigneeKey, item.assigneeName) }}</td>
             <td class="date-cell">{{ item.createdAt.slice(0, 10) }}</td>
@@ -110,7 +112,7 @@ function dueDate(value: string | null): string {
 .task-link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; border-radius: var(--radius-xs); }
 .task-key { flex: 0 0 auto; color: var(--color-text-muted); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
 .task-title { overflow: hidden; color: var(--color-text-primary); font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.status-label { display: inline-flex; align-items: center; min-height: 21px; padding: 2px 6px; border-radius: var(--radius-sm); background: var(--color-bg-muted); color: var(--color-text-secondary); }
+.status-label { display: inline-flex; align-items: center; gap: 6px; min-height: 21px; color: var(--color-text-secondary); white-space: nowrap; }
 .date-cell { color: var(--color-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .date-cell--overdue { color: var(--analytics-critical); font-weight: 600; }
 .table-body--loading { opacity: 0.38; }

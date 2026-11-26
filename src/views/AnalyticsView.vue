@@ -429,10 +429,12 @@ watch(() => projectStore.activeProjectId, fetchAll)
 }
 .metric-row:nth-child(odd) { border-right: 1px solid var(--color-border); }
 .metric-row:nth-last-child(-n + 2) { border-bottom: 0; }
-.metric-row:hover { background: var(--color-bg-subtle); }
-.metric-row:focus-visible { position: relative; outline: 2px solid var(--color-accent); outline-offset: -2px; z-index: 1; }
-.metric-row--active { background: var(--color-accent-muted); box-shadow: inset 0 -2px var(--color-accent); }
-.metric-row--critical.metric-row--active { background: var(--analytics-critical-soft); box-shadow: inset 0 -2px var(--analytics-critical); }
+.metric-row:hover { background: var(--color-bg-hover); }
+.metric-row:focus-visible { position: relative; outline: 2px solid var(--color-focus-ring); outline-offset: -2px; z-index: 1; }
+.metric-row--active,
+.metric-row--active:hover { background: var(--color-accent-muted); box-shadow: inset 0 -2px var(--color-accent); }
+.metric-row--critical.metric-row--active,
+.metric-row--critical.metric-row--active:hover { background: var(--analytics-critical-soft); box-shadow: inset 0 -2px var(--analytics-critical); }
 .metric-label-group { display: flex; flex-direction: column; gap: 5px; }
 .metric-label { color: var(--color-text-secondary); font-size: 13px; font-weight: 600; }
 .metric-context { color: var(--color-text-muted); font-size: var(--font-size-caption); }

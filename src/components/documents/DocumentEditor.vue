@@ -844,7 +844,7 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 .document-editor__favorite--active:hover { color: #b58900; }
 .document-editor__favorite--active svg { fill: currentColor; }
 .document-editor__actions > button:focus-visible,
-.document-editor__favorite:focus-visible { outline: 2px solid var(--color-border-strong); outline-offset: 1px; }
+.document-editor__favorite:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
 .document-editor__actions > button svg,
 .document-editor__save-state svg { width: 14px; height: 14px; }
 .document-editor__favorite svg { width: 16px; height: 16px; }
@@ -856,12 +856,12 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 .document-editor__more { position: relative; }
 .document-editor__more-trigger { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0 !important; border-radius: var(--radius-sm); color: var(--color-text-secondary); }
 .document-editor__more-trigger:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.document-editor__more-trigger:focus-visible { outline: 2px solid var(--color-border-strong); outline-offset: 1px; }
+.document-editor__more-trigger:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
 .document-editor__more-trigger svg { width: 16px; height: 16px; }
 .document-editor__more-menu { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; width: 152px; padding: 4px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-base); box-shadow: var(--shadow-popover); }
 .document-editor__more-menu button { display: flex; width: 100%; align-items: center; gap: 8px; padding: 7px 8px; border-radius: var(--radius-sm); color: var(--color-text-secondary); text-align: left; }
 .document-editor__more-menu button:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.document-editor__more-menu button:focus-visible { outline: 2px solid var(--color-border-strong); outline-offset: -2px; }
+.document-editor__more-menu button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
 .document-editor__more-menu svg { width: 14px; height: 14px; flex: none; }
 
 .document-editor__conflict {

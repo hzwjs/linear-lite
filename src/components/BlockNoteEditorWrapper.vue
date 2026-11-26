@@ -423,15 +423,12 @@ defineExpose({ focus, getMentionedUserIdsFromDoc, insertMention, removeAttachmen
   padding-block: 2px;
 }
 
-/* ── Placeholder: 评论等保持弱提示；任务描述（block chrome）用次级字色提高可读性 ── */
-.bn-editor .bn-block-content[data-is-empty-and-focused]::before,
-.bn-editor .bn-block-content[data-is-placeholder-visible]::before {
-  color: var(--color-text-muted, #aaa) !important;
-  font-style: italic !important;
-}
-.blocknote-editor-wrap--chrome .bn-editor .bn-block-content[data-is-empty-and-focused]::before,
-.blocknote-editor-wrap--chrome .bn-editor .bn-block-content[data-is-placeholder-visible]::before {
-  color: var(--color-text-secondary, #6b6b6b) !important;
+/* React 编辑器的占位由空块的伪元素渲染。 */
+.blocknote-editor-wrap .bn-editor .bn-block-content[data-is-empty-and-focused]::after,
+.blocknote-editor-wrap .bn-editor .bn-block-content[data-is-only-empty-block]::after {
+  color: var(--color-text-muted) !important;
+  opacity: 1 !important;
+  font-style: italic;
 }
 
 /* ── Table controls: task descriptions enable BlockNote table handles. Make the

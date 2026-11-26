@@ -452,6 +452,7 @@ const en = {
     filterSubmenuAria: 'Filter submenu',
     titleFilterPlaceholder: 'Enter title keywords',
     clearTitleFilter: 'Clear title filter',
+    removeFilter: 'Remove {field} filter',
     labelsLoadFailed: 'Failed to load labels',
     labelsNeedProject: 'Select a project first',
     noLabelsMatch: 'No labels match',

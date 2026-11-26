@@ -111,11 +111,12 @@ function updateYear(event: Event) {
 .analytics-filters { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 .granularity-group { display: inline-flex; padding: 2px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-subtle); }
 .granularity-button { min-width: 42px; min-height: 32px; padding: 5px 11px; border-radius: var(--radius-sm); color: var(--color-text-muted); font-size: 12px; font-weight: 550; transition: background-color var(--transition-fast), color var(--transition-fast); }
-.granularity-button:hover { color: var(--color-text-primary); }
-.granularity-button--active { color: var(--color-text-primary); background: var(--color-bg-base); box-shadow: var(--shadow-subtle); }
+.granularity-button:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.granularity-button--active,
+.granularity-button--active:hover { color: var(--color-accent-text); background: var(--color-bg-active); box-shadow: var(--shadow-subtle); }
 .granularity-button:focus-visible,
 .period-step:focus-visible,
-.date-input:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.date-input:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
 .period-control { display: flex; align-items: center; min-height: 38px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-base); }
 .period-step { display: inline-flex; align-items: center; justify-content: center; width: 34px; min-height: 36px; padding: 0; color: var(--color-text-muted); }
 .period-step:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }

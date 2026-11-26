@@ -75,11 +75,11 @@ const { t } = useI18n()
 .status-navigation-item:hover { background: var(--color-bg-hover); }
 .status-navigation-item[aria-pressed='true'] {
   background: var(--color-accent-muted);
-  color: var(--color-text-primary);
+  color: var(--color-accent-text);
   font-weight: var(--font-weight-medium);
 }
 .status-navigation-item:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 1px;
 }
 .status-navigation-count {

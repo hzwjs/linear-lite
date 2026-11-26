@@ -106,9 +106,13 @@ const handleTransition = (e: Event) => {
 <template>
   <div
     class="task-card"
+    :data-task-id="task.id"
+    tabindex="0"
     :class="{ selected, 'task-card--opening': opening, 'task-card--terminal': isTerminal }"
     :aria-busy="opening"
     @click="emit('click', task)"
+    @keydown.enter.self.prevent="emit('click', task)"
+    @keydown.space.self.prevent="emit('click', task)"
   >
     <div v-if="show('id') || show('priority') || show('assignee') || opening" class="card-header">
       <span
@@ -191,6 +195,7 @@ const handleTransition = (e: Event) => {
   box-shadow: 0 2px 8px rgba(16, 24, 40, 0.08);
 }
 .task-card.selected {
+  background: var(--color-accent-muted);
   border-color: var(--color-accent-muted-border);
   box-shadow: 0 0 0 1px var(--color-accent-muted-border);
 }
@@ -234,8 +239,8 @@ const handleTransition = (e: Event) => {
   color: var(--color-text-muted);
   font-weight: var(--font-weight-medium);
 }
-.priority--urgent { color: #c94a4a; }
-.priority--high { color: #b38600; }
+.priority--urgent { color: var(--color-danger); }
+.priority--high { color: var(--color-attention); }
 
 .avatar {
   margin-left: auto;
@@ -356,6 +361,7 @@ const handleTransition = (e: Event) => {
   transition: opacity var(--transition-fast), color var(--transition-fast), background var(--transition-fast);
 }
 .task-card:hover .transition-btn,
+.task-card:focus-within .transition-btn,
 .transition-btn:focus-visible { opacity: 1; }
 .transition-btn:hover {
   background: var(--color-bg-hover);

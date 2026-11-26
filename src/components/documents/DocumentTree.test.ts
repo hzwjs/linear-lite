@@ -125,6 +125,32 @@ describe('DocumentTree keyboard interaction', () => {
     app.unmount()
   })
 
+  it('returns focus to the document actions trigger after Escape', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp(DocumentTree, { projectId: 7, nodes, activeId: 1, moving: false }).use(i18n)
+    app.mount(host)
+    await nextTick()
+
+    const trigger = host.querySelector('[aria-label="Actions for Root"]') as HTMLButtonElement
+    trigger.click()
+    await nextTick()
+    const menuItem = host.querySelector('[role="menuitem"]') as HTMLElement
+    expect(document.activeElement).toBe(menuItem)
+    menuItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+
+    expect(host.querySelector('[role="menu"]')).toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+
+    let escapedToParent = false
+    host.addEventListener('keydown', (event) => { escapedToParent = event.key === 'Escape' })
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(escapedToParent).toBe(true)
+    app.unmount()
+  })
+
   it('closes the document actions menu when focus moves outside the row', async () => {
     const host = document.createElement('div')
     document.body.appendChild(host)

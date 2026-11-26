@@ -221,7 +221,7 @@ onMounted(loadTask)
   <main class="mobile-fullscreen mobile-detail-view">
     <header class="mobile-navigation-bar">
       <button type="button" class="mobile-nav-back" aria-label="返回" @click="emit('back')"><ChevronLeft :size="24" /></button>
-      <span class="mobile-detail-key">{{ task?.id || taskId }}</span>
+      <span class="mobile-detail-key" dir="rtl"><bdi dir="ltr">{{ task?.id || taskId }}</bdi></span>
       <div class="mobile-nav-actions">
         <Loader2 v-if="savingField" :size="18" class="mobile-spinner" aria-label="保存中" />
         <button v-if="task" type="button" class="mobile-icon-button" :aria-label="favoriteStore.isFavorite(task.id) ? '取消收藏' : '收藏任务'" @click="toggleFavorite">

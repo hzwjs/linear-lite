@@ -41,4 +41,22 @@ describe('MobileTaskRow assignee display', () => {
     expect(host.querySelector('.mobile-avatar--small')).toBeNull()
     app.unmount()
   })
+
+  it('keeps the task identifier and metadata together beneath the title', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp(MobileTaskRow, {
+      task: { ...taskBase, id: 'COLLABORATION-PREVIEW-1001', dueDate: new Date('2026-11-20T12:00:00').getTime() }
+    })
+    app.mount(host)
+    await nextTick()
+
+    const metadata = host.querySelector('.mobile-task-meta')!
+    expect(metadata.querySelector('.mobile-task-key')?.getAttribute('dir')).toBe('rtl')
+    expect(metadata.querySelector('.mobile-task-key bdi')?.textContent).toBe('COLLABORATION-PREVIEW-1001')
+    expect(metadata.querySelector('.mobile-avatar--small')).not.toBeNull()
+    expect(metadata.querySelector('.mobile-priority-icon')).not.toBeNull()
+    expect(metadata.querySelector('.mobile-task-due')).not.toBeNull()
+    app.unmount()
+  })
 })

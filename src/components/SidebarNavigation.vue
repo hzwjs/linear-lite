@@ -650,6 +650,7 @@ onUnmounted(() => {
             type="button"
             class="sidebar-nav__item"
             :class="{ 'sidebar-nav__item--active': routePath === '/analytics' }"
+            :aria-current="routePath === '/analytics' ? 'page' : undefined"
             data-item-kind="analytics"
             data-testid="sidebar-analytics"
             @click="emit('open-analytics')"
@@ -1066,10 +1067,9 @@ onUnmounted(() => {
 }
 
 .sidebar-nav__rail-item:hover,
-.sidebar-nav__rail-item:focus-visible,
-.sidebar-nav__rail-item--active {
+.sidebar-nav__rail-item:focus-visible {
   color: var(--sidebar-text);
-  background: var(--sidebar-item-active-bg);
+  background: var(--sidebar-item-hover);
 }
 
 .sidebar-nav__rail-item:active {
@@ -1171,10 +1171,9 @@ onUnmounted(() => {
 }
 
 .sidebar-nav__compact-item:hover,
-.sidebar-nav__compact-item:focus-visible,
-.sidebar-nav__compact-item--active {
+.sidebar-nav__compact-item:focus-visible {
   color: var(--sidebar-text);
-  background: var(--sidebar-item-active-bg);
+  background: var(--sidebar-item-hover);
 }
 
 .sidebar-nav__compact-item-label {
@@ -1305,12 +1304,6 @@ onUnmounted(() => {
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 
-.sidebar-nav__item--active {
-  color: var(--sidebar-text);
-  background: var(--sidebar-item-active-bg);
-  font-weight: 500;
-}
-
 .sidebar-nav__search-entry {
   min-height: 34px;
   text-align: left;
@@ -1371,12 +1364,6 @@ onUnmounted(() => {
   border-radius: 6px;
   text-align: left;
   transition: background var(--transition-fast), color var(--transition-fast);
-}
-
-.sidebar-nav__project-child--active {
-  color: var(--sidebar-text);
-  background: var(--sidebar-item-active-bg);
-  font-weight: 500;
 }
 
 .sidebar-nav__project-child-icon {
@@ -1533,12 +1520,13 @@ onUnmounted(() => {
 .sidebar-nav__icon-button:focus-visible,
 .sidebar-nav__section-trigger:focus-visible,
 .sidebar-nav__item:focus-visible,
+.sidebar-nav__project-child:focus-visible,
 .sidebar-nav__item-main:focus-visible,
 .sidebar-nav__item-action:focus-visible,
 .sidebar-nav__rail-item:focus-visible,
 .sidebar-nav__compact-item:focus-visible,
 .sidebar-nav__compact-project-action:focus-visible {
-  outline: 2px solid var(--sidebar-accent-border);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 1px;
 }
 
@@ -1572,6 +1560,13 @@ onUnmounted(() => {
   .sidebar-nav__section-trigger:hover {
     color: var(--sidebar-text);
   }
+}
+
+.sidebar-nav :is(.sidebar-nav__item--active, .sidebar-nav__project-child--active, .sidebar-nav__rail-item--active, .sidebar-nav__compact-item--active) {
+  color: var(--color-accent-text);
+  background: var(--sidebar-item-active-bg);
+  box-shadow: inset 2px 0 var(--sidebar-accent);
+  font-weight: var(--font-weight-semibold);
 }
 
 @media (prefers-reduced-motion: reduce) {

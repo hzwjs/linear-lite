@@ -194,21 +194,23 @@ function onKeydown(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.global-search-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: flex-start; justify-content: center; padding: 10vh 16px 24px; background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(3px); }
+.global-search-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: flex-start; justify-content: center; padding: 10vh 16px 24px; background: var(--color-scrim); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .global-search-dialog { width: min(720px, 100%); max-height: min(680px, 80vh); overflow: hidden; display: flex; flex-direction: column; background: var(--color-bg-main); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-popover); }
 .global-search-header { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 18px; border-bottom: 1px solid var(--color-border); }
 .global-search-input-wrap { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; color: var(--color-text-secondary); }
 .global-search-input-wrap input { min-width: 0; flex: 1; height: 42px; border: 0; outline: 0; color: var(--color-text-primary); background: transparent; font: inherit; font-size: var(--font-size-subhead); }
 .global-search-input-wrap input::placeholder { color: var(--color-text-muted); }
+.global-search-input-wrap:focus-within { color: var(--color-focus-ring); }
 .icon-button { width: 40px; height: 40px; display: grid; place-items: center; flex: none; border: 0; border-radius: var(--radius-sm); color: var(--color-text-secondary); background: transparent; cursor: pointer; }
 .icon-button:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
-.icon-button:focus-visible { color: var(--color-text-primary); background: var(--color-bg-hover); outline: 2px solid var(--color-border-strong); outline-offset: 1px; }
+.icon-button:focus-visible { color: var(--color-text-primary); background: var(--color-bg-hover); outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
 .global-search-results { overflow-y: auto; padding: 8px; }
 .results-heading { padding: 8px 12px 7px; color: var(--color-text-muted); font-size: var(--font-size-caption); font-weight: var(--font-weight-semibold); }
 .global-search-result { width: 100%; display: grid; grid-template-columns: 32px minmax(0, 1fr) 20px; gap: 10px; align-items: start; padding: 12px; text-align: left; border: 1px solid transparent; border-radius: var(--radius-md); color: inherit; background: transparent; cursor: pointer; }
-.global-search-result:hover, .global-search-result.is-active { border-color: var(--color-border); background: var(--color-bg-hover); }
-.global-search-result:focus-visible { outline: 2px solid var(--color-border-strong); outline-offset: -2px; }
+.global-search-result:hover { border-color: var(--color-border); background: var(--color-bg-hover); }
+.global-search-result.is-active { border-color: var(--color-accent-muted-border); background: var(--color-accent-muted); }
+.global-search-result:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
 .result-icon { width: 30px; height: 30px; display: grid; place-items: center; border-radius: var(--radius-sm); color: var(--color-text-secondary); background: var(--color-bg-muted); }
 .result-content { min-width: 0; display: grid; gap: 4px; }
 .result-meta { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--color-text-muted); font-size: var(--font-size-caption); }
@@ -226,7 +228,7 @@ function onKeydown(event: KeyboardEvent) {
 .state-description { color: var(--color-text-secondary); font-size: var(--font-size-caption); }
 .retry-button { margin-top: 8px; padding: 6px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); color: var(--color-text-secondary); background: var(--color-bg-base); font: inherit; font-size: var(--font-size-caption); cursor: pointer; }
 .retry-button:hover { background: var(--color-bg-hover); }
-.retry-button:focus-visible { outline: 2px solid var(--color-border-strong); outline-offset: 1px; }
+.retry-button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
 .spin { animation: search-spin 900ms linear infinite; }
 .global-search-footer { display: flex; gap: 16px; align-items: center; padding: 9px 16px; color: var(--color-text-muted); border-top: 1px solid var(--color-border); font-size: var(--font-size-xs); }
 kbd { display: inline-flex; min-width: 20px; height: 20px; align-items: center; justify-content: center; margin-right: 3px; padding: 0 5px; border: 1px solid var(--color-border); border-bottom-width: 2px; border-radius: var(--radius-xs); color: var(--color-text-secondary); background: var(--color-bg-muted); font: inherit; font-size: var(--font-size-xs); }

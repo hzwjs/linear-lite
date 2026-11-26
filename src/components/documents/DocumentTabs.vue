@@ -23,6 +23,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const scrollContainer = ref<HTMLElement | null>(null)
 const contextMenuRef = ref<HTMLElement | null>(null)
+const contextMenuOrigin = ref<HTMLElement | null>(null)
 const moreMenuBtnRef = ref<HTMLElement | null>(null)
 const moreMenuRef = ref<HTMLElement | null>(null)
 
@@ -71,10 +72,12 @@ function closeContextMenu() {
 
 function openContextMenu(event: MouseEvent, tabId: number) {
   event.preventDefault()
+  contextMenuOrigin.value = event.currentTarget as HTMLElement
   contextMenu.tabId = tabId
   contextMenu.x = event.clientX
   contextMenu.y = event.clientY
   contextMenu.visible = true
+  void nextTick(() => contextMenuRef.value?.querySelector<HTMLElement>('[role="menuitem"]')?.focus())
 }
 
 function handleMenuTogglePin() {
@@ -124,6 +127,7 @@ function toggleMoreMenu() {
   moreMenu.x = Math.max(10, rect.right - 240)
   moreMenu.y = rect.bottom + 4
   moreMenu.visible = true
+  void nextTick(() => moreMenuRef.value?.querySelector<HTMLElement>('[role="menuitem"]')?.focus())
 }
 
 function handleSelectFromMoreMenu(tabId: number) {
@@ -222,9 +226,20 @@ function onGlobalClick(event: MouseEvent) {
 
 function onGlobalKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
-    if (contextMenu.visible) closeContextMenu()
-    if (moreMenu.visible) closeMoreMenu()
+    if (contextMenu.visible) {
+      closeContextMenu()
+      contextMenuOrigin.value?.focus()
+    } else if (moreMenu.visible) {
+      closeMoreMenu()
+      moreMenuBtnRef.value?.focus()
+    }
   }
+}
+
+function closeMenuFromKeyboard(event: KeyboardEvent) {
+  if (!contextMenu.visible && !moreMenu.visible) return
+  event.stopPropagation()
+  onGlobalKeydown(event)
 }
 
 watch(
@@ -315,8 +330,11 @@ onBeforeUnmount(() => {
         type="button"
         class="document-tabs__more-btn"
         :aria-label="t('documents.moreTabs')"
+        :aria-expanded="moreMenu.visible"
+        aria-haspopup="menu"
         :title="t('documents.moreTabs')"
         @click.stop="toggleMoreMenu"
+        @keydown.esc="closeMenuFromKeyboard"
       >
         <ChevronDown aria-hidden="true" />
       </button>
@@ -331,6 +349,7 @@ onBeforeUnmount(() => {
         role="menu"
         :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
         @click.stop
+        @keydown.esc="closeMenuFromKeyboard"
       >
         <button type="button" role="menuitem" @click="handleMenuTogglePin">
           <PinOff v-if="isContextMenuTabPinned" aria-hidden="true" />
@@ -367,6 +386,7 @@ onBeforeUnmount(() => {
         role="menu"
         :style="{ left: `${moreMenu.x}px`, top: `${moreMenu.y}px` }"
         @click.stop
+        @keydown.esc="closeMenuFromKeyboard"
       >
         <div class="document-tabs-more-menu__header">
           <span>{{ t('documents.moreTabs') }} ({{ tabs.length }})</span>
@@ -395,6 +415,7 @@ onBeforeUnmount(() => {
               v-if="!tab.pinned"
               type="button"
               class="document-tabs-more-menu__close"
+              :aria-label="t('documents.closeTab') + ': ' + (tab.title || t('documents.untitled'))"
               :title="t('documents.closeTab')"
               @click="handleCloseFromMoreMenu($event, tab.id)"
             >
@@ -469,7 +490,7 @@ onBeforeUnmount(() => {
 
 .document-tab--active {
   background: var(--color-bg-base);
-  color: var(--color-text-primary);
+  color: var(--color-accent-text);
   font-weight: 500;
   border-bottom-color: var(--color-accent);
   border-left-color: var(--color-border);
@@ -552,7 +573,8 @@ onBeforeUnmount(() => {
   margin-left: 2px;
 }
 
-.document-tab:hover .document-tab__dirty-dot {
+.document-tab:hover .document-tab__dirty-dot,
+.document-tab:focus-within .document-tab__dirty-dot {
   display: none;
 }
 
@@ -577,11 +599,13 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-.document-tab:hover .document-tab__close--has-dirty {
+.document-tab:hover .document-tab__close--has-dirty,
+.document-tab:focus-within .document-tab__close--has-dirty {
   display: inline-flex;
 }
 
-.document-tab:hover .document-tab__close {
+.document-tab:hover .document-tab__close,
+.document-tab:focus-within .document-tab__close {
   opacity: 0.9;
 }
 
@@ -623,6 +647,20 @@ onBeforeUnmount(() => {
 .document-tabs__more-btn:hover {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
+}
+
+.document-tabs__more-btn[aria-expanded='true'] {
+  background: var(--color-bg-active);
+  color: var(--color-accent-text);
+}
+
+.document-tab:focus-visible,
+.document-tabs button:focus-visible,
+.document-tabs-context-menu button:focus-visible,
+.document-tabs-more-menu__item:focus-visible,
+.document-tabs-more-menu button:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
 }
 
 .document-tabs__more-btn svg {
@@ -733,8 +771,8 @@ onBeforeUnmount(() => {
 }
 
 .document-tabs-more-menu__item--active {
-  background: var(--color-bg-muted);
-  color: var(--color-text-primary);
+  background: var(--color-bg-active);
+  color: var(--color-accent-text);
   font-weight: 500;
 }
 
@@ -762,7 +800,8 @@ onBeforeUnmount(() => {
   transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease;
 }
 
-.document-tabs-more-menu__item:hover .document-tabs-more-menu__close {
+.document-tabs-more-menu__item:hover .document-tabs-more-menu__close,
+.document-tabs-more-menu__item:focus-within .document-tabs-more-menu__close {
   opacity: 0.8;
 }
 

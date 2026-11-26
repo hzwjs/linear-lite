@@ -857,7 +857,7 @@ onBeforeUnmount(() => {
             @restored="historyOpen = false"
           />
           <div v-else-if="store.activeDocument?.contentFormat === 'HTML'" class="documents-content__state">
-            <a :href="htmlDocumentPath(projectId, store.activeDocument.id)" target="_blank" rel="noopener noreferrer">
+            <a class="documents-content__open" :href="htmlDocumentPath(projectId, store.activeDocument.id)" target="_blank" rel="noopener noreferrer">
               <ExternalLink aria-hidden="true" />{{ t('documents.html.open') }}
             </a>
           </div>
@@ -930,7 +930,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   background: var(--color-bg-base);
 }
-.documents-sidebar__search:focus-within { border-color: var(--color-border-strong); box-shadow: 0 0 0 2px var(--color-accent-muted); }
+.documents-sidebar__search:focus-within { border-color: var(--color-focus-ring); box-shadow: 0 0 0 2px var(--color-accent-muted); }
 .documents-sidebar__search > svg,
 .documents-sidebar__search button svg { width: 14px; height: 14px; }
 .documents-sidebar__search > svg { margin-left: 8px; color: var(--color-text-muted); }
@@ -966,13 +966,15 @@ onBeforeUnmount(() => {
 .documents-sidebar__empty p { margin: 0; }
 .documents-sidebar footer { padding: 8px; border-top: 1px solid var(--color-border-subtle); }
 .documents-sidebar footer button { display: flex; width: 100%; align-items: center; justify-content: flex-start; gap: 8px; border-radius: var(--radius-sm); color: var(--color-text-secondary); }
-.documents-sidebar footer button:hover,
-.documents-sidebar footer button.active { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.documents-sidebar footer button:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.documents-sidebar footer button.active { background: var(--color-bg-active); color: var(--color-accent-text); }
 .documents-sidebar footer svg { width: 14px; height: 14px; }
 .documents-content { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
 .documents-content__body { display: flex; min-width: 0; min-height: 0; flex: 1; position: relative; overflow: hidden; }
 .documents-content__state { display: flex; min-height: 240px; flex: 1; align-items: center; justify-content: center; gap: 8px; color: var(--color-text-muted); }
 .documents-content__state svg { width: 18px; height: 18px; }
+.documents-content__open { display: inline-flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--radius-sm); color: var(--color-accent-text); text-decoration: none; font-weight: var(--font-weight-medium); }
+.documents-content__open:hover { background: var(--color-bg-hover); }
 .documents-archive { width: min(100%, 860px); margin: 0 auto; padding: 48px 56px; overflow-y: auto; }
 .documents-archive > header { display: flex; align-items: start; justify-content: space-between; border-bottom: 1px solid var(--color-border); }
 .documents-archive h2 { margin: 0; font-size: 28px; }
@@ -984,7 +986,8 @@ onBeforeUnmount(() => {
 .documents-archive li button { display: flex; align-items: center; gap: 6px; border-radius: var(--radius-sm); color: var(--color-text-secondary); }
 .documents-archive li button:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .documents-archive li svg { width: 14px; height: 14px; }
-.documents-view button:focus-visible { outline: 2px solid var(--color-border-strong); outline-offset: 1px; }
+.documents-view button:focus-visible,
+.documents-view a:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
 .spin { animation: documents-spin 800ms linear infinite; }
 @keyframes documents-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

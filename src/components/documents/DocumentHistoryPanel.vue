@@ -214,8 +214,8 @@ onBeforeUnmount(() => {
 .document-history__group h2 { margin: 0 10px 5px; color: var(--color-text-muted); font-size: var(--font-size-caption); font-weight: var(--font-weight-semibold); }
 .document-history__group ol { margin: 0; padding: 0; list-style: none; }
 .document-history__item { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; padding: 10px; border-radius: var(--radius-sm); text-align: left; }
-.document-history__item:hover, .document-history__item.selected { background: var(--color-bg-hover); }
-.document-history__item.selected { box-shadow: inset 2px 0 var(--color-accent); }
+.document-history__item:hover { background: var(--color-bg-hover); }
+.document-history__item.selected { background: var(--color-bg-active); color: var(--color-accent-text); box-shadow: inset 2px 0 var(--color-accent); }
 .document-history__item span { grid-column: 1 / -1; overflow: hidden; color: var(--color-text-secondary); text-overflow: ellipsis; white-space: nowrap; }
 .document-history__item time { color: var(--color-text-muted); font-size: var(--font-size-caption); }
 .document-history__state { display: flex; min-height: 120px; align-items: center; justify-content: center; gap: 8px; padding: 20px; color: var(--color-text-muted); text-align: center; }
@@ -224,7 +224,7 @@ onBeforeUnmount(() => {
 .document-history__rail-footer { display: flex; justify-content: flex-end; margin-top: auto; padding: 12px; border-top: 1px solid var(--color-border); }
 .document-history__rail-footer button { display: flex; align-items: center; gap: 7px; border-radius: var(--radius-sm); background: var(--color-accent); color: var(--color-text-on-accent); }
 .document-history footer button:disabled { cursor: not-allowed; opacity: 0.5; }
-.document-history button:focus-visible { outline: 2px solid var(--color-border-strong); outline-offset: 1px; }
+.document-history button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
 .spin { animation: history-spin 800ms linear infinite; }
 @keyframes history-spin { to { transform: rotate(360deg); } }
 @media (max-width: 760px) { .document-history { flex-direction: column; } .document-history__rail { width: 100%; min-width: 0; max-height: 40%; border-left: 0; border-top: 1px solid var(--color-border); } .document-history button { min-height: 44px; } .document-history__preview-header { padding-inline: 20px; } .document-history__preview > .structured-document-editor { padding-inline: 20px; } }

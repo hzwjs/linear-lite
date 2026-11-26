@@ -125,7 +125,7 @@ function hideTooltip() {
 .legend { display: inline-flex; align-items: center; gap: 6px; color: var(--color-text-muted); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
 .legend::before { content: ''; width: 8px; height: 8px; border-radius: var(--radius-xs); }
 .legend--created::before { border: 1px solid #87909d; background: transparent; }
-.legend--completed::before { background: var(--color-accent); }
+.legend--completed::before { background: var(--color-success); }
 .legend--due::before { background: var(--analytics-warning); }
 .chart-plot { position: relative; height: 230px; overflow-x: auto; padding: 20px 14px 0; }
 .chart-grid { position: absolute; inset: 20px 14px 28px; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
@@ -136,7 +136,7 @@ function hideTooltip() {
 .bar-group:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; border-radius: var(--radius-sm); }
 .bar { width: clamp(5px, 1.05vw, 11px); min-height: 3px; border-radius: var(--radius-xs) var(--radius-xs) 0 0; }
 .bar--created { border: 1px solid #87909d; background: var(--color-bg-base); }
-.bar--completed { background: var(--color-accent); }
+.bar--completed { background: var(--color-success); }
 .bar--due { background: var(--analytics-warning); }
 .bucket-label { align-self: center; color: var(--color-text-muted); font-size: var(--font-size-caption); text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chart-empty { padding: 56px 16px; color: var(--color-text-muted); font-size: 12px; text-align: center; }
@@ -163,7 +163,7 @@ function hideTooltip() {
 .chart-tooltip b { color: var(--color-bg-base); font-variant-numeric: tabular-nums; }
 .tooltip-key { display: block; width: 7px; height: 7px; border-radius: var(--radius-xs); }
 .tooltip-key--created { border: 1px solid var(--color-text-muted); }
-.tooltip-key--completed { background: var(--color-accent); }
+.tooltip-key--completed { background: var(--color-success); }
 .tooltip-key--due { background: var(--color-attention); }
 
 </style>

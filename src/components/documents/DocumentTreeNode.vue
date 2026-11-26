@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Archive, ChevronRight, Code2, FileText, MoreHorizontal, Plus, Star, Upload } from 'lucide-vue-next'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { htmlDocumentPath } from '../../utils/htmlDocument'
 import type { ProjectDocumentTreeNode } from '../../types/document'
@@ -37,6 +37,8 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const menuTrigger = ref<HTMLButtonElement | null>(null)
+const menu = ref<HTMLElement | null>(null)
 const menuOpen = computed(() => props.openMenuDocumentId === props.node.id)
 const dragPlacement = ref<'before' | 'inside' | 'after' | null>(null)
 const children = computed(() => props.childrenByParent.get(props.node.id) ?? [])
@@ -168,6 +170,22 @@ function onDragEnd() {
   emit('dragEnd')
 }
 
+function closeMenuFromKeyboard(event: KeyboardEvent) {
+  if (!menuOpen.value) return
+  event.stopPropagation()
+  emit('openMenu', null)
+  menuTrigger.value?.focus()
+}
+
+async function toggleMenu() {
+  const opening = !menuOpen.value
+  emit('openMenu', opening ? props.node.id : null)
+  if (opening) {
+    await nextTick()
+    menu.value?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+  }
+}
+
 function onDocumentKeydown(event: KeyboardEvent) {
   if (props.moving) return
   if (event.altKey && event.key === 'ArrowUp' && props.previousSiblingId != null) {
@@ -245,17 +263,18 @@ function onDocumentKeydown(event: KeyboardEvent) {
         <Star v-if="node.favorited" class="document-tree-row__favorite" aria-hidden="true" />
       </component>
       <button
+        ref="menuTrigger"
         type="button"
         class="document-tree-row__menu-trigger"
         :aria-label="t('documents.actionsFor', { title: node.title })"
         :aria-expanded="menuOpen"
         aria-haspopup="menu"
-        @click.stop="emit('openMenu', menuOpen ? null : node.id)"
-        @keydown.esc.stop="emit('openMenu', null)"
+        @click.stop="toggleMenu"
+        @keydown.esc="closeMenuFromKeyboard"
       >
         <MoreHorizontal aria-hidden="true" />
       </button>
-      <div v-if="menuOpen" class="document-tree-row__menu" role="menu" @keydown.esc.stop="emit('openMenu', null)">
+      <div v-if="menuOpen" ref="menu" class="document-tree-row__menu" role="menu" @keydown.esc="closeMenuFromKeyboard">
         <button type="button" role="menuitem" @click="emit('openMenu', null); emit('toggleFavorite', node)">
           <Star aria-hidden="true" />{{ node.favorited ? t('documents.removeFavorite') : t('documents.addFavorite') }}
         </button>
@@ -344,13 +363,14 @@ function onDocumentKeydown(event: KeyboardEvent) {
   opacity: 0.48;
 }
 
-.document-tree-row:hover,
-.document-tree-row--active {
+.document-tree-row:hover {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
 }
 
 .document-tree-row--active {
+  background: var(--color-bg-active);
+  color: var(--color-accent-text);
   font-weight: var(--font-weight-medium);
 }
 
@@ -393,6 +413,8 @@ function onDocumentKeydown(event: KeyboardEvent) {
 .document-tree-row__chevron--expanded { transform: rotate(90deg); }
 .document-tree-row__menu-trigger { opacity: 0; }
 .document-tree-row:hover .document-tree-row__menu-trigger,
+.document-tree-row:focus-within .document-tree-row__menu-trigger,
+.document-tree-row__menu-trigger[aria-expanded='true'],
 .document-tree-row__menu-trigger:focus-visible { opacity: 1; }
 
 .document-tree-row__main { text-decoration: none;
@@ -421,8 +443,9 @@ function onDocumentKeydown(event: KeyboardEvent) {
   fill: currentColor;
 }
 
-.document-tree-row button:focus-visible {
-  outline: 2px solid var(--color-border-strong);
+.document-tree-row button:focus-visible,
+.document-tree-row a:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: -2px;
 }
 

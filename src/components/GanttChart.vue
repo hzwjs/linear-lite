@@ -14,7 +14,7 @@ let nextChartId = 0
 
 const store = useTaskStore()
 const viewModeStore = useViewModeStore()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const chartHostRef = ref<HTMLElement | null>(null)
 const chartId = `gantt-chart-${++nextChartId}`
 const ganttRef = shallowRef<Gantt | null>(null)
@@ -64,12 +64,6 @@ watch(
 function refreshChart(nextRows = displayRows.value) {
   if (!ganttRef.value) return
   ganttRef.value.refresh(nextRows)
-  bindTodayButton()
-}
-
-function bindTodayButton() {
-  const button = chartHostRef.value?.querySelector<HTMLButtonElement>('.today-button')
-  if (button) button.onclick = scrollToToday
 }
 
 function scrollToToday() {
@@ -148,12 +142,13 @@ onMounted(() => {
   displayRows.value = rows.value
   ganttRef.value = new Gantt(`#${chartId}`, displayRows.value, {
     view_mode: 'Day',
+    language: locale.value,
     // 默认 true：在 scrollLeft 处于前半段时任意 mousewheel 都会向过去扩展并重绘，
     // 横向滑动也会被当成触发条件，表现为只能往更早日期跑、无法稳定滑向未来。
     infinite_padding: false,
     // 「今天」若不在任务时间范围内时 scroll 行为怪异；对齐到时间轴起点（含视图 padding）
     scroll_to: 'start',
-    today_button: true,
+    today_button: false,
     readonly_progress: true,
     popup: false,
     on_date_change(task, start, end) {
@@ -165,9 +160,12 @@ onMounted(() => {
       scheduleDateUpdate(String(task.id), start, end)
     }
   })
-  bindTodayButton()
   // 任务常在 fetch 完成后才写入 store，首帧可能为空，需与当前 rows 对齐
   refreshChart(displayRows.value)
+})
+
+watch(locale, (language) => {
+  ganttRef.value?.update_options({ language })
 })
 
 watch(
@@ -220,6 +218,9 @@ onUnmounted(() => {
 
 <template>
   <div class="gantt-chart">
+    <button type="button" class="gantt-chart__today" :disabled="!hasRows" @click="scrollToToday">
+      {{ t('datePicker.today') }}
+    </button>
     <div v-if="!hasRows" class="gantt-chart__empty">
       {{ t('boardView.ganttEmpty') }}
     </div>
@@ -237,11 +238,10 @@ onUnmounted(() => {
   position: relative;
   background: var(--color-bg-base);
 
-  /* Overrides to match frappe.io/gantt official example */
-  --g-arrow-color: #1f2937; /* official default dark color for arrows */
+  --g-arrow-color: var(--color-text-secondary);
   --g-bar-color: var(--color-bg-base);
-  --g-bar-border: var(--color-border); /* Tasks need clear borders */
-  --g-tick-color-thick: var(--color-border-subtle);
+  --g-bar-border: var(--color-border-strong);
+  --g-tick-color-thick: var(--color-border);
   --g-tick-color: var(--color-border-subtle);
   --g-actions-background: var(--color-bg-muted);
   --g-border-color: var(--color-border-subtle);
@@ -255,10 +255,25 @@ onUnmounted(() => {
   --g-header-background: var(--color-bg-base);
   --g-row-color: var(--color-bg-base);
   --g-row-border-color: var(--color-border-subtle);
-  --g-today-highlight: #323d4e; /* Dark prominent color matching official */
+  --g-today-highlight: var(--color-accent);
   --g-popup-actions: var(--color-bg-muted);
   --g-weekend-highlight-color: var(--color-bg-subtle);
 }
+
+.gantt-chart__today {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1001;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-body);
+}
+.gantt-chart__today:hover:not(:disabled) { background: var(--color-bg-hover); }
+.gantt-chart__today:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+.gantt-chart__today:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .gantt-chart__canvas {
   flex: 1 1 0;
@@ -301,11 +316,10 @@ onUnmounted(() => {
   font-weight: 500;
 }
 
-/* 1. 任务 item 明显化: add visible stroke/border and slight radius */
 .gantt-chart :deep(.gantt .bar-wrapper .bar) {
   stroke-width: 1px !important;
-  stroke: #e0e0e0 !important;
-  rx: 4px; /* rounded corners */
+  stroke: var(--g-bar-border) !important;
+  rx: 4px;
   ry: 4px;
 }
 
@@ -318,17 +332,16 @@ onUnmounted(() => {
   display: none;
 }
 
-/* 2. 缺了 Today 标记: Ensure "Today" is styled prominently like official */
 .gantt-chart :deep(.gantt-container .current-highlight) {
   width: 1px;
   background-color: var(--g-today-highlight);
 }
 .gantt-chart :deep(.gantt-container .current-date-highlight) {
   background-color: var(--g-today-highlight);
-  color: #ffffff;
+  color: var(--color-text-on-accent);
   font-weight: bold;
   border-radius: 4px;
-  padding: 2px 6px; /* give it proper badge appearance */
+  padding: 2px 6px;
 }
 .gantt-chart :deep(.gantt-container .current-ball-highlight) {
   background-color: var(--g-today-highlight);
@@ -337,9 +350,14 @@ onUnmounted(() => {
   margin-left: -2.5px;
 }
 
-/* 3. 主/子任务的连线明显化 */
 .gantt-chart :deep(.gantt .arrow) {
-  stroke-width: 1.5px !important; /* Standard width */
-  stroke: #1f2937 !important; /* Official arrow color */
+  stroke-width: 1.5px !important;
+  stroke: var(--g-arrow-color) !important;
+}
+
+.gantt-chart :deep(.gantt-container button:focus-visible),
+.gantt-chart :deep(.gantt-container select:focus-visible) {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }
 </style>

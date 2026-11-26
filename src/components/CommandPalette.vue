@@ -337,9 +337,12 @@ onUnmounted(() => {
   color: var(--color-text-primary);
   transition: background var(--transition-fast);
 }
-.command-palette-item:hover,
-.command-palette-item.selected {
+.command-palette-item:hover {
   background: var(--color-bg-hover);
+}
+.command-palette-item.selected {
+  background: var(--color-accent-muted);
+  color: var(--color-accent-text);
 }
 .command-palette-icon {
   flex-shrink: 0;

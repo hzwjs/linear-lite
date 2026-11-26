@@ -39,19 +39,21 @@ const dueLabel = computed(() => {
     <MobileStatusGlyph :status="task.status" :size="19" />
     <span class="mobile-task-copy">
       <span class="mobile-task-title">{{ task.title }}</span>
-      <span class="mobile-task-key">{{ task.id }}</span>
-    </span>
-    <span v-if="task.assigneeKey != null" class="mobile-avatar mobile-avatar--small" :style="avatarColor" :aria-label="`负责人：${assigneeName}`">
-      {{ getInitials(assigneeName) }}
-    </span>
-    <component
-      :is="priorityIcons[task.priority]"
-      class="mobile-priority-icon"
-      :size="16"
-      :aria-label="`优先级：${getPriorityLabel(task.priority)}`"
-    />
-    <span v-if="dueLabel" class="mobile-task-due" :class="{ 'is-overdue': dueState.isOverdue }">
-      <CalendarDays :size="14" aria-hidden="true" />{{ dueLabel }}
+      <span class="mobile-task-meta">
+        <span class="mobile-task-key" dir="rtl"><bdi dir="ltr">{{ task.id }}</bdi></span>
+        <span v-if="task.assigneeKey != null" class="mobile-avatar mobile-avatar--small" :style="avatarColor" :aria-label="`负责人：${assigneeName}`">
+          {{ getInitials(assigneeName) }}
+        </span>
+        <component
+          :is="priorityIcons[task.priority]"
+          class="mobile-priority-icon"
+          :size="16"
+          :aria-label="`优先级：${getPriorityLabel(task.priority)}`"
+        />
+        <span v-if="dueLabel" class="mobile-task-due" :class="{ 'is-overdue': dueState.isOverdue }">
+          <CalendarDays :size="14" aria-hidden="true" />{{ dueLabel }}
+        </span>
+      </span>
     </span>
     <ChevronRight :size="17" class="mobile-task-chevron" aria-hidden="true" />
   </button>

@@ -173,12 +173,12 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
           <MobileNotificationsView v-else @open="openTaskKey" />
 
           <nav class="mobile-tabbar" aria-label="主要导航">
-            <button type="button" :class="{ active: activeTab === 'tasks' }" @click="activeTab = 'tasks'">
+            <button type="button" :class="{ active: activeTab === 'tasks' }" :aria-current="activeTab === 'tasks' ? 'page' : undefined" @click="activeTab = 'tasks'">
               <ListTodo :size="21" /><span>任务</span>
             </button>
             <button type="button" @click="activateSearch"><Search :size="21" /><span>搜索</span></button>
             <button type="button" class="mobile-create-tab" aria-label="新建任务" @click="openCreate"><Plus :size="27" /></button>
-            <button type="button" :class="{ active: activeTab === 'notifications' }" @click="activeTab = 'notifications'">
+            <button type="button" :class="{ active: activeTab === 'notifications' }" :aria-current="activeTab === 'notifications' ? 'page' : undefined" @click="activeTab = 'notifications'">
               <span class="mobile-tab-icon"><Bell :size="21" /><i v-if="notificationStore.unreadCount">{{ notificationStore.unreadCount > 9 ? '9+' : notificationStore.unreadCount }}</i></span>
               <span>通知</span>
             </button>
@@ -189,7 +189,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 
     <MobileBottomSheet v-model="projectSheetOpen" title="切换项目">
       <div class="mobile-project-list">
-        <button v-for="project in projectStore.projects" :key="project.id" type="button" @click="selectProject(project.id)">
+        <button v-for="project in projectStore.projects" :key="project.id" type="button" :class="{ active: project.id === projectStore.activeProjectId }" :aria-current="project.id === projectStore.activeProjectId ? 'true' : undefined" @click="selectProject(project.id)">
           <span class="mobile-project-mark">{{ project.identifier.slice(0, 2) }}</span>
           <span><strong>{{ project.name }}</strong><small>{{ project.identifier }}</small></span>
           <Check v-if="project.id === projectStore.activeProjectId" :size="19" />

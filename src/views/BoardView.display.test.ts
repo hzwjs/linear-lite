@@ -12,10 +12,6 @@ vi.mock('./BoardViewContent.vue', () => ({
   __esModule: true,
   default: { template: '<div class="board-view-content-stub" />' }
 }))
-vi.mock('../components/issue-filters/AddIssueFilterMenu.vue', () => ({
-  __esModule: true,
-  default: { template: '<div class="issue-filter-menu-stub" />' }
-}))
 vi.mock('../services/api/project', () => ({
   projectApi: { listAssignees: vi.fn().mockResolvedValue([]), listMembers: vi.fn().mockResolvedValue([]) }
 }))
@@ -101,6 +97,34 @@ describe('BoardView display controls', () => {
     const fieldLabels = [...host.querySelectorAll<HTMLElement>('.popover-display-options .popover-display-option')]
       .map((label) => label.textContent?.trim())
     expect(fieldLabels).not.toContain('状态')
+  })
+
+  it('selects a filter from the keyboard and unwinds layers before restoring the trigger', async () => {
+    const { host, taskStore } = await mountBoard()
+    const filter = host.querySelector<HTMLButtonElement>('.command-btn-filter')!
+    filter.click()
+    await flush()
+    const status = Array.from(host.querySelectorAll<HTMLButtonElement>('.filter-menu-item'))
+      .find((item) => item.textContent?.trim() === '状态')!
+    status.focus()
+    status.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    await flush()
+    const panel = document.querySelector('[data-filter-submenu]')!
+    expect(panel.contains(document.activeElement)).toBe(true)
+    const todo = Array.from(panel.querySelectorAll('button'))
+      .find((item) => item.textContent?.trim() === '待处理')!
+    todo.click()
+    await nextTick()
+    expect(taskStore.filterStatusList).toEqual(['todo'])
+    expect(todo.getAttribute('aria-pressed')).toBe('true')
+    todo.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(document.querySelector('[data-filter-submenu]')).toBeNull()
+    expect(document.activeElement).toBe(status)
+    status.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flush()
+    expect(host.querySelector('.popover-filter')).toBeNull()
+    expect(document.activeElement).toBe(filter)
   })
 
   it('keeps all scope tabs flat without refetching tasks', async () => {

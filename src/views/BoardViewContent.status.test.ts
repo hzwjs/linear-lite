@@ -112,6 +112,40 @@ describe('active list status updates', () => {
     expect(view.panel.workspaceSourceLabel).toBe('待规划')
   })
 
+  it('highlights a valid board drop target and saves through the task status lane', async () => {
+    const first = task('ENG-1')
+    const second = task('ENG-2', { status: 'in_progress' })
+    const view = await mountWorkspace([first, second])
+    const mode = useViewModeStore()
+    mode.setView('board')
+    mode.setGroupBy('status')
+    await flush()
+    const source = view.host.querySelector<HTMLElement>('.task-card[data-task-id="ENG-1"]')!
+    const origin = source.closest('.column')!
+    const destination = view.host.querySelector('.task-card[data-task-id="ENG-2"]')!.closest('.column')!
+    const transfer = { effectAllowed: 'none', dropEffect: 'none', setData: vi.fn() }
+    const drag = (target: Element, name: string) => {
+      const event = new Event(name, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'dataTransfer', { value: transfer })
+      target.dispatchEvent(event)
+      return event
+    }
+    vi.mocked(taskApi.update).mockResolvedValue({
+      task: { ...first, status: 'in_progress' }, autoCompletedAncestors: []
+    })
+
+    drag(source, 'dragstart')
+    expect(drag(origin, 'dragover').defaultPrevented).toBe(false)
+    expect(drag(destination, 'dragover').defaultPrevented).toBe(true)
+    await nextTick()
+    expect(destination.classList.contains('column--drop-target')).toBe(true)
+    drag(destination, 'drop')
+    await flush()
+    expect(destination.classList.contains('column--drop-target')).toBe(false)
+    expect(taskApi.update).toHaveBeenCalledWith(first.id, expect.objectContaining({ status: 'in_progress' }))
+    expect(view.host.querySelector('.status-feedback')?.textContent).toContain('进行中')
+  })
+
   it('shows pending feedback, then locates the confirmed row in cross-status sorted order', async () => {
     const first = task('ENG-1')
     const second = task('ENG-2', { status: 'in_progress', updatedAt: 20 })

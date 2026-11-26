@@ -565,7 +565,11 @@ watch(
   }
 )
 
-async function locateTask(taskId: string, focus = true): Promise<boolean> {
+function getScrollOffset() {
+  return { top: scrollRef.value?.scrollTop ?? 0, left: scrollRef.value?.scrollLeft ?? 0 }
+}
+
+async function locateTask(taskId: string, focus = true, scrollOffset?: ReturnType<typeof getScrollOffset>): Promise<boolean> {
   const group = props.groups.find((candidate) => candidate.rows != null
     ? candidate.rows.some((row) => row.task.id === taskId)
     : candidate.tasks.some((task) => task.id === taskId))
@@ -578,6 +582,11 @@ async function locateTask(taskId: string, focus = true): Promise<boolean> {
     subtaskExpanded.value = expanded
   }
   await nextTick()
+  if (scrollOffset && scrollRef.value) {
+    scrollRef.value.scrollTop = scrollOffset.top
+    scrollRef.value.scrollLeft = scrollOffset.left
+    await nextTick()
+  }
   if (!(await groupWindowRefs.get(group.key)?.ensureTaskVisible(taskId))) return false
   const element = Array.from(scrollRef.value?.querySelectorAll<HTMLElement>('[data-task-id]') ?? [])
     .find((candidate) => candidate.dataset.taskId === taskId)
@@ -588,7 +597,7 @@ async function locateTask(taskId: string, focus = true): Promise<boolean> {
   return true
 }
 
-defineExpose({ locateTask })
+defineExpose({ locateTask, getScrollOffset })
 
 watch(
   () => props.selectedTaskId,
@@ -847,6 +856,8 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
             @mouseenter="setHoveredId(row.task.id)"
             @mouseleave="setHoveredId(null)"
             @click="onRowClick(row.task)"
+            @keydown.enter.self.prevent="onRowClick(row.task)"
+            @keydown.space.self.prevent="onRowClick(row.task)"
           >
             <div class="task-row-meta-leading">
               <div
@@ -893,7 +904,10 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
               </div>
             </div>
             <span class="task-row-key-wrap" :title="row.task.id">
-              <span class="task-row-key">{{ row.task.id }}</span>
+              <span class="task-row-key">
+                <span class="task-row-key-prefix">{{ row.task.id.slice(0, row.task.id.lastIndexOf('-') + 1) }}</span>
+                <span>{{ row.task.id.slice(row.task.id.lastIndexOf('-') + 1) }}</span>
+              </span>
               <button
                 type="button"
                 class="task-row-copy-key"
@@ -1086,14 +1100,14 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  --list-row-border: #f5f5f5;
+  --list-row-border: var(--color-border-subtle);
   /** 子任务展开列宽：与分组 chevron 同宽，整表无子任务树时收起 */
   --task-row-sub-expand-width: 22px;
   --task-row-pad-left: 6px;
   /** 展开钮 / 复选框 / 优先级 三者之间的间距（行内其余列仍用 .task-row 的 gap） */
   --task-row-meta-leading-gap: 3px;
   /** 任务编号列固定宽度，确保后续状态列在纵向列表中对齐 */
-  --task-row-key-column-width: 112px;
+  --task-row-key-column-width: 148px;
 }
 
 .list-view-scroll {
@@ -1121,7 +1135,7 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   margin: 8px 0 4px;
   padding: 0 10px;
   min-height: 38px;
-  background: linear-gradient(90deg, var(--color-bg-muted), var(--color-bg-subtle));
+  background: var(--color-bg-subtle);
   border: 1px solid var(--color-border-subtle);
   border-radius: 8px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
@@ -1195,7 +1209,7 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   flex-direction: column;
 }
 
-/* 行：分割线更轻；选中态仅左侧条，背景与 hover 一致不抢眼 */
+/* 行的悬停、选中和键盘焦点各有独立标记。 */
 .task-row-meta-leading {
   display: flex;
   flex-direction: row;
@@ -1256,17 +1270,11 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   border-bottom: none;
 }
 .task-row:hover {
-  background: color-mix(in srgb, var(--color-bg-hover) 68%, transparent);
-}
-.task-row.selected {
-  background: var(--color-bg-hover);
-  box-shadow: inset 2px 0 0 var(--color-accent);
-}
-.task-row.selected:hover {
   background: var(--color-bg-hover);
 }
+.task-row.selected,
 .task-row--opening {
-  background: var(--color-bg-hover);
+  background: var(--color-bg-active);
   box-shadow: inset 2px 0 0 var(--color-accent);
 }
 .task-row-opening-spinner {
@@ -1281,8 +1289,8 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   .task-row-opening-spinner { animation: none; }
 }
 .task-row:focus-visible {
-  box-shadow: inset 2px 0 0 var(--color-accent);
-  background: var(--color-bg-hover);
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
 }
 
 .task-row-leading {
@@ -1322,14 +1330,18 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   color: var(--color-text-muted);
 }
 .task-row-key {
+  display: flex;
   flex: 1 1 auto;
   min-width: 0;
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-medium);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: 0;
   white-space: nowrap;
+}
+.task-row-key-prefix {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1358,6 +1370,7 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   transition: opacity var(--transition-fast), color var(--transition-fast), background var(--transition-fast);
 }
 .task-row-copy-key.visible,
+.task-row:focus-within .task-row-copy-key,
 .task-row-key-wrap:hover .task-row-copy-key,
 .task-row-copy-key:focus-visible { opacity: 1; }
 .task-row-copy-key:hover,
@@ -1407,7 +1420,8 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   opacity: 0;
   transition: opacity var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
 }
-.task-row-copy-title.visible {
+.task-row-copy-title.visible,
+.task-row:focus-within .task-row-copy-title {
   opacity: 1;
 }
 .task-row-copy-title.success {
@@ -1738,7 +1752,8 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   opacity: 0;
   transition: opacity var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
 }
-.task-row-add.visible {
+.task-row-add.visible,
+.task-row:focus-within .task-row-add {
   opacity: 1;
 }
 .task-row-add:hover {
@@ -1756,7 +1771,8 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   opacity: 0;
   pointer-events: none;
 }
-.task-row-select.visible {
+.task-row-select.visible,
+.task-row:focus-within .task-row-select {
   opacity: 1;
   pointer-events: auto;
 }

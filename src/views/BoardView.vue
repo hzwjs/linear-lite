@@ -214,17 +214,16 @@ function clearIssueFiltersPanel() {
   store.clearIssueFilters()
 }
 
-function onFilterPanelKeydownCapture(e: KeyboardEvent) {
-  if (e.key !== 'Escape') return
-  const t = e.target as HTMLElement | null
-  if (t?.closest('.custom-select-list')) return
+function onFilterPanelKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || e.defaultPrevented) return
   e.preventDefault()
+  if (addIssueFilterMenuRef.value?.closeSubmenu()) return
   closeFilterPopover()
   nextTick(() => filterTriggerRef.value?.querySelector<HTMLButtonElement>('button')?.focus())
 }
 
-function onDisplayPanelKeydownCapture(e: KeyboardEvent) {
-  if (e.key !== 'Escape') return
+function onDisplayPanelKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || e.defaultPrevented) return
   e.preventDefault()
   closeDisplayPopover()
   nextTick(() => displayTriggerRef.value?.querySelector<HTMLButtonElement>('button')?.focus())
@@ -416,9 +415,7 @@ watch(displayPopoverOpen, (open) => {
   nextTick(() => {
     const pop = displayPopoverRef.value
     if (!pop) return
-    const input = pop.querySelector<HTMLInputElement>('input')
-    if (input) input.focus()
-    else pop.querySelector<HTMLElement>('.popover-display-option')?.focus()
+    pop.querySelector<HTMLElement>('button, input')?.focus()
   })
 })
 
@@ -497,6 +494,9 @@ function onClickOutsideFilter(event: MouseEvent) {
 function onClickOutsideDisplay(event: MouseEvent) {
   const el = displayPopoverRef.value
   const trigger = displayTriggerRef.value
+  const popoverId = (event.target as Element | null)?.closest('.custom-select-list')?.id
+  if (popoverId && Array.from(el?.querySelectorAll('[aria-controls]') ?? [])
+    .some(option => option.getAttribute('aria-controls') === popoverId)) return
   if (el?.contains(event.target as Node) || trigger?.contains(event.target as Node)) return
   closeDisplayPopover()
 }
@@ -515,6 +515,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
             type="button"
             class="scope-tab"
             :class="{ active: scopeTab === 'all' }"
+            :aria-pressed="scopeTab === 'all'"
             @click="setScopeTab('all')"
           >
             {{ t('boardView.allIssues') }}
@@ -523,6 +524,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
             type="button"
             class="scope-tab"
             :class="{ active: scopeTab === 'active' }"
+            :aria-pressed="scopeTab === 'active'"
             @click="setScopeTab('active')"
           >
             {{ t('boardView.active') }}
@@ -531,6 +533,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
             type="button"
             class="scope-tab"
             :class="{ active: scopeTab === 'backlog' }"
+            :aria-pressed="scopeTab === 'backlog'"
             @click="setScopeTab('backlog')"
           >
             {{ t('boardView.backlog') }}
@@ -553,7 +556,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
             aria-haspopup="true"
             :aria-expanded="filterPopoverOpen"
             :title="t('common.filter')"
-            @click="filterPopoverOpen = !filterPopoverOpen"
+            @click="filterPopoverOpen ? closeFilterPopover() : filterPopoverOpen = true"
           >
             <Filter class="icon-14" />
             <span class="command-label">{{ t('common.filter') }}</span>
@@ -562,12 +565,12 @@ function onClickOutsideDisplay(event: MouseEvent) {
             </span>
           </button>
           <div
-            v-show="filterPopoverOpen"
+            v-if="filterPopoverOpen"
             ref="filterPopoverRef"
             class="popover popover-filter"
             role="dialog"
             :aria-label="t('boardView.filterOptions')"
-            @keydown.capture="onFilterPanelKeydownCapture"
+            @keydown="onFilterPanelKeydown"
           >
             <AddIssueFilterMenu
               ref="addIssueFilterMenuRef"
@@ -597,12 +600,12 @@ function onClickOutsideDisplay(event: MouseEvent) {
             <span class="command-label">{{ t('common.display') }}</span>
           </button>
           <div
-            v-show="displayPopoverOpen"
+            v-if="displayPopoverOpen"
             ref="displayPopoverRef"
             class="popover popover-display"
             role="dialog"
             :aria-label="t('boardView.displayOptions')"
-            @keydown.capture="onDisplayPanelKeydownCapture"
+            @keydown="onDisplayPanelKeydown"
           >
             <div class="popover-divider" role="separator" />
             <h3 class="popover-section-title">{{ t('boardView.viewSectionTitle') }}</h3>
@@ -703,6 +706,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
             type="button"
             class="toggle-btn"
             :class="{ active: viewType === 'board' }"
+            :aria-pressed="viewType === 'board'"
             @click="setView('board')"
           >
             {{ t('common.board') }}
@@ -711,6 +715,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
             type="button"
             class="toggle-btn"
             :class="{ active: viewType === 'list' }"
+            :aria-pressed="viewType === 'list'"
             @click="setView('list')"
           >
             {{ t('common.list') }}
@@ -719,6 +724,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
             type="button"
             class="toggle-btn"
             :class="{ active: viewType === 'gantt' }"
+            :aria-pressed="viewType === 'gantt'"
             @click="setView('gantt')"
           >
             {{ t('common.gantt') }}
@@ -756,7 +762,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
             <span class="filter-condition-dim">{{ t('common.status') }}</span>
             <span class="filter-condition-op">{{ t('boardView.filterOp.includeAnyOf') }}</span>
             <span class="filter-condition-value">{{ statusFilterLabel }}</span>
-            <button type="button" class="filter-condition-remove" @click="store.filterStatusList = []">
+            <button type="button" class="filter-condition-remove" :aria-label="t('boardView.removeFilter', { field: t('common.status') })" @click="store.filterStatusList = []">
               <X class="icon-12" />
             </button>
           </div>
@@ -765,7 +771,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
             <span class="filter-condition-dim">{{ t('common.priority') }}</span>
             <span class="filter-condition-op">{{ t('boardView.filterOp.includeAnyOf') }}</span>
             <span class="filter-condition-value">{{ priorityFilterLabel }}</span>
-            <button type="button" class="filter-condition-remove" @click="store.filterPriorityList = []">
+            <button type="button" class="filter-condition-remove" :aria-label="t('boardView.removeFilter', { field: t('common.priority') })" @click="store.filterPriorityList = []">
               <X class="icon-12" />
             </button>
           </div>
@@ -774,7 +780,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
             <span class="filter-condition-dim">{{ t('common.assignee') }}</span>
             <span class="filter-condition-op">{{ t('boardView.filterOp.includeAnyOf') }}</span>
             <span class="filter-condition-value">{{ assigneeFilterLabel }}</span>
-            <button type="button" class="filter-condition-remove" @click="clearAssigneeFilter">
+            <button type="button" class="filter-condition-remove" :aria-label="t('boardView.removeFilter', { field: t('common.assignee') })" @click="clearAssigneeFilter">
               <X class="icon-12" />
             </button>
           </div>
@@ -791,11 +797,11 @@ function onClickOutsideDisplay(event: MouseEvent) {
               />
               <span>{{ store.filterLabelIds.length }} {{ t('boardView.labelsCount') }}</span>
             </span>
-            <button type="button" class="filter-condition-remove" @click="store.filterLabelIds = []">
+            <button type="button" class="filter-condition-remove" :aria-label="t('boardView.removeFilter', { field: t('boardView.labels') })" @click="store.filterLabelIds = []">
               <X class="icon-12" />
             </button>
           </div>
-          <button type="button" class="filter-add-more" @click="filterPopoverOpen = true">
+          <button type="button" class="filter-add-more" :aria-label="t('boardView.addFilterPlaceholder')" @click="filterPopoverOpen = true">
             <Plus class="icon-12" />
           </button>
         </div>
@@ -887,7 +893,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
   align-items: center;
   gap: 6px;
   background: var(--color-accent);
-  color: white;
+  color: var(--color-text-on-accent);
   padding: 4px 10px;
   min-height: 26px;
   border-radius: var(--radius-sm);
@@ -925,10 +931,14 @@ function onClickOutsideDisplay(event: MouseEvent) {
   background: var(--color-bg-hover);
 }
 .scope-tab.active {
-  color: var(--color-text-primary);
-  background: var(--color-bg-base);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 0 0 1px var(--color-border-subtle);
-  font-weight: var(--font-weight-medium);
+  color: var(--color-accent-text);
+  background: var(--color-accent-muted);
+  box-shadow: inset 0 -2px var(--color-accent);
+  font-weight: var(--font-weight-semibold);
+}
+.scope-tab:focus-visible,
+.toggle-btn:focus-visible {
+  outline-offset: -2px;
 }
 .scope-tab:active,
 .toggle-btn:active {
@@ -977,8 +987,8 @@ function onClickOutsideDisplay(event: MouseEvent) {
   white-space: nowrap;
   gap: 6px;
   padding: 4px 8px 4px 10px;
-  background: var(--color-bg-base);
-  border: 1px solid var(--color-border-subtle);
+  background: var(--color-accent-muted);
+  border: 1px solid var(--color-accent-muted-border);
   border-radius: 6px;
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
@@ -997,7 +1007,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
   font-size: 11px;
 }
 .filter-condition-value {
-  color: var(--color-text-primary);
+  color: var(--color-accent-text);
   font-weight: var(--font-weight-medium);
 }
 .filter-condition-labels {
@@ -1046,7 +1056,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
   transition: border-color var(--transition-fast), color var(--transition-fast);
 }
 .filter-add-more:hover {
-  border-color: var(--color-border-medium);
+  border-color: var(--color-border-strong);
   color: var(--color-text-secondary);
 }
 .filter-bar-actions {
@@ -1136,7 +1146,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
   transform: scale(0.97);
 }
 .command-btn.active {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   background: var(--color-accent-muted);
 }
 .command-btn.small {
@@ -1233,7 +1243,8 @@ function onClickOutsideDisplay(event: MouseEvent) {
   background: var(--color-bg-hover);
 }
 .command-btn-filter.has-active-filters {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
+  background: var(--color-accent-muted);
 }
 .filter-active-badge {
   margin-left: 4px;
@@ -1405,10 +1416,9 @@ function onClickOutsideDisplay(event: MouseEvent) {
   background: var(--color-bg-hover);
 }
 .toggle-btn.active {
-  background: var(--color-bg-base);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-  color: var(--color-text-primary);
-  font-weight: var(--font-weight-medium);
+  background: var(--color-accent-muted);
+  color: var(--color-accent-text);
+  font-weight: var(--font-weight-semibold);
 }
 @media (min-width: 900px) {
   .toolbar-options .command-btn {

@@ -19,6 +19,7 @@ function onKeydown(event: KeyboardEvent) {
   if (!props.modelValue) return
   if (event.key === 'Escape') {
     event.preventDefault()
+    event.stopImmediatePropagation()
     close()
     return
   }

@@ -212,4 +212,30 @@ describe('DocumentTabs.vue', () => {
     expect(selectedId).toBe(2)
     app.unmount()
   })
+
+  it('closes the overflow menu on Escape and returns focus to its trigger', async () => {
+    const app = createApp(DocumentTabs, { tabs: testTabs, activeId: 1 }).use(i18n)
+    app.mount(host)
+    await nextTick()
+
+    const trigger = host.querySelector('.document-tabs__more-btn') as HTMLButtonElement
+    trigger.click()
+    await nextTick()
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+
+    const menuItem = document.body.querySelector('.document-tabs-more-menu__item') as HTMLElement
+    expect(document.activeElement).toBe(menuItem)
+    menuItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+
+    expect(document.body.querySelector('.document-tabs-more-menu')).toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+
+    let escapedToParent = false
+    host.addEventListener('keydown', (event) => { escapedToParent = event.key === 'Escape' })
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(escapedToParent).toBe(true)
+    app.unmount()
+  })
 })

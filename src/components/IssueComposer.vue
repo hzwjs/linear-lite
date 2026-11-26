@@ -18,6 +18,7 @@ import CustomDatePicker from './ui/CustomDatePicker.vue'
 import AssigneeSelect from './ui/AssigneeSelect.vue'
 import TaskLabelCombobox from './TaskLabelCombobox.vue'
 import type { CustomSelectOption } from './ui/CustomSelect.vue'
+import TaskStatusIcon from './TaskStatusIcon.vue'
 import {
   PriorityUrgentIcon,
   PriorityHighIcon,
@@ -65,6 +66,7 @@ const labels = ref<ComposerLabel[]>([])
 const labelInput = ref('')
 const createMore = ref(false)
 const isSaving = ref(false)
+const createError = ref('')
 const assignees = computed(() => {
   const projectId = projectStore.activeProjectId
   return projectId == null ? [] : assigneeStore.optionsByProject[projectId] ?? []
@@ -148,6 +150,7 @@ function resetForm() {
   labelInput.value = ''
   composerAttachmentQueue.value = []
   composerAttachmentPickError.value = ''
+  createError.value = ''
 }
 
 function openComposerAttachmentInput() {
@@ -253,6 +256,7 @@ async function handleCreate() {
   if (!title.value.trim() || isSaving.value) return
   if (descriptionUploadState.value.hasPending || descriptionUploadState.value.hasFailed) return
 
+  createError.value = ''
   isSaving.value = true
   const plannedStartMs = parseDateInputValue(plannedStartDate.value)
   const dueDateMs = parseDateInputValue(dueDate.value)
@@ -291,7 +295,7 @@ async function handleCreate() {
       emit('close')
     }
   } catch (error) {
-    console.error('Failed to create task:', error)
+    createError.value = toApiError(error).message || t('taskStore.errors.createFailed')
   } finally {
     isSaving.value = false
   }
@@ -307,7 +311,7 @@ async function handleCreate() {
       aria-modal="true"
       :aria-label="t('issueComposer.dialogLabel')"
     >
-      <div class="composer-panel" @keydown.esc="emit('close')">
+      <div class="composer-panel" @keydown.esc.prevent.stop="emit('close')">
         <div class="composer-header">
           <div class="composer-title">{{ t('issueComposer.title') }}</div>
           <button class="composer-close" type="button" :aria-label="t('common.close')" @click="emit('close')">
@@ -396,7 +400,11 @@ async function handleCreate() {
               search-shortcut-badge="S"
               :aria-label="t('common.status')"
               trigger-class="composer-trigger"
-            />
+            >
+              <template #icon="{ option, size }">
+                <TaskStatusIcon :status="option.value as Status" :size="size" />
+              </template>
+            </CustomSelect>
             <CustomSelect
               class="composer-property composer-property--priority"
               id="composer-priority"
@@ -451,6 +459,7 @@ async function handleCreate() {
           </div>
         </div>
 
+        <p v-if="createError" class="composer-create-error" role="alert">{{ createError }}</p>
         <div class="composer-footer">
           <label class="composer-more">
             <input v-model="createMore" type="checkbox" />
@@ -459,7 +468,8 @@ async function handleCreate() {
           <button
             class="composer-submit"
             type="button"
-            :disabled="!title.trim() || isSaving"
+            :disabled="!title.trim() || isSaving || descriptionUploadState.hasPending || descriptionUploadState.hasFailed"
+            :aria-busy="isSaving"
             @click="handleCreate"
           >
             {{ isSaving ? t('issueComposer.creatingIssue') : t('issueComposer.createIssue') }}
@@ -542,7 +552,7 @@ async function handleCreate() {
 }
 
 .composer-close:focus-visible {
-  outline: 2px solid var(--color-border-strong);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 1px;
 }
 
@@ -595,8 +605,10 @@ async function handleCreate() {
 .composer-title-input::placeholder {
   color: var(--color-text-muted);
 }
-.composer-title-input:focus {
-  outline: none;
+.composer-title-input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
 }
 
 .description-section {
@@ -726,10 +738,22 @@ async function handleCreate() {
   font-size: var(--font-size-body);
 }
 
-:deep(.composer-trigger:hover),
-:deep(.composer-trigger[aria-expanded='true']) {
+:deep(.composer-trigger:hover) {
   background: var(--color-bg-hover);
   border-color: var(--color-border-subtle);
+}
+
+:deep(.composer-trigger[aria-expanded='true']) {
+  background: var(--color-accent-muted);
+  border-color: var(--color-accent-muted-border);
+  color: var(--color-accent-text);
+}
+
+:deep(.composer-trigger:focus-visible),
+.composer-submit:focus-visible,
+.content-action-btn:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
 }
 
 :deep(.composer-property) {
@@ -758,6 +782,13 @@ async function handleCreate() {
   padding-inline: 8px;
 }
 
+.composer-create-error {
+  margin: 0;
+  padding: 8px var(--composer-inset);
+  color: var(--color-danger);
+  font-size: var(--font-size-caption);
+}
+
 .composer-footer {
   flex: 0 0 var(--composer-footer-height);
   background: var(--color-bg-subtle);
@@ -780,6 +811,10 @@ async function handleCreate() {
   padding: 7px 12px;
   font-size: 13px;
   font-weight: 600;
+}
+
+.composer-submit:hover:not(:disabled) {
+  background: var(--color-accent-hover);
 }
 
 .composer-submit:disabled {

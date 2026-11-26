@@ -133,7 +133,7 @@ function onClear() {
   opacity: 1;
 }
 .task-row-inline-date-trigger:focus-visible {
-  outline: 2px solid var(--color-status-done);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
 .task-meta-date-icon {

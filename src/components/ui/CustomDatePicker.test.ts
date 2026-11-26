@@ -28,13 +28,19 @@ describe('CustomDatePicker', () => {
       expect(document.querySelector('.custom-date-picker-panel')).not.toBeNull()
       expect(document.querySelectorAll('.custom-date-picker-panel .calendar-day:not(.pad)').length).toBeGreaterThan(27)
 
+      const globalHandler = vi.fn()
+      document.addEventListener('keydown', globalHandler)
       document.querySelector<HTMLElement>('.custom-date-picker-panel')!.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
       )
       await nextTick()
       expect(document.querySelector('.custom-date-picker-panel')).toBeNull()
       expect(document.activeElement).toBe(trigger)
       expect(onUpdate).not.toHaveBeenCalled()
+      expect(globalHandler).not.toHaveBeenCalled()
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      expect(globalHandler).toHaveBeenCalledOnce()
+      document.removeEventListener('keydown', globalHandler)
     } finally {
       app.unmount()
     }

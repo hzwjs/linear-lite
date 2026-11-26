@@ -1048,6 +1048,7 @@ export default function BlockNoteEditorReact(props: BlockNoteEditorReactProps) {
   mentionDocumentsRef.current = mentionDocuments
 
   const onChangeResolved = onChange
+  const initializingMarkdownRef = useRef(false)
   const onChangeRef = useRef(onChangeResolved)
   onChangeRef.current = onChangeResolved
 
@@ -1281,7 +1282,13 @@ export default function BlockNoteEditorReact(props: BlockNoteEditorReactProps) {
     try {
       const blocks = editor.tryParseMarkdownToBlocks(raw)
       if (blocks.length > 0) {
-        editor.replaceBlocks(editor.document, blocks)
+        // Markdown 转换只初始化编辑器，不应触发任务自动保存。
+        initializingMarkdownRef.current = true
+        try {
+          editor.replaceBlocks(editor.document, blocks)
+        } finally {
+          initializingMarkdownRef.current = false
+        }
       }
     } catch {
       // Ignore conversion errors; editor will start empty
@@ -1342,6 +1349,7 @@ export default function BlockNoteEditorReact(props: BlockNoteEditorReactProps) {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const emitDocumentToVue = useCallback(() => {
+    if (initializingMarkdownRef.current) return
     if (editorRootRef.current && mermaidLayerRef.current) {
       hydrateMermaidPreviewBlocks(editorRootRef.current, mermaidLayerRef.current, editor.document)
     }

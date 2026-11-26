@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch, type Component } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   BarChart3,
@@ -20,15 +20,8 @@ import {
   PriorityMediumIcon,
   PriorityLowIcon
 } from '../icons/PriorityIcons'
-import {
-  Circle,
-  CircleX,
-  CheckCircle,
-  Copy,
-  Eye,
-  Loader2
-} from 'lucide-vue-next'
 import { getInitials, getAvatarColorByUsername } from '../../utils/avatar'
+import TaskStatusIcon from '../TaskStatusIcon.vue'
 
 type SubKey = 'title' | 'status' | 'priority' | 'assignee' | 'labels'
 
@@ -46,6 +39,7 @@ const menuSearch = ref('')
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const activeSub = ref<SubKey | null>(null)
 const menuRef = ref<HTMLElement | null>(null)
+const submenuRef = ref<HTMLElement | null>(null)
 const itemRefs = ref<Map<SubKey, HTMLElement>>(new Map())
 let leaveTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -81,7 +75,7 @@ function cancelLeaveTimer() {
 function scheduleCloseSub() {
   cancelLeaveTimer()
   leaveTimer = setTimeout(() => {
-    activeSub.value = null
+    if (!submenuRef.value?.contains(document.activeElement)) activeSub.value = null
   }, 150)
 }
 
@@ -102,6 +96,32 @@ function onSubLeave() {
   scheduleCloseSub()
 }
 
+async function focusSubmenu(key: SubKey) {
+  onRowEnter(key)
+  await nextTick()
+  const panel = submenuRef.value
+  if (!panel) return
+  const focusTarget = panel.querySelector<HTMLElement>('input, button') ?? panel
+  focusTarget.focus()
+}
+
+function closeSubmenu(): boolean {
+  const key = activeSub.value
+  cancelLeaveTimer()
+  if (!key) return false
+  activeSub.value = null
+  itemRefs.value.get(key)?.focus()
+  return true
+}
+
+function onSubmenuKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' && event.key !== 'ArrowLeft') return
+  if (event.key === 'ArrowLeft' && event.target instanceof HTMLInputElement) return
+  event.preventDefault()
+  event.stopPropagation()
+  closeSubmenu()
+}
+
 type DimRow = { key: SubKey; label: string; icon: Component }
 
 const allDimensions = computed<DimRow[]>(() => [
@@ -118,15 +138,7 @@ const visibleDimensions = computed(() => {
   return allDimensions.value.filter((d) => d.label.toLowerCase().includes(q))
 })
 
-const statusOptions: { value: Status; icon: Component }[] = [
-  { value: 'backlog', icon: CircleDashed },
-  { value: 'todo', icon: Circle },
-  { value: 'in_progress', icon: Loader2 },
-  { value: 'in_review', icon: Eye },
-  { value: 'done', icon: CheckCircle },
-  { value: 'canceled', icon: CircleX },
-  { value: 'duplicate', icon: Copy }
-]
+const statusOptions: Status[] = ['backlog', 'todo', 'in_progress', 'in_review', 'done', 'canceled', 'duplicate']
 
 const priorityOptions: { value: Priority; icon: Component }[] = [
   { value: 'urgent', icon: PriorityUrgentIcon as Component },
@@ -269,7 +281,8 @@ function labelColor(id: number): string {
 }
 
 defineExpose({
-  focusMenuSearch: () => searchInputRef.value?.focus()
+  focusMenuSearch: () => searchInputRef.value?.focus(),
+  closeSubmenu
 })
 </script>
 
@@ -283,38 +296,48 @@ defineExpose({
         class="filter-menu-search"
         :placeholder="t('boardView.addFilterPlaceholder')"
         autocomplete="off"
+        @keydown.down.prevent="visibleDimensions[0] && itemRefs.get(visibleDimensions[0].key)?.focus()"
       />
-      <kbd class="filter-menu-kbd">F</kbd>
     </div>
 
     <ul class="filter-menu-list">
       <li
         v-for="dim in visibleDimensions"
         :key="dim.key"
-        :ref="(el) => setItemRef(el as HTMLElement, dim.key)"
-        class="filter-menu-item"
-        :class="{ active: activeSub === dim.key }"
         @mouseenter="onRowEnter(dim.key)"
         @mouseleave="onRowLeave"
       >
-        <component :is="dim.icon" class="filter-menu-icon" />
-        <span class="filter-menu-label">{{ dim.label }}</span>
-        <ChevronRight class="filter-menu-arrow" />
+        <button
+          :ref="(el) => setItemRef(el as HTMLElement, dim.key)"
+          type="button"
+          class="filter-menu-item"
+          :class="{ active: activeSub === dim.key }"
+          :aria-expanded="activeSub === dim.key"
+          @click="focusSubmenu(dim.key)"
+          @keydown.right.prevent="focusSubmenu(dim.key)"
+        >
+          <component :is="dim.icon" class="filter-menu-icon" />
+          <span class="filter-menu-label">{{ dim.label }}</span>
+          <ChevronRight class="filter-menu-arrow" />
+        </button>
       </li>
     </ul>
 
     <Teleport to="body">
       <div
         v-if="activeSub != null"
+        ref="submenuRef"
         class="filter-submenu"
         :class="{
           'filter-submenu--assignee-panel': activeSub === 'assignee',
           'filter-submenu--title-panel': activeSub === 'title'
         }"
         data-filter-submenu
+        tabindex="-1"
         :style="subMenuStyle"
         @mouseenter="onSubEnter"
         @mouseleave="onSubLeave"
+        @keydown="onSubmenuKeydown"
       >
         <div v-if="activeSub === 'title'" class="filter-title-wrap">
           <label class="filter-title-label" for="issue-title-filter-input">
@@ -334,32 +357,24 @@ defineExpose({
         </div>
         <template v-if="activeSub === 'status'">
           <ul class="filter-submenu-list">
-            <li
-              v-for="opt in statusOptions"
-              :key="opt.value"
-              class="filter-submenu-item"
-              :class="{ selected: isStatusChecked(opt.value) }"
-              @click="selectStatus(opt.value)"
-            >
-              <component :is="opt.icon" class="filter-submenu-icon" />
-              <span class="filter-submenu-label">{{ getStatusLabel(opt.value) }}</span>
-              <Check v-if="isStatusChecked(opt.value)" class="filter-submenu-check" />
+            <li v-for="status in statusOptions" :key="status">
+              <button type="button" class="filter-submenu-item" :class="{ selected: isStatusChecked(status) }" :aria-pressed="isStatusChecked(status)" @click="selectStatus(status)">
+                <TaskStatusIcon :status="status" :size="15" />
+                <span class="filter-submenu-label">{{ getStatusLabel(status) }}</span>
+                <Check v-if="isStatusChecked(status)" class="filter-submenu-check" />
+              </button>
             </li>
           </ul>
         </template>
 
         <template v-else-if="activeSub === 'priority'">
           <ul class="filter-submenu-list">
-            <li
-              v-for="opt in priorityOptions"
-              :key="opt.value"
-              class="filter-submenu-item"
-              :class="{ selected: isPriorityChecked(opt.value) }"
-              @click="selectPriority(opt.value)"
-            >
-              <component :is="opt.icon" class="filter-submenu-icon" />
-              <span class="filter-submenu-label">{{ getPriorityLabel(opt.value) }}</span>
-              <Check v-if="isPriorityChecked(opt.value)" class="filter-submenu-check" />
+            <li v-for="opt in priorityOptions" :key="opt.value">
+              <button type="button" class="filter-submenu-item" :class="{ selected: isPriorityChecked(opt.value) }" :aria-pressed="isPriorityChecked(opt.value)" @click="selectPriority(opt.value)">
+                <component :is="opt.icon" class="filter-submenu-icon" />
+                <span class="filter-submenu-label">{{ getPriorityLabel(opt.value) }}</span>
+                <Check v-if="isPriorityChecked(opt.value)" class="filter-submenu-check" />
+              </button>
             </li>
           </ul>
         </template>
@@ -378,10 +393,11 @@ defineExpose({
               />
             </div>
             <ul class="filter-assignee-list">
-              <li
-                v-if="showAssigneeUnassignedRow"
+              <li v-if="showAssigneeUnassignedRow">
+                <button type="button"
                 class="filter-assignee-row"
                 :class="{ selected: isAssigneeChecked('unassigned') }"
+                :aria-pressed="isAssigneeChecked('unassigned')"
                 @click="selectAssignee('unassigned')"
               >
                 <span class="filter-assignee-row-inner">
@@ -389,12 +405,13 @@ defineExpose({
                   <span class="filter-assignee-label">{{ t('common.unassigned') }}</span>
                 </span>
                 <Check v-if="isAssigneeChecked('unassigned')" class="filter-assignee-check" :size="16" />
+                </button>
               </li>
-              <li
-                v-for="assignee in filteredAssignees"
-                :key="assignee.key"
+              <li v-for="assignee in filteredAssignees" :key="assignee.key">
+                <button type="button"
                 class="filter-assignee-row"
                 :class="{ selected: isAssigneeChecked(assignee.key) }"
+                :aria-pressed="isAssigneeChecked(assignee.key)"
                 @click="selectAssignee(assignee.key)"
               >
                 <span class="filter-assignee-row-inner">
@@ -414,6 +431,7 @@ defineExpose({
                   <span v-if="assignee.principalType === 'external'" class="filter-assignee-type">{{ t('assigneeSelect.external') }}</span>
                 </span>
                 <Check v-if="isAssigneeChecked(assignee.key)" class="filter-assignee-check" :size="16" />
+                </button>
               </li>
             </ul>
           </div>
@@ -434,16 +452,12 @@ defineExpose({
               {{ t('boardView.noLabelsMatch') }}
             </div>
             <ul v-else class="filter-submenu-list">
-              <li
-                v-for="row in labelRows"
-                :key="row.id"
-                class="filter-submenu-item"
-                :class="{ selected: isLabelChecked(row.id) }"
-                @click="store.toggleFilterLabelId(row.id)"
-              >
-                <span class="filter-submenu-dot" :style="{ background: labelColor(row.id) }" />
-                <span class="filter-submenu-label">{{ row.name }}</span>
-                <Check v-if="isLabelChecked(row.id)" class="filter-submenu-check" />
+              <li v-for="row in labelRows" :key="row.id">
+                <button type="button" class="filter-submenu-item" :class="{ selected: isLabelChecked(row.id) }" :aria-pressed="isLabelChecked(row.id)" @click="store.toggleFilterLabelId(row.id)">
+                  <span class="filter-submenu-dot" :style="{ background: labelColor(row.id) }" />
+                  <span class="filter-submenu-label">{{ row.name }}</span>
+                  <Check v-if="isLabelChecked(row.id)" class="filter-submenu-check" />
+                </button>
               </li>
             </ul>
           </template>
@@ -481,18 +495,6 @@ defineExpose({
   color: var(--color-text-muted);
 }
 
-.filter-menu-kbd {
-  flex-shrink: 0;
-  padding: 1px 5px;
-  font-size: 11px;
-  font-family: inherit;
-  color: var(--color-text-muted);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 4px;
-  line-height: 1.4;
-}
-
 .filter-menu-list {
   list-style: none;
   margin: 0;
@@ -508,9 +510,30 @@ defineExpose({
   transition: background 0.08s;
 }
 
-.filter-menu-item:hover,
-.filter-menu-item.active {
+.filter-menu-item,
+.filter-submenu-item,
+.filter-assignee-row {
+  width: 100%;
+  text-align: start;
+}
+
+.filter-menu-item:focus-visible,
+.filter-submenu-item:focus-visible,
+.filter-assignee-row:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.filter-menu-item:hover {
   background: var(--color-bg-hover);
+}
+
+.filter-menu-item.active {
+  background: var(--color-accent-muted);
+}
+
+.filter-menu-item.active .filter-menu-label {
+  color: var(--color-accent-text);
 }
 
 .filter-menu-icon {
@@ -581,7 +604,7 @@ defineExpose({
 }
 
 .filter-title-input:focus {
-  border-color: var(--color-status-done, #6366f1);
+  border-color: var(--color-focus-ring);
 }
 
 .filter-assignee-wrap {
@@ -611,7 +634,7 @@ defineExpose({
 }
 
 .filter-assignee-search-input:focus {
-  border-color: var(--color-status-done, #6366f1);
+  border-color: var(--color-focus-ring);
 }
 
 .filter-assignee-list {
@@ -632,9 +655,11 @@ defineExpose({
   transition: background 0.08s;
 }
 
-.filter-assignee-row:hover,
-.filter-assignee-row.selected {
+.filter-assignee-row:hover {
   background: var(--color-bg-hover);
+}
+.filter-assignee-row.selected {
+  background: var(--color-accent-muted);
 }
 
 .filter-assignee-row-inner {
@@ -712,7 +737,7 @@ defineExpose({
 }
 
 .filter-submenu-item.selected {
-  background: rgba(99, 102, 241, 0.08);
+  background: var(--color-accent-muted);
 }
 
 .filter-submenu-icon {

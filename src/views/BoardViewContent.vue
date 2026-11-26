@@ -81,6 +81,10 @@ const { t } = useI18n()
 const listSubtaskExpanded = ref<Record<string, boolean>>({})
 const openingTaskId = ref<string | null>(null)
 const listRef = ref<InstanceType<typeof TaskListView> | null>(null)
+const boardRef = ref<HTMLElement | null>(null)
+let returnToTask: { id: string; scroll?: { top: number; left: number } } | null = null
+const draggedTask = ref<Task | null>(null)
+const dropColumn = ref<Status | null>(null)
 interface BulkStatusSummary {
   status: Status
   total: number
@@ -222,14 +226,13 @@ async function changeBulkStatus(taskIds: string[], status: Status) {
 watch([statusFeedback, isEditorOpen, viewType], async ([feedback, editorOpen, layout]) => {
   if (feedbackTimer != null) clearTimeout(feedbackTimer)
   feedbackTimer = null
-  if (layout !== 'list') { dismissStatusFeedback(); return }
   if (!feedback || editorOpen || feedback.outcome === 'saving') return
   await nextTick()
   if (feedback !== statusFeedback.value || isEditorOpen.value) return
-  if (feedbackTaskInView.value) {
+  if (layout === 'list' && feedbackTaskInView.value) {
     issuePanelStore.setSelectedTask(feedback.task.id)
     await listRef.value?.locateTask(feedback.task.id)
-  } else if (issuePanelStore.selectedTaskId) {
+  } else if (layout === 'list' && issuePanelStore.selectedTaskId) {
     await listRef.value?.locateTask(issuePanelStore.selectedTaskId)
   }
   // 离开筛选结果的操作反馈保留到用户关闭，避免空列表时丢失去向。
@@ -265,6 +268,16 @@ function findWorkspaceSourceLabel(taskId: string) {
 
 async function openEditEditor(task: { id: string }, sourceLabel?: string | null) {
   if (openingTaskId.value != null) return
+  if (!isEditorOpen.value) {
+    const board = boardRef.value
+    const column = board?.querySelector(`.task-card[data-task-id="${CSS.escape(task.id)}"]`)?.closest('.column-list')
+    returnToTask = {
+      id: task.id,
+      scroll: listRef.value?.getScrollOffset() ?? (board && column
+        ? { top: column.scrollTop, left: board.scrollLeft }
+        : undefined)
+    }
+  }
   openingTaskId.value = task.id
   issuePanelStore.setSelectedTask(task.id)
   issuePanelStore.workspaceSourceLabel = sourceLabel ?? findWorkspaceSourceLabel(task.id)
@@ -285,7 +298,12 @@ async function openEditEditor(task: { id: string }, sourceLabel?: string | null)
 }
 
 async function closeEditor() {
-  await taskEditorRef.value?.flushPendingSave?.()
+  try {
+    await taskEditorRef.value?.flushPendingSave?.()
+  } catch {
+    overlayStore.push(DRAWER_OVERLAY_ID, closeEditor)
+    return
+  }
   issuePanelStore.closeWorkspace()
   router.push('/')
 }
@@ -301,11 +319,48 @@ function handleCreated(taskId: string) {
 }
 
 function createStatusDefault(groupKey: string): Status | undefined {
-  if (viewModeStore.groupBy !== 'status') return undefined
-  if (groupKey === 'todo' || groupKey === 'in_progress' || groupKey === 'done') {
-    return groupKey
+  return viewModeStore.groupBy === 'status' ? groupKey as Status : undefined
+}
+
+function startStatusDrag(event: DragEvent, task: Task) {
+  if (viewModeStore.groupBy !== 'status' || !event.dataTransfer) return
+  draggedTask.value = task
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('text/plain', task.id)
+}
+
+function endStatusDrag() {
+  draggedTask.value = null
+  dropColumn.value = null
+}
+
+function onColumnDragOver(event: DragEvent, key: string) {
+  if (!draggedTask.value || draggedTask.value.status === key || viewModeStore.groupBy !== 'status') return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropColumn.value = key as Status
+}
+
+function onColumnDragLeave(event: DragEvent, key: string) {
+  const column = event.currentTarget as HTMLElement
+  if (dropColumn.value === key && !(event.relatedTarget instanceof Node && column.contains(event.relatedTarget))) {
+    dropColumn.value = null
   }
-  return undefined
+}
+
+function onColumnDrop(event: DragEvent, key: string) {
+  const task = draggedTask.value
+  const target = dropColumn.value
+  endStatusDrag()
+  if (!task || target !== key || target === task.status) return
+  event.preventDefault()
+  changeBoardStatus(task.id, target)
+}
+
+function changeBoardStatus(taskId: string, status: Status) {
+  void store.transitionTask(taskId, status).catch(() => {
+    // 保存结果由现有状态反馈区展示。
+  })
 }
 
 function onWorkspaceKeydown(event: KeyboardEvent) {
@@ -334,17 +389,38 @@ function onWorkspaceKeydown(event: KeyboardEvent) {
 }
 
 async function navigateWorkspace(taskId: string) {
-  await taskEditorRef.value?.flushPendingSave?.()
+  try {
+    await taskEditorRef.value?.flushPendingSave?.()
+  } catch {
+    return
+  }
   openEditEditor({ id: taskId })
 }
 
 watch(
   isEditorOpen,
-  (open) => {
+  async (open) => {
     if (open) {
       overlayStore.push(DRAWER_OVERLAY_ID, closeEditor)
     } else {
       overlayStore.remove(DRAWER_OVERLAY_ID)
+      const entry = returnToTask
+      returnToTask = null
+      if (!entry) return
+      issuePanelStore.setSelectedTask(entry.id)
+      await nextTick()
+      if (listRef.value) {
+        await listRef.value.locateTask(entry.id, true, entry.scroll)
+      } else if (boardRef.value) {
+        const board = boardRef.value
+        const card = board.querySelector<HTMLElement>(`.task-card[data-task-id="${CSS.escape(entry.id)}"]`)
+        if (entry.scroll) {
+          board.scrollLeft = entry.scroll.left
+          const column = card?.closest('.column-list')
+          if (column) column.scrollTop = entry.scroll.top
+        }
+        card?.focus({ preventScroll: true })
+      }
     }
   },
   { immediate: true }
@@ -438,12 +514,15 @@ onUnmounted(() => {
     </div>
     <div v-else class="workspace-shell" :class="{ 'workspace-shell--list': viewType === 'list', 'workspace-shell--board': viewType === 'board' }">
       <section class="workspace-primary" tabindex="0" @keydown="onWorkspaceKeydown">
-        <div v-if="viewType === 'board'" class="board-columns">
+        <div v-if="viewType === 'board'" ref="boardRef" class="board-columns">
           <div
             v-for="(group, idx) in localizedTaskGroups"
             :key="group.key"
             class="column"
-            :class="{ 'column-first': idx === 0 }"
+            :class="{ 'column-first': idx === 0, 'column--drop-target': dropColumn === group.key }"
+            @dragover="onColumnDragOver($event, group.key)"
+            @dragleave="onColumnDragLeave($event, group.key)"
+            @drop="onColumnDrop($event, group.key)"
           >
             <div class="column-header">
               <h3>
@@ -473,8 +552,11 @@ onUnmounted(() => {
                   :visible-properties="viewModeStore.visibleProperties"
                   :selected="issuePanelStore.selectedTaskId === task.id"
                   :opening="openingTaskId === task.id"
+                  :draggable="viewModeStore.groupBy === 'status'"
+                  @dragstart="startStatusDrag($event, task)"
+                  @dragend="endStatusDrag"
                   @click="openEditEditor"
-                  @transition="(id, status) => store.transitionTask(id, status)"
+                  @transition="changeBoardStatus"
                 />
               </TaskCardPreview>
             </div>
@@ -503,7 +585,7 @@ onUnmounted(() => {
       </section>
     </div>
     <div
-      v-if="statusFeedback && !isEditorOpen && viewType === 'list'"
+      v-if="statusFeedback && !isEditorOpen && viewType !== 'gantt'"
       class="status-feedback"
       :class="{ 'status-feedback--error': statusFeedback.outcome === 'failed' }"
       :role="statusFeedback.outcome === 'failed' ? 'alert' : 'status'"
@@ -641,8 +723,16 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  border-inline-start: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-base);
+}
+.column-first {
+  border-inline-start-color: transparent;
+}
+.column--drop-target {
+  background: var(--color-accent-muted);
+  box-shadow: inset 0 0 0 1px var(--color-accent-muted-border);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-muted);
 }
 .column-header {
   display: flex;
@@ -650,6 +740,8 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 8px;
   padding: 10px 10px 8px 12px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  margin: 0 8px 8px;
 }
 .column-header h3 {
   margin: 0;

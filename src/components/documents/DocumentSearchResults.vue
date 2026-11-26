@@ -105,7 +105,7 @@ const displayResults = computed(() => {
   text-align: left;
 }
 .document-search-results li button:hover { background: var(--color-bg-hover); }
-.document-search-results li button:focus-visible { outline: 2px solid var(--color-border-strong); outline-offset: -2px; }
+.document-search-results li button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
 .document-search-results__icon { width: 15px; height: 15px; margin-top: 18px; color: var(--color-text-muted); }
 .document-search-results__content { display: grid; min-width: 0; gap: 3px; }
 .document-search-results__path {

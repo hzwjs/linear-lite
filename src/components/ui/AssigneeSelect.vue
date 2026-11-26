@@ -338,7 +338,7 @@ onBeforeUnmount(() => {
   color: var(--color-text-primary);
 }
 .assignee-trigger:focus-visible {
-  outline: 2px solid var(--color-accent-muted-border);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 1px;
 }
 .assignee-trigger:disabled {
@@ -480,6 +480,14 @@ onBeforeUnmount(() => {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
 }
+.assignee-option--selected {
+  background: var(--color-accent-muted);
+  color: var(--color-accent-text);
+}
+.assignee-option:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
 .assignee-option-label {
   flex: 1;
 }
@@ -492,7 +500,7 @@ onBeforeUnmount(() => {
   width: 15px;
   height: 15px;
   flex: 0 0 15px;
-  color: var(--color-text-primary);
+  color: var(--color-accent-text);
 }
 .assignee-empty {
   margin: 0;

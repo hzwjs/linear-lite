@@ -452,6 +452,7 @@ const zhCN = {
     filterSubmenuAria: '筛选子菜单',
     titleFilterPlaceholder: '输入标题关键词',
     clearTitleFilter: '清除标题筛选',
+    removeFilter: '移除{field}筛选',
     labelsLoadFailed: '标签列表加载失败',
     labelsNeedProject: '请先选择项目',
     noLabelsMatch: '没有匹配的标签',
@@ -463,9 +464,9 @@ const zhCN = {
     priorityCount: '个优先级',
     assigneeCount: '位负责人',
     filterOp: {
-      is: 'is',
+      is: '为',
       contains: '包含',
-      includeAnyOf: 'include any of'
+      includeAnyOf: '匹配任一'
     },
     activeFilterChipsAria: '已生效的筛选条件',
     viewSectionTitle: '视图',

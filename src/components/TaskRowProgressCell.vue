@@ -157,7 +157,7 @@ onUnmounted(() => {
   user-select: none;
 }
 .task-row-progress-cell:focus-visible {
-  outline: 2px solid var(--color-status-done);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
   border-radius: var(--border-radius-sm, 4px);
 }

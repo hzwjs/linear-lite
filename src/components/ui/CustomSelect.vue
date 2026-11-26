@@ -110,6 +110,7 @@ function close() {
 function select(opt: CustomSelectOption) {
   emit('update:modelValue', opt.value)
   close()
+  nextTick(() => triggerRef.value?.focus())
 }
 
 function onTriggerKeydown(e: KeyboardEvent) {
@@ -122,8 +123,9 @@ function onTriggerKeydown(e: KeyboardEvent) {
     } else open()
     return
   }
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && isOpen.value) {
     e.preventDefault()
+    e.stopPropagation()
     close()
     triggerRef.value?.focus()
     return
@@ -153,8 +155,9 @@ function moveHighlight(delta: number) {
 }
 
 function onListKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && isOpen.value) {
     e.preventDefault()
+    e.stopPropagation()
     close()
     triggerRef.value?.focus()
     return
@@ -185,8 +188,9 @@ function onListKeydown(e: KeyboardEvent) {
 }
 
 function onFilterInputKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && isOpen.value) {
     e.preventDefault()
+    e.stopPropagation()
     close()
     triggerRef.value?.focus()
     return
@@ -227,12 +231,6 @@ watch(filterQuery, () => {
   syncHighlightToDisplayed()
 })
 
-watch(isOpen, (open) => {
-  if (open && !props.filterable) {
-    setTimeout(() => listRef.value?.focus(), 0)
-  }
-})
-
 function handleViewportChange() {
   if (isOpen.value) updatePopoverPosition()
 }
@@ -263,8 +261,10 @@ onUnmounted(() => {
       @click="isOpen ? close() : open()"
       @keydown="onTriggerKeydown"
     >
-      <span v-if="selectedOption?.icon" class="trigger-icon">
-        <component :is="selectedOption.icon" :size="16" />
+      <span v-if="selectedOption?.icon || (selectedOption && $slots.icon)" class="trigger-icon">
+        <slot name="icon" :option="selectedOption" :size="16">
+          <component :is="selectedOption?.icon" :size="16" />
+        </slot>
       </span>
       <span class="trigger-label">{{ displayLabel }}</span>
       <span class="trigger-chevron" aria-hidden="true">▼</span>
@@ -320,8 +320,10 @@ onUnmounted(() => {
         :aria-selected="opt.value === modelValue"
         @click="select(opt)"
       >
-        <span v-if="opt.icon" class="option-icon">
-          <component :is="opt.icon" :size="18" />
+        <span v-if="opt.icon || $slots.icon" class="option-icon">
+          <slot name="icon" :option="opt" :size="18">
+            <component :is="opt.icon" :size="18" />
+          </slot>
         </span>
         <span class="option-label">{{ opt.label }}</span>
         <span v-if="opt.value === modelValue" class="option-check" aria-hidden="true">
@@ -358,9 +360,9 @@ onUnmounted(() => {
 .custom-select-trigger:hover {
   background: var(--color-hover);
 }
-.custom-select-trigger:focus {
-  outline: none;
-  border-color: var(--color-status-done);
+.custom-select-trigger:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
 }
 .trigger-icon {
   display: inline-flex;
@@ -438,7 +440,13 @@ onUnmounted(() => {
   background: var(--color-hover);
 }
 .custom-select-option.selected {
+  background: var(--color-accent-muted);
+  color: var(--color-accent-text);
   font-weight: 500;
+}
+.custom-select-option:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
 }
 .option-icon {
   display: inline-flex;
@@ -446,7 +454,7 @@ onUnmounted(() => {
 }
 .option-check {
   display: inline-flex;
-  color: var(--color-text-primary);
+  color: var(--color-accent-text);
   margin-left: auto;
 }
 .option-shortcut {

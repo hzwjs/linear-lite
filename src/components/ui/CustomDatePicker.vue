@@ -194,15 +194,18 @@ function onTriggerKeydown(e: KeyboardEvent) {
     if (isOpen.value) close()
     else open()
   }
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && isOpen.value) {
     e.preventDefault()
+    e.stopPropagation()
     close()
+    nextTick(() => focusTrigger())
   }
 }
 
 function onPanelKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     e.preventDefault()
+    e.stopPropagation()
     close()
     nextTick(() => focusTrigger())
   }
@@ -251,7 +254,7 @@ defineExpose({ open, close, toggleOpen })
 
 <template>
   <div class="custom-date-picker" :class="{ 'has-slot-trigger': hasTriggerSlot }">
-    <div v-if="hasTriggerSlot" ref="triggerRef" class="custom-date-picker-slot-anchor">
+    <div v-if="hasTriggerSlot" ref="triggerRef" class="custom-date-picker-slot-anchor" @keydown.esc="onTriggerKeydown">
       <slot name="trigger" :is-open="isOpen" :open="open" :close="close" :toggle="toggleOpen" />
     </div>
     <button
@@ -353,9 +356,9 @@ defineExpose({ open, close, toggleOpen })
 .custom-date-picker-trigger:hover {
   background: var(--color-hover);
 }
-.custom-date-picker-trigger:focus {
-  outline: none;
-  border-color: var(--color-status-done);
+.custom-date-picker-trigger:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
 }
 .trigger-label.placeholder {
   color: var(--color-text-secondary);
@@ -430,8 +433,14 @@ defineExpose({ open, close, toggleOpen })
   background: var(--color-hover);
 }
 .calendar-day.selected {
-  background: var(--color-status-done);
-  color: white;
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+}
+.calendar-day:focus-visible,
+.nav-btn:focus-visible,
+.today-btn:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
 }
 .calendar-day.today:not(.selected) {
   font-weight: 600;

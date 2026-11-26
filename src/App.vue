@@ -335,9 +335,12 @@ function isInputElement(el: EventTarget | null): boolean {
 }
 
 function onGlobalKeydown(e: KeyboardEvent) {
-  if (isLoginRoute.value) return
+  if (isLoginRoute.value || e.defaultPrevented) return
   if (e.key === 'Escape') {
-    overlayStore.popAndClose()
+    if (overlayStore.stack.length > 0) {
+      e.preventDefault()
+      overlayStore.popAndClose()
+    }
     return
   }
   if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {

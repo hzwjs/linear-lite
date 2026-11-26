@@ -81,6 +81,11 @@ function clearFilters() {
   selectedStatuses.value = []
 }
 
+function clearSearchAndFilters() {
+  query.value = ''
+  clearFilters()
+}
+
 watch(() => props.focusSearchToken, async () => {
   await nextTick()
   searchInput.value?.focus()
@@ -127,7 +132,7 @@ watch(() => props.focusSearchToken, async () => {
       :title="query || selectedStatuses.length ? '没有符合条件的任务' : scope === 'mine' ? '当前项目没有分配给你的任务' : '当前项目还没有任务'"
       :description="query || selectedStatuses.length ? '调整搜索或筛选条件后再试。' : scope === 'mine' ? '可以切换到全部任务，或创建一个新任务。' : '创建任务后，它会出现在这里。'"
       :action="query || selectedStatuses.length ? '清除筛选' : '新建任务'"
-      @action="query || selectedStatuses.length ? clearFilters() : emit('create')"
+      @action="query || selectedStatuses.length ? clearSearchAndFilters() : emit('create')"
     />
 
     <section v-else class="mobile-task-groups" aria-label="项目任务">
@@ -159,8 +164,8 @@ watch(() => props.focusSearchToken, async () => {
       <section class="mobile-sheet-section">
         <h3>负责人</h3>
         <div class="mobile-segmented">
-          <button type="button" :class="{ active: scope === 'mine' }" @click="scope = 'mine'">我的任务</button>
-          <button type="button" :class="{ active: scope === 'all' }" @click="scope = 'all'">全部任务</button>
+          <button type="button" :class="{ active: scope === 'mine' }" :aria-pressed="scope === 'mine'" @click="scope = 'mine'">我的任务</button>
+          <button type="button" :class="{ active: scope === 'all' }" :aria-pressed="scope === 'all'" @click="scope = 'all'">全部任务</button>
         </div>
       </section>
       <section class="mobile-sheet-section">
@@ -171,6 +176,7 @@ watch(() => props.focusSearchToken, async () => {
             :key="status"
             type="button"
             :class="{ active: selectedStatuses.includes(status) }"
+            :aria-pressed="selectedStatuses.includes(status)"
             @click="toggleStatus(status)"
           >
             <MobileStatusGlyph :status="status" :size="19" />

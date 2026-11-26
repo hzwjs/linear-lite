@@ -11,6 +11,7 @@ type MockGanttInstance = {
   tasks: unknown[]
   options: Record<string, (...args: unknown[]) => unknown>
   refresh: ReturnType<typeof vi.fn>
+  update_options: ReturnType<typeof vi.fn>
   scroll_current: ReturnType<typeof vi.fn>
   clear: ReturnType<typeof vi.fn>
 }
@@ -27,6 +28,7 @@ vi.mock('frappe-gantt', () => ({
     })
     clear = vi.fn()
     scroll_current = vi.fn()
+    update_options = vi.fn()
 
     constructor(
       selector: string,
@@ -38,9 +40,6 @@ vi.mock('frappe-gantt', () => ({
       this.options = options
       const host = document.querySelector(selector)
       if (host) {
-        const button = document.createElement('button')
-        button.className = 'today-button'
-        host.appendChild(button)
         const todayCell = document.createElement('div')
         todayCell.className = 'lower-text date_2026-08-21'
         Object.defineProperty(todayCell, 'offsetLeft', { value: 600 })
@@ -80,6 +79,7 @@ describe('GanttChart', () => {
     ganttInstances.length = 0
     vi.clearAllMocks()
     vi.useRealTimers()
+    i18n.global.locale.value = 'en'
     setActivePinia(createPinia())
   })
 
@@ -246,7 +246,7 @@ describe('GanttChart', () => {
     const view = await mountChart(pinia)
     try {
       const instance = ganttInstances[0]!
-      document.querySelector<HTMLButtonElement>('.today-button')!.click()
+      document.querySelector<HTMLButtonElement>('.gantt-chart__today')!.click()
 
       expect(instance.refresh).toHaveBeenLastCalledWith(
         expect.arrayContaining([
@@ -263,6 +263,25 @@ describe('GanttChart', () => {
     } finally {
       view.unmount()
       vi.useRealTimers()
+    }
+  })
+
+  it('updates chart language and the today button when the locale changes', async () => {
+    i18n.global.locale.value = 'zh-CN'
+    const view = await mountChart(createPinia())
+    try {
+      const instance = ganttInstances[0]!
+      const button = view.container.querySelector<HTMLButtonElement>('.gantt-chart__today')!
+      expect(instance.options.language).toBe('zh-CN')
+      expect(instance.options.today_button).toBe(false)
+      expect(button.textContent).toContain('今天')
+
+      i18n.global.locale.value = 'en'
+      await nextTick()
+      expect(instance.update_options).toHaveBeenCalledWith({ language: 'en' })
+      expect(button.textContent).toContain('Today')
+    } finally {
+      view.unmount()
     }
   })
 })
