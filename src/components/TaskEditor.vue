@@ -2485,7 +2485,6 @@ async function toggleDescriptionFullscreen() {
   border-radius: 0;
   box-shadow: none;
   border: none;
-  border-left: 1px solid var(--color-border-subtle);
   /* 内联布局：纵向滚动由工作区外层承担，避免中间内容列出现独立滚动条 */
   overflow: visible;
 }

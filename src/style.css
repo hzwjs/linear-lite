@@ -56,7 +56,8 @@
   --color-hover: var(--color-bg-hover);
 
   /* 工作区导航 */
-  --sidebar-bg: var(--color-bg-subtle);
+  --sidebar-bg: #fbfcfd;
+  --sidebar-divider: #e9edf2;
   --sidebar-panel: var(--color-bg-base);
   --sidebar-popover-bg: var(--color-bg-base);
   --sidebar-border-muted: var(--color-border-subtle);

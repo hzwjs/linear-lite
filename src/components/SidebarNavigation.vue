@@ -800,7 +800,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   background: var(--sidebar-bg);
-  border-right: 1px solid var(--sidebar-border);
+  border-right: 1px solid var(--sidebar-divider);
   transition: width 160ms var(--sidebar-ease-out);
 }
 
