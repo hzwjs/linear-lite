@@ -3131,7 +3131,13 @@ async function toggleDescriptionFullscreen() {
   font-weight: 700;
   line-height: 1.18;
   letter-spacing: -0.035em;
+  caret-color: var(--color-accent);
 }
+
+.content-section--title .title-input:focus-visible {
+  outline: none;
+}
+
 .content-section.description-section {
   position: relative;
   margin-top: 10px;
