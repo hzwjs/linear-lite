@@ -133,7 +133,7 @@ public class ProjectDocumentQueryService {
     }
 
     ProjectDocumentResponse toResponse(ProjectDocument document, boolean favorited) {
-        CollaborationNodeClient.SnapshotResponse snapshot = collaborationService.getSnapshot(document.getId(), true);
+        CollaborationNodeClient.SnapshotResponse snapshot = collaborationService.getSnapshot(document.getId(), false);
         if (snapshot.version() == null || !document.getContentFormat().equals(snapshot.contentFormat())) {
             throw new IllegalStateException("协作正文类型与文档元数据不一致");
         }

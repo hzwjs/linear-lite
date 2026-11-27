@@ -17,6 +17,91 @@ const config: CollaborationConfig = {
   persistenceDebounceMs: 10,
 }
 
+describe('document snapshots', () => {
+  async function readSnapshot(node: CollaborationNode, documentId: number, epoch: string, flush: boolean) {
+    const address = node.httpServer.httpServer.address() as AddressInfo
+    const url = `http://127.0.0.1:${address.port}/internal/collaboration/documents/${documentId}/snapshot?epoch=${epoch}&flush=${flush}`
+    const response = await fetch(url, { headers: { 'X-Collaboration-Internal-Key': config.internalKey } })
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+
+  it('reads a committed snapshot without opening a room and does not save byte-only changes when flushing', async () => {
+    const node = new CollaborationNode(config)
+    const documentId = 1356
+    const epoch = 'snapshot-epoch'
+    const source = new Y.Doc()
+    const html = source.getText('html')
+    html.insert(0, 'a')
+    const firstEdit = Y.encodeStateAsUpdate(source)
+    const firstVector = Y.encodeStateVector(source)
+    html.insert(1, 'b')
+    const storedState = Y.mergeUpdates([firstEdit, Y.encodeStateAsUpdate(source, firstVector)])
+    assert.notDeepEqual(storedState, Y.encodeStateAsUpdate(source))
+    source.destroy()
+
+    node.java.loadState = async () => ({
+      stateBase64: Buffer.from(storedState).toString('base64'), commitSeq: 4, version: 6, contentFormat: 'HTML',
+    })
+    const editors: number[] = []
+    node.java.storeState = async ({ editorId }) => {
+      editors.push(editorId)
+      return { commitSeq: 5, version: 7 }
+    }
+
+    await node.listen()
+    try {
+      const expected = { documentId, epoch, version: 6, commitSeq: 4, contentFormat: 'HTML', content: 'ab' }
+      assert.deepEqual(await readSnapshot(node, documentId, epoch, false), expected)
+      assert.equal(node.httpServer.hocuspocus.documents.has(roomName(documentId, epoch)), false)
+      assert.deepEqual(await readSnapshot(node, documentId, epoch, true), expected)
+    } finally {
+      await node.destroy()
+    }
+    assert.deepEqual(editors, [])
+  })
+
+  it('keeps uncommitted content out of a read and attributes a save to the editor', async () => {
+    const node = new CollaborationNode({ ...config, persistenceDebounceMs: 10_000 })
+    const documentId = 1357
+    const epoch = 'snapshot-epoch'
+    const name = roomName(documentId, epoch)
+    const original = new Y.Doc()
+    original.getText('html').insert(0, 'saved')
+    node.java.loadState = async () => ({
+      stateBase64: Buffer.from(Y.encodeStateAsUpdate(original)).toString('base64'),
+      commitSeq: 4, version: 6, contentFormat: 'HTML',
+    })
+    const saves: Array<{ content: string; editorId: number }> = []
+    node.java.storeState = async ({ content, editorId }) => {
+      saves.push({ content, editorId })
+      return { commitSeq: 5, version: 7 }
+    }
+
+    await node.listen()
+    const instance = node.httpServer.hocuspocus
+    const connection = await instance.openDirectConnection(name, { userId: 7 } as never)
+    try {
+      await connection.transact((document) => document.getText('html').insert(5, ' edit'))
+      await instance.hooks('beforeHandleMessage', { documentName: name, context: { userId: 8 } } as never)
+      await instance.hooks('afterHandleMessage', { documentName: name } as never)
+
+      assert.deepEqual(await readSnapshot(node, documentId, epoch, false), {
+        documentId, epoch, version: 6, commitSeq: 4, contentFormat: 'HTML', content: 'saved',
+      })
+      assert.deepEqual(saves, [])
+      assert.deepEqual(await readSnapshot(node, documentId, epoch, true), {
+        documentId, epoch, version: 7, commitSeq: 5, contentFormat: 'HTML', content: 'saved edit',
+      })
+      assert.deepEqual(saves, [{ content: 'saved edit', editorId: 7 }])
+    } finally {
+      await connection.disconnect()
+      await node.destroy()
+      original.destroy()
+    }
+  })
+})
+
 describe('save acknowledgement', () => {
   it('forces a revision for an explicit replacement even if the scheduled store saved the same state', async () => {
     const node = new CollaborationNode(config)
@@ -128,7 +213,7 @@ describe('save acknowledgement', () => {
 })
 
 describe('document title metadata', () => {
-  it('advances the collaboration runtime version and ignores stale metadata', async () => {
+  it('advances the runtime version without replacing the body editor and ignores stale metadata', async () => {
     const node = new CollaborationNode({ ...config, port: 0 })
     await node.listen()
     const documentId = 738
@@ -160,11 +245,11 @@ describe('document title metadata', () => {
 
       assert.equal((await postMetadata(2, 8)).status, 204)
       assert.equal(runtime.version, 2)
-      assert.equal(runtime.lastEditorId, 8)
+      assert.equal(runtime.lastEditorId, 7)
 
       assert.equal((await postMetadata(1, 9)).status, 204)
       assert.equal(runtime.version, 2)
-      assert.equal(runtime.lastEditorId, 8)
+      assert.equal(runtime.lastEditorId, 7)
     } finally {
       await node.destroy()
     }

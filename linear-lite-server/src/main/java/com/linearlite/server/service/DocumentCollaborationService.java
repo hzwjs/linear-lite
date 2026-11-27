@@ -172,6 +172,7 @@ public class DocumentCollaborationService {
         return readState(documentId, epoch, null);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public StateResponse readState(Long documentId, String epoch, String transitionId) {
         ProjectDocument document = requireDocument(documentId);
         ProjectDocumentCollabState state = requireState(documentId);

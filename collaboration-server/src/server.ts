@@ -1,17 +1,17 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { Server, type Document } from '@hocuspocus/server'
+import { isTransactionOrigin, Server, type Document } from '@hocuspocus/server'
 import * as Y from 'yjs'
 import { encodeDocument, materializeAndInspect } from './document-codec.js'
 import { JavaCollaborationClient } from './java-client.js'
 import { KeyedSerialQueue } from './serial-queue.js'
 import { isDocumentUpdateSyncType } from './sync-message.js'
-import { parseRoomName, roomName, type CollaborationConfig, type ContentFormat, type DocumentRoomContext, type RoomState } from './types.js'
+import { parseRoomName, roomName, type CollaborationConfig, type ContentFormat, type DocumentRoomContext, type RoomState, type StoredRoomState } from './types.js'
 
 type RoomRuntime = RoomState & {
   stateBase64: string
   persistedCounters: Record<string, number>
-  lastEditorId: number
+  lastEditorId: number | null
   validationState: Y.Doc
   validatedImageAssetIds?: Set<number>
   retired?: boolean
@@ -84,7 +84,7 @@ export class CollaborationNode {
         }
         return refreshed
       },
-      onLoadDocument: async ({ documentName }) => {
+      onLoadDocument: async ({ document, documentName }) => {
         await this.reconcileRoomFence(documentName)
         this.assertRoomNotFenced(documentName)
         const { documentId, epoch } = parseRoomName(documentName)
@@ -99,10 +99,14 @@ export class CollaborationNode {
           commitSeq: stored.commitSeq,
           version: stored.version,
         }
-        const runtime = this.getOrCreateRuntime(state, stored.stateBase64, true)
-        const binary = Buffer.from(stored.stateBase64, 'base64')
-        runtime.stateBase64 = stored.stateBase64
-        return new Uint8Array(binary)
+        Y.applyUpdate(document, Buffer.from(stored.stateBase64, 'base64'))
+        // Use the loaded Y.Doc as the baseline since decoding can change the binary representation.
+        const runtime = this.getOrCreateRuntime(state, Buffer.from(Y.encodeStateAsUpdate(document)).toString('base64'), true)
+        document.on('update', (_update, origin) => {
+          if (!isTransactionOrigin(origin)) return
+          if (origin.source === 'connection') runtime.lastEditorId = origin.connection.context.userId
+          if (origin.source === 'local' && origin.context?.userId > 0) runtime.lastEditorId = origin.context.userId
+        })
       },
       connected: async ({ documentName, connection }) => {
         const runtime = this.requireRuntime(documentName)
@@ -114,14 +118,13 @@ export class CollaborationNode {
           commitSeq: runtime.commitSeq,
         }))
       },
-      beforeHandleMessage: async ({ documentName, context }) => {
+      beforeHandleMessage: async ({ documentName }) => {
         this.assertRoomNotFenced(documentName)
         const documentId = parseRoomName(documentName).documentId
         this.enterInFlight(documentId)
         try {
           const runtime = this.requireRuntime(documentName)
           if (runtime.retired) throw this.httpError(409, 'ROOM_REFRESH_REQUIRED')
-          runtime.lastEditorId = context.userId
         } catch (error) {
           this.leaveInFlight(documentId)
           throw error
@@ -164,7 +167,7 @@ export class CollaborationNode {
           }
         })
       },
-      onStoreDocument: async ({ document, documentName, lastContext }) => {
+      onStoreDocument: async ({ document, documentName }) => {
         const runtime = this.runtime.get(documentName)
         if (!runtime || runtime.retired) {
           // 房间已废弃：关闭残余连接并正常返回，让 Hocuspocus 按契约执行 unloadDocument，绝不留在内存形成僵尸房间。
@@ -173,7 +176,6 @@ export class CollaborationNode {
           this.scheduleForceUnload(document, documentName)
           return
         }
-        if (lastContext?.userId) runtime.lastEditorId = lastContext.userId
         await this.persistDocument(document, runtime, undefined, false, { swallowUnrecoverable: true })
       },
       afterUnloadDocument: async ({ documentName }) => {
@@ -274,7 +276,6 @@ export class CollaborationNode {
         if (runtime && metadata.version > runtime.version) {
           // 标题保存会推进文档版本，但不改 Yjs 状态；房间缓存版本必须跟随持久版本单调前进。
           runtime.version = metadata.version
-          runtime.lastEditorId = metadata.editorId
         }
         instance.documents.get(name)?.broadcastStateless(JSON.stringify({ event: 'metadata', ...metadata }))
       })
@@ -331,6 +332,8 @@ export class CollaborationNode {
   }
 
   private async snapshot(documentId: number, epoch: string, flush: boolean, instance: Server<DocumentRoomContext>['hocuspocus']) {
+    if (!flush) return this.projectSnapshot(documentId, epoch, await this.java.loadState(documentId, epoch))
+
     const name = roomName(documentId, epoch)
     return this.roomLocks.run(String(documentId), async () => {
       this.assertRoomNotFenced(name)
@@ -339,24 +342,24 @@ export class CollaborationNode {
         const document = instance.documents.get(name)
         if (!document) throw new Error('Collaboration room failed to load')
         const runtime = this.requireRuntime(name)
-        if (flush) {
-          await this.flushScheduledStore(name, instance)
-          await this.persistDocument(document, runtime)
-        }
-        const state = flush ? Buffer.from(runtime.stateBase64, 'base64') : Y.encodeStateAsUpdate(document)
-        const projection = materializeAndInspect(runtime.contentFormat, state)
-        return {
-          documentId,
-          epoch,
-          version: runtime.version,
-          commitSeq: runtime.commitSeq,
-          contentFormat: runtime.contentFormat,
-          content: projection.content,
-        }
+        await this.flushScheduledStore(name, instance)
+        await this.persistDocument(document, runtime)
+        return this.projectSnapshot(documentId, epoch, runtime)
       } finally {
         await connection.disconnect({ unloadImmediately: false })
       }
     })
+  }
+
+  private projectSnapshot(documentId: number, epoch: string, state: StoredRoomState) {
+    return {
+      documentId,
+      epoch,
+      version: state.version,
+      commitSeq: state.commitSeq,
+      contentFormat: state.contentFormat,
+      content: materializeAndInspect(state.contentFormat, Buffer.from(state.stateBase64, 'base64')).content,
+    }
   }
 
   private async closeRoom(documentId: number, input: CloseRoomInput, instance: Server<DocumentRoomContext>['hocuspocus']) {
@@ -507,7 +510,6 @@ export class CollaborationNode {
           contentFormat: runtime.contentFormat,
           contentBytes: projection.contentBytes,
         })
-        runtime.lastEditorId = command.actorId
         if (command.type === 'restore') {
           const previous = materializeAndInspect(runtime.contentFormat, Buffer.from(runtime.stateBase64, 'base64'))
           const next = await this.java.restoreEpoch(documentId, {
@@ -527,6 +529,7 @@ export class CollaborationNode {
           instance.closeConnections(name)
           return { epoch: next.epoch, commitSeq: next.commitSeq, version: next.version, contentFormat: command.contentFormat, content: projection.content, title: command.title }
         }
+        runtime.lastEditorId = command.actorId
         await connection.transact((target) => this.replaceDocumentContents(target, command.contentFormat, binary, command.content))
         const persisted = await this.persistDocument(document, runtime, undefined, true)
         this.syncValidationState(runtime, Buffer.from(runtime.stateBase64, 'base64'), projection.imageAssetIds)
@@ -571,9 +574,10 @@ export class CollaborationNode {
       const state = Y.encodeStateAsUpdate(document)
       const counters = this.counters(document)
       const stateBase64 = Buffer.from(state).toString('base64')
-      if (stateBase64 === runtime.stateBase64 && !transitionId && !forceRevision) {
+      if (stateBase64 === runtime.stateBase64 && !forceRevision) {
         return { commitSeq: runtime.commitSeq, version: runtime.version }
       }
+      if (runtime.lastEditorId == null) throw this.httpError(409, 'MISSING_DOCUMENT_EDITOR')
       const projection = materializeAndInspect(runtime.contentFormat, state)
       this.assertContentSize(runtime.contentFormat, projection.contentBytes)
       const startedAt = Date.now()
@@ -853,7 +857,7 @@ export class CollaborationNode {
       ...state,
       stateBase64,
       persistedCounters: this.counters(validationState),
-      lastEditorId: 0,
+      lastEditorId: null,
       validationState,
       validatedImageAssetIds,
     }
