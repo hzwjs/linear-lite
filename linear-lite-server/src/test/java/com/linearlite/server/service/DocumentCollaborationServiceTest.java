@@ -124,7 +124,7 @@ class DocumentCollaborationServiceTest {
         ProjectDocument current = document(false);
         ProjectDocumentCollabState state = state("epoch-current", 8L);
         when(revisionSnapshots.findIdleCandidates()).thenReturn(java.util.List.of(candidate));
-        when(stateMapper.selectById(11L)).thenReturn(state);
+        when(stateMapper.selectMetaByDocumentId(11L)).thenReturn(state);
         when(nodeClient.snapshot(11L, "epoch-current", true)).thenReturn(
                 new CollaborationNodeClient.SnapshotResponse("epoch-current", 3L, 8L, "BLOCKNOTE", "[]"));
         when(transactionManager.getTransaction(any()))
@@ -189,9 +189,51 @@ class DocumentCollaborationServiceTest {
         var session = service.createSession(11L, 7L);
         oldState.setEpoch("epoch-new");
 
-        when(stateMapper.selectById(11L)).thenReturn(oldState);
+        when(stateMapper.selectMetaByDocumentId(11L)).thenReturn(oldState);
         assertThrows(ConflictOperationException.class, () -> service.authorize(
                 new AuthorizeRequest(session.roomToken(), session.roomName())));
+    }
+
+    @Test
+    void authorizeSkipsBlobQueryByDefaultAndPiggybacksStateWhenRequested() {
+        ProjectDocument document = document(false);
+        ProjectDocumentCollabState fullState = state("epoch-current", 8L);
+        fullState.setStateBinary(new byte[]{4, 5, 6});
+        ProjectDocumentCollabState metaState = state("epoch-current", 8L);
+        metaState.setStateBinary(null);
+        when(documentMapper.selectById(11L)).thenReturn(document);
+        when(stateMapper.selectById(11L)).thenReturn(fullState);
+        when(stateMapper.selectMetaByDocumentId(11L)).thenReturn(metaState);
+        when(userMapper.selectById(7L)).thenReturn(user());
+
+        var session = service.createSession(11L, 7L);
+
+        var warmAuth = service.authorize(new AuthorizeRequest(session.roomToken(), session.roomName(), false));
+        assertEquals(null, warmAuth.stateBase64());
+        assertEquals(null, warmAuth.commitSeq());
+        verify(stateMapper).selectMetaByDocumentId(11L);
+
+        var coldAuth = service.authorize(new AuthorizeRequest(session.roomToken(), session.roomName(), true));
+        assertEquals("BAUG", coldAuth.stateBase64());
+        assertEquals(8L, coldAuth.commitSeq());
+    }
+
+    @Test
+    void createInitialStateCachesEmptyBlockNoteTemplateAcrossDocuments() {
+        when(nodeClient.encode("BLOCKNOTE", "[]")).thenReturn(
+                new CollaborationNodeClient.EncodeResponse("AQID", "sha", "[]", 2L, java.util.List.of()));
+
+        ProjectDocument first = document(false);
+        first.setId(11L);
+        first.setCreatorId(7L);
+        ProjectDocument second = document(false);
+        second.setId(12L);
+        second.setCreatorId(7L);
+
+        service.createInitialState(first, "[]");
+        service.createInitialState(second, "[]");
+
+        verify(nodeClient, org.mockito.Mockito.times(1)).encode("BLOCKNOTE", "[]");
     }
 
     @Test
@@ -218,7 +260,7 @@ class DocumentCollaborationServiceTest {
     void refreshSessionKeepsSessionIdAndIssuesFreshToken() {
         when(documentMapper.selectById(11L)).thenReturn(document(false));
         ProjectDocumentCollabState state = state("epoch-current", 8L);
-        when(stateMapper.selectById(11L)).thenReturn(state);
+        when(stateMapper.selectMetaByDocumentId(11L)).thenReturn(state);
 
         var refreshed = service.refreshSession(11L, "session-current", 7L);
 
@@ -293,6 +335,7 @@ class DocumentCollaborationServiceTest {
         when(stateMapper.selectByDocumentIdForUpdate(11L)).thenReturn(collabState);
         when(transitionMapper.selectActiveAndExpired("transition-expired")).thenReturn(true);
         when(transitionMapper.selectStatus("transition-expired")).thenReturn("ABORTED");
+        when(stateMapper.selectMetaByDocumentId(11L)).thenReturn(collabState);
 
         service.recoverExpiredArchiveTransitions();
 
@@ -330,7 +373,7 @@ class DocumentCollaborationServiceTest {
         ProjectDocument document = document(false);
         ProjectDocumentCollabState state = state("epoch-current", 8L);
         when(documentMapper.selectById(11L)).thenReturn(document, document);
-        when(stateMapper.selectById(11L)).thenReturn(state);
+        when(stateMapper.selectMetaByDocumentId(11L)).thenReturn(state);
         when(documentMapper.selectByIdForUpdate(11L)).thenReturn(document);
         when(stateMapper.selectByDocumentIdForUpdate(11L)).thenReturn(state);
         when(nodeClient.snapshot(11L, "epoch-current", true)).thenReturn(

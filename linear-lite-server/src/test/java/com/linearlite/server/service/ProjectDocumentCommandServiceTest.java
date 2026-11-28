@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
@@ -60,7 +61,6 @@ class ProjectDocumentCommandServiceTest {
 
     @Test
     void createStoresMetadataAndYjsStateWithoutActiveBodyField() {
-        when(documentMapper.selectList(any())).thenReturn(List.of());
         when(documentMapper.insert(any(ProjectDocument.class))).thenAnswer(invocation -> {
             ProjectDocument document = invocation.getArgument(0);
             document.setId(11L);
@@ -71,6 +71,7 @@ class ProjectDocumentCommandServiceTest {
         service.create(4L, new CreateProjectDocumentRequest(null, " 文档 ", null, null, null, "BLOCKNOTE"), 7L);
 
         ArgumentCaptor<ProjectDocument> inserted = ArgumentCaptor.forClass(ProjectDocument.class);
+        verify(documentMapper).shiftSiblingsRight(4L, null);
         verify(documentMapper).insert(inserted.capture());
         assertEquals("文档", inserted.getValue().getTitle());
         assertEquals(1L, inserted.getValue().getVersion());
@@ -102,7 +103,6 @@ class ProjectDocumentCommandServiceTest {
         ProjectDocumentCommandService transactionalService = new ProjectDocumentCommandService(
                 documentMapper, favoriteMapper, revisionMapper, accessGuard, collaborationService,
                 nodeClient, queryService, new ObjectMapper(), eventPublisher, transactionManager);
-        when(documentMapper.selectList(any())).thenReturn(List.of());
         when(documentMapper.insert(any(ProjectDocument.class))).thenAnswer(invocation -> {
             ProjectDocument document = invocation.getArgument(0);
             document.setId(11L);
@@ -119,6 +119,75 @@ class ProjectDocumentCommandServiceTest {
                 new CreateProjectDocumentRequest(null, "文档", null, null, null, "BLOCKNOTE"), 7L);
 
         assertTrue(committed.get());
+    }
+
+    @Test
+    void createWithSessionIssuesSessionBeforeCommitAndSkipsRedundantSnapshotRoundtrip() {
+        AtomicBoolean active = new AtomicBoolean();
+        AtomicBoolean committed = new AtomicBoolean();
+        PlatformTransactionManager manager = new PlatformTransactionManager() {
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                active.set(true);
+                return new SimpleTransactionStatus();
+            }
+            public void commit(TransactionStatus status) { active.set(false); committed.set(true); }
+            public void rollback(TransactionStatus status) { active.set(false); }
+        };
+        var transactionalService = new ProjectDocumentCommandService(documentMapper, favoriteMapper, revisionMapper,
+                accessGuard, collaborationService, nodeClient, queryService, new ObjectMapper(), eventPublisher, manager);
+        when(documentMapper.insert(any(ProjectDocument.class))).thenAnswer(invocation -> {
+            ProjectDocument document = invocation.getArgument(0);
+            document.setId(11L);
+            return 1;
+        });
+        ProjectDocument createdDoc = document(11L, 4L, 1L);
+        when(documentMapper.selectById(11L)).thenReturn(createdDoc);
+        var session = new DocumentCollaborationDtos.SessionResponse(11L, "epoch", "room", "wss://example.test",
+                "token", new DocumentCollaborationDtos.User(7L, "user", "#000000"), "session", null,
+                1L, "BLOCKNOTE", "AQID", 1L);
+        when(collaborationService.createSession(11L, 7L)).thenAnswer(invocation -> {
+            assertTrue(active.get());
+            verify(collaborationService).createInitialState(any(ProjectDocument.class), eq("[]"));
+            return session;
+        });
+        var directResponse = new ProjectDocumentResponse(11L, 4L, null, null, null, "标题", "[]", List.of(),
+                0, 1L, 7L, 7L, false, null, null, null, "BLOCKNOTE");
+        when(queryService.toDirectResponse(createdDoc, "[]", 1L, List.of(), false)).thenAnswer(invocation -> {
+            assertFalse(active.get());
+            assertTrue(committed.get());
+            return directResponse;
+        });
+
+        var response = transactionalService.createWithSession(4L,
+                new CreateProjectDocumentRequest(null, "文档", null, null, null, "BLOCKNOTE"), 7L);
+
+        assertEquals(session, response.collaborationSession());
+        assertEquals(directResponse, response.document());
+        verify(accessGuard).requireMember(4L, 7L);
+        verify(queryService, org.mockito.Mockito.never()).toResponse(any(ProjectDocument.class), eq(false));
+    }
+
+    @Test
+    void createWithSessionRollsBackWhenSessionIssuanceFails() {
+        AtomicBoolean rolledBack = new AtomicBoolean();
+        PlatformTransactionManager manager = new PlatformTransactionManager() {
+            public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+            public void commit(TransactionStatus status) { throw new AssertionError("unexpected commit"); }
+            public void rollback(TransactionStatus status) { rolledBack.set(true); }
+        };
+        var transactionalService = new ProjectDocumentCommandService(documentMapper, favoriteMapper, revisionMapper,
+                accessGuard, collaborationService, nodeClient, queryService, new ObjectMapper(), eventPublisher, manager);
+        when(documentMapper.insert(any(ProjectDocument.class))).thenAnswer(invocation -> {
+            ProjectDocument document = invocation.getArgument(0);
+            document.setId(11L);
+            return 1;
+        });
+        when(documentMapper.selectById(11L)).thenReturn(document(11L, 4L, 1L));
+        when(collaborationService.createSession(11L, 7L)).thenThrow(new IllegalStateException("session failure"));
+
+        assertThrows(IllegalStateException.class, () -> transactionalService.createWithSession(4L,
+                new CreateProjectDocumentRequest(null, "文档", null, null, null, "BLOCKNOTE"), 7L));
+        assertTrue(rolledBack.get());
     }
 
     @Test

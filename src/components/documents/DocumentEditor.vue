@@ -66,6 +66,7 @@ const collaborationState = useDocumentCollaboration(props.document.id, 'BLOCKNOT
   getContentSnapshot: () => bodyEditorRef.value?.getSerializedContent(),
   onDraftsChanged: () => emit('draftsChanged'),
 })
+defineExpose({ cachePendingBody: collaborationState.cachePendingBody })
 const draftSelectionError = ref('')
 const selectedDraftPreview = shallowRef<Y.Doc | null>(null)
 const selectedDraftTitle = ref('')
@@ -159,12 +160,15 @@ function clearAllDrafts() {
 async function handleReconnect() {
   if (reconnecting.value) return
   reconnecting.value = true
-  liveReady.value = false
   try {
     await collaborationState.reconnect?.({ resetTransport: true })
   } finally {
     reconnecting.value = false
   }
+}
+
+function reloadDocument() {
+  if (collaborationState.cachePendingBody()) emit('reload')
 }
 
 const collaborationStatusKey = computed(() => {
@@ -193,26 +197,23 @@ const unifiedStatus = computed<{ icon: 'loader' | 'alert' | 'check'; label: stri
   return { icon: 'check', label: t('documents.collaboration.saved') }
 })
 const previewOptions = computed(() => {
-  const current = collaborationState.session.value
   const preview = collaborationState.previewDoc.value
-  if (!preview || (!current && !collaborationState.draftRestored.value)) return null
-  if (!current) return { fragment: preview.getXmlFragment('document-store'), user: { name: '', color: 'transparent' } }
-  return {
-    fragment: preview.getXmlFragment('document-store'),
-    user: { name: current.user.name, color: current.user.color },
-  }
+  if (!preview) return null
+  return { fragment: preview.getXmlFragment('document-store'), user: { name: '', color: 'transparent' } }
+})
+const collaborationPresence = computed(() => {
+  const awareness = collaborationState.provider.value?.awareness
+  return awareness == null ? undefined : { awareness }
 })
 const collaborationOptions = computed(() => {
   const current = collaborationState.session.value
-  const activeProvider = collaborationState.provider.value
-  if (!current || !activeProvider || !collaborationState.hasSynced.value) return null
+  if (!current) return null
   return {
     fragment: collaborationState.ydoc.value.getXmlFragment('document-store'),
-    provider: { awareness: activeProvider.awareness ?? undefined },
-    user: { name: current.user.name, color: current.user.color },
+    provider: collaborationPresence.value,
+    user: current.user,
   }
 })
-const liveReady = ref(false)
 const showDraftBanner = ref(true)
 watch(() => props.hasRestoredDraft, (val) => {
   if (val) showDraftBanner.value = true
@@ -239,18 +240,6 @@ function handleDismissDraft() {
   emit('dismissDraftBanner')
 }
 
-async function onLiveReady() {
-  if (liveReady.value || !collaborationOptions.value) return
-  const liveDoc = collaborationState.ydoc.value
-  const epoch = collaborationState.session.value?.epoch
-  const scrollPosition = documentPageRef.value?.scrollTop ?? 0
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-  if (!collaborationOptions.value || collaborationState.ydoc.value !== liveDoc || collaborationState.session.value?.epoch !== epoch) return
-  liveReady.value = true
-  await nextTick()
-  collaborationState.retirePreview()
-  if (documentPageRef.value != null) documentPageRef.value.scrollTop = scrollPosition
-}
 const copied = ref(false)
 const exportingPdf = ref(false)
 const moreOpen = ref(false)
@@ -357,10 +346,7 @@ onMounted(async () => {
   syncAttachmentOverlays()
 })
 watch(collaborationState.epochChanged, (changed) => {
-  if (changed) {
-    liveReady.value = false
-    void collaborationState.restartForEpoch().then(() => emit('draftsChanged'))
-  }
+  if (changed) void collaborationState.restartForEpoch().then(() => emit('draftsChanged'))
 })
 watch(
   () => [props.document.id, props.document.content] as const,
@@ -631,7 +617,7 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
         <RefreshCw v-else aria-hidden="true" />
         {{ t(reconnecting ? 'documents.collaboration.reconnecting' : 'documents.collaboration.reconnect') }}
       </button>
-      <button type="button" @click="emit('reload')">
+      <button type="button" @click="reloadDocument">
         <RefreshCw aria-hidden="true" />{{ t('documents.reloadServerVersion') }}
       </button>
     </div>
@@ -658,7 +644,7 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
       <button type="button" @click="copyDraft">
         <Copy aria-hidden="true" />{{ copied ? t('documents.copied') : t('documents.copyDraft') }}
       </button>
-      <button type="button" @click="emit('reload')">
+      <button type="button" @click="reloadDocument">
         <RefreshCw aria-hidden="true" />{{ t('documents.reloadServerVersion') }}
       </button>
     </div>
@@ -705,12 +691,24 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
         @focusout="activeAttachmentHref = ''"
       >
         <div ref="documentEditorSurfaceRef" class="document-editor__surface">
-          <div v-if="!previewOptions && !collaborationOptions" class="document-editor__collaboration-loading" role="status">
-            {{ t(`documents.collaboration.${collaborationStatusKey}`) }}
-          </div>
           <StructuredDocumentEditor
-            v-if="previewOptions && !liveReady"
-            :key="`preview-${document.id}-${collaborationState.previewDoc.value?.clientID ?? ''}`"
+            v-if="collaborationOptions"
+            ref="bodyEditorRef"
+            :key="collaborationState.ydoc.value.clientID"
+            :document-id="document.id"
+            :image-assets="document.imageAssets"
+            paste-file-as-link
+            :file-upload-failed-text="$t('documents.attachmentUploadFailed')"
+            model-value=""
+            :readonly="saveState === 'conflict' || collaborationState.authFailed.value || collaborationState.epochChanged.value"
+            :collaboration="collaborationOptions"
+            :placeholder="t('documents.bodyPlaceholder')"
+            :mention-members="mentionMembers"
+            :mention-documents="mentionDocuments"
+          />
+          <StructuredDocumentEditor
+            v-else-if="previewOptions"
+            :key="collaborationState.previewDoc.value?.clientID"
             :document-id="document.id"
             :image-assets="document.imageAssets"
             model-value=""
@@ -718,22 +716,8 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
             :collaboration="previewOptions"
             :placeholder="t('documents.bodyPlaceholder')"
           />
-          <div v-if="collaborationOptions" :class="{ 'document-editor__live-pending': !liveReady }">
-            <StructuredDocumentEditor
-              ref="bodyEditorRef"
-              :key="`live-${document.id}-${collaborationState.ydoc.value.clientID}-${collaborationState.session.value?.sessionId ?? ''}`"
-              :document-id="document.id"
-              :image-assets="document.imageAssets"
-              paste-file-as-link
-              :file-upload-failed-text="$t('documents.attachmentUploadFailed')"
-              model-value=""
-              :readonly="saveState === 'conflict' || collaborationState.authFailed.value || collaborationState.epochChanged.value"
-              :collaboration="collaborationOptions"
-              :placeholder="t('documents.bodyPlaceholder')"
-              :mention-members="mentionMembers"
-              :mention-documents="mentionDocuments"
-              @ready="onLiveReady"
-            />
+          <div v-else class="document-editor__collaboration-loading" role="status">
+            {{ t(`documents.collaboration.${collaborationStatusKey}`) }}
           </div>
         </div>
         <div v-if="attachmentOverlays.length > 0" class="document-attachment-overlay">
@@ -935,7 +919,6 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 }
 .document-editor__surface { position: relative; }
 .document-editor__body :deep(.tableWrapper) { max-width: 100%; overflow-x: auto; }
-.document-editor__live-pending { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .document-attachment-overlay {
   position: absolute;
   inset: 0;

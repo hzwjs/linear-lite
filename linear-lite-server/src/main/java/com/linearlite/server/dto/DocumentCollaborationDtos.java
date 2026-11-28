@@ -13,10 +13,21 @@ public final class DocumentCollaborationDtos {
     public record RenewalResponse(String sessionId, String epoch, String roomToken, Instant expiresAt) { }
     public record RefreshSessionRequest(String sessionId) { }
     public record User(Long id, String name, String color) { }
-    public record AuthorizeRequest(String roomToken, String roomName) { }
+    public record AuthorizeRequest(String roomToken, String roomName, Boolean includeState) {
+        public AuthorizeRequest(String roomToken, String roomName) {
+            this(roomToken, roomName, null);
+        }
+    }
     public record Authorization(Long documentId, Long projectId, String contentFormat, Long userId,
                                 String userName, String color, String sessionId, String epoch,
-                                Long version, boolean archived) { }
+                                Long version, boolean archived, String stateBase64, Long commitSeq) {
+        public Authorization(Long documentId, Long projectId, String contentFormat, Long userId,
+                             String userName, String color, String sessionId, String epoch,
+                             Long version, boolean archived) {
+            this(documentId, projectId, contentFormat, userId, userName, color, sessionId, epoch,
+                    version, archived, null, null);
+        }
+    }
     public record StateResponse(String stateBase64, Long commitSeq, Long version, String contentFormat) { }
     public record ValidateUpdateRequest(Long documentId, String epoch, Long userId,
                                         List<Long> imageAssetIds, String contentFormat,

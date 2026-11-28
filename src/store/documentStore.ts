@@ -226,7 +226,7 @@ export const useDocumentStore = defineStore('documentStore', () => {
     if (ownerSequence === accountSequence) archivedTreeNodes.value = archive
   }
 
-  async function loadDocument(documentId: number) {
+  async function loadDocument(documentId: number, created?: { document: ProjectDocument; ownerId: number }) {
     const sequence = ++documentLoadSequence
     const ownerId = auth.getConsistentAccessToken() != null ? auth.currentUser?.id ?? null : null
     const ownerSequence = accountSequence
@@ -238,7 +238,12 @@ export const useDocumentStore = defineStore('documentStore', () => {
     error.value = null
     try {
       if (ownerId == null) throw new Error('Document account is unavailable')
-      const document = await documentApi.get(documentId)
+      if (created != null && (created.document.id !== documentId || created.ownerId !== ownerId)) {
+        throw new Error('Created document does not belong to the current route and account')
+      }
+      const document = created == null
+        ? await documentApi.get(documentId, { includeContent: false })
+        : created.document
       if (ownerSequence !== accountSequence || !hasOwner(ownerId)) throw new Error('Document account changed')
       if (sequence !== documentLoadSequence) return document
       documentOwnerId = ownerId
@@ -260,9 +265,10 @@ export const useDocumentStore = defineStore('documentStore', () => {
   }
 
   async function createDocument(projectId: number, parentDocumentId: number | null, title: string) {
-    const document = await documentApi.create(projectId, { parentDocumentId, title, contentFormat: 'BLOCKNOTE' })
+    const { collaborationSession, ...document } = await documentApi.create(projectId, { parentDocumentId, title, contentFormat: 'BLOCKNOTE' })
+    if (!hasOwner(collaborationSession.user.id)) throw new Error('Document account changed')
     syncTreeNode(document)
-    return document
+    return { document, collaborationSession }
   }
 
   function updateDraft(patch: { title?: string }) {

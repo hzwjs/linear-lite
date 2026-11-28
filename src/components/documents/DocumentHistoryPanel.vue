@@ -26,12 +26,13 @@ let detailSequence = 0
 let listSequence = 0
 const railRef = ref<HTMLElement | null>(null)
 
+const currentDocumentSnapshot = ref<ProjectDocument | null>(null)
 const selectedFormat = computed(() => selectedRevision.value == null ? props.document.contentFormat : selectedRevision.value.contentFormat)
-const selectedTitle = computed(() => selectedRevision.value?.title ?? props.document.title)
-const selectedContent = computed(() => selectedRevision.value?.content ?? props.document.content)
-const selectedImageAssets = computed(() => selectedRevision.value?.imageAssets ?? props.document.imageAssets)
+const selectedTitle = computed(() => selectedRevision.value?.title ?? currentDocumentSnapshot.value?.title ?? props.document.title)
+const selectedContent = computed(() => selectedRevision.value?.content ?? currentDocumentSnapshot.value?.content ?? props.document.content)
+const selectedImageAssets = computed(() => selectedRevision.value?.imageAssets ?? currentDocumentSnapshot.value?.imageAssets ?? props.document.imageAssets)
 const selectedEditor = computed(() => selectedRevision.value?.editorName ?? t('documents.historyDeletedUser'))
-const selectedTime = computed(() => selectedRevision.value?.createdAt ?? props.document.updatedAt)
+const selectedTime = computed(() => selectedRevision.value?.createdAt ?? currentDocumentSnapshot.value?.updatedAt ?? props.document.updatedAt)
 
 const groupedRevisions = computed(() => {
   const groups = new Map<string, ProjectDocumentRevisionSummary[]>()
@@ -52,11 +53,22 @@ async function load() {
   error.value = null
   selectedRevisionId.value = null
   selectedRevision.value = null
+  currentDocumentSnapshot.value = null
   restoreError.value = null
   detailError.value = null
   try {
-    const result = await documentApi.listRevisions(props.document.id)
-    if (request === listSequence) revisions.value = result
+    // 编辑器打开文档时跳过服务端正文投影；查看历史版本时按需拉取最新当前快照。
+    const currentSnapshotPromise = !props.document.content && typeof documentApi.get === 'function'
+      ? documentApi.get(props.document.id).catch(() => null)
+      : Promise.resolve(null)
+    const [result, currentSnapshot] = await Promise.all([
+      documentApi.listRevisions(props.document.id),
+      currentSnapshotPromise,
+    ])
+    if (request === listSequence) {
+      revisions.value = result
+      currentDocumentSnapshot.value = currentSnapshot
+    }
   } catch (cause) {
     if (request === listSequence) error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {

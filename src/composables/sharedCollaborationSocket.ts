@@ -11,12 +11,18 @@ type SharedSocket = {
 }
 
 let shared: SharedSocket | null = null
+const lastWebsocketUrlByUser = new Map<number, string>()
 
 export function destroySharedCollaborationSocket() {
   if (shared == null) return
   if (shared.idleTimer != null) clearTimeout(shared.idleTimer)
   shared.socket.destroy()
   shared = null
+}
+
+function clearSharedCollaborationState() {
+  lastWebsocketUrlByUser.clear()
+  destroySharedCollaborationSocket()
 }
 
 export function resetSharedCollaborationSocket(websocketUrl: string, userId: number) {
@@ -27,13 +33,14 @@ export function resetSharedCollaborationSocket(websocketUrl: string, userId: num
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener(AUTH_SESSION_CHANGED_EVENT, destroySharedCollaborationSocket)
+  window.addEventListener(AUTH_SESSION_CHANGED_EVENT, clearSharedCollaborationState)
   window.addEventListener('storage', (event) => {
-    if (event.key === JWT_STORAGE_KEY || event.key === USER_STORAGE_KEY) destroySharedCollaborationSocket()
+    if (event.key === JWT_STORAGE_KEY || event.key === USER_STORAGE_KEY) clearSharedCollaborationState()
   })
 }
 
 export function acquireSharedCollaborationSocket(websocketUrl: string, userId: number) {
+  lastWebsocketUrlByUser.set(userId, websocketUrl)
   const key = `${userId}:${websocketUrl}`
   if (shared != null && shared.key !== key) destroySharedCollaborationSocket()
   if (shared == null) {
@@ -63,4 +70,18 @@ export function acquireSharedCollaborationSocket(websocketUrl: string, userId: n
       }, IDLE_CLOSE_MS)
     },
   }
+}
+
+/** 在挂载编辑器前提前建立或保持共享 WebSocket 传输，让 TCP/TLS/WS 握手与 HTTP 请求并行。 */
+export function warmSharedCollaborationSocket(websocketUrl: string | undefined | null, userId: number | undefined | null) {
+  if (!websocketUrl || userId == null || typeof WebSocket === 'undefined') return
+  const lease = acquireSharedCollaborationSocket(websocketUrl, userId)
+  lease.release()
+}
+
+/** 若当前账号此前已建立过协作通道，则使用已知地址立即预热 WebSocket，无需等待 session 返回。 */
+export function warmKnownCollaborationSocket(userId: number | undefined | null) {
+  if (userId == null) return
+  const websocketUrl = lastWebsocketUrlByUser.get(userId)
+  if (websocketUrl) warmSharedCollaborationSocket(websocketUrl, userId)
 }

@@ -13,6 +13,11 @@ export interface DocumentRoomContext {
   archived: false
 }
 
+export interface AuthorizeResponse extends DocumentRoomContext {
+  stateBase64?: string | null
+  commitSeq?: number | null
+}
+
 export interface RoomState {
   documentId: number
   epoch: string
@@ -38,6 +43,8 @@ export interface CollaborationConfig {
   htmlMaxBytes: number
   requestTimeoutMs: number
   persistenceDebounceMs: number
+  idleRoomTtlMs?: number
+  maxIdleRooms?: number
 }
 
 export function roomName(documentId: number, epoch: string): string {

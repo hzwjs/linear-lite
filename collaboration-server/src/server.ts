@@ -2,10 +2,10 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isTransactionOrigin, Server, type Document } from '@hocuspocus/server'
 import * as Y from 'yjs'
-import { encodeDocument, materializeAndInspect } from './document-codec.js'
+import { encodeDocument, extractImageAssetIdsFromYDoc, materializeAndInspect, materializeAndInspectDoc } from './document-codec.js'
 import { JavaCollaborationClient } from './java-client.js'
 import { KeyedSerialQueue } from './serial-queue.js'
-import { isDocumentUpdateSyncType } from './sync-message.js'
+import { isDocumentUpdateSyncType, isEmptyYjsUpdate } from './sync-message.js'
 import { parseRoomName, roomName, type CollaborationConfig, type ContentFormat, type DocumentRoomContext, type RoomState, type StoredRoomState } from './types.js'
 
 type RoomRuntime = RoomState & {
@@ -51,8 +51,15 @@ export class CollaborationNode {
   private readonly transitionFences = new Map<number, TransitionFence>()
   private readonly inFlightByDocument = new Map<number, number>()
   private readonly inFlightWaiters = new Map<number, Array<() => void>>()
+  private readonly prefetchedStates = new Map<string, { state: StoredRoomState; expiresAt: number }>()
+  private readonly idleUnloadTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly forcedUnloadRooms = new Set<string>()
+  private readonly idleRoomTtlMs: number
+  private readonly maxIdleRooms: number
 
   constructor(readonly config: CollaborationConfig) {
+    this.idleRoomTtlMs = config.idleRoomTtlMs ?? 45_000
+    this.maxIdleRooms = config.maxIdleRooms ?? 50
     this.java = new JavaCollaborationClient(config)
     this.httpServer = new Server<DocumentRoomContext>({
       address: config.host,
@@ -62,33 +69,51 @@ export class CollaborationNode {
       debounce: config.persistenceDebounceMs,
       maxDebounce: Math.max(1000, config.persistenceDebounceMs * 4),
       onAuthenticate: async ({ documentName, token }) => {
+        this.cancelIdleUnload(documentName)
         await this.reconcileRoomFence(documentName)
         this.assertRoomNotFenced(documentName)
         if (this.runtime.get(documentName)?.retired) {
           throw new Error('Collaboration room is refreshing after a state conflict')
         }
-        const context = await this.java.authorize(token, documentName)
+        // 冷房间在鉴权时顺带拉取持久状态，消除 onLoadDocument 的第二次串行 HTTP 往返；热房间仅走无 BLOB 轻量鉴权。
+        const needsState = !this.httpServer.hocuspocus.documents.has(documentName)
+        const authorized = await this.java.authorize(token, documentName, needsState)
         await this.reconcileRoomFence(documentName)
-        if (context.archived || roomName(context.documentId, context.epoch) !== documentName) {
+        if (authorized.archived || roomName(authorized.documentId, authorized.epoch) !== documentName) {
           throw new Error('Collaboration session is no longer valid')
         }
+        if (needsState && authorized.stateBase64 != null && authorized.commitSeq != null) {
+          this.prefetchedStates.set(documentName, {
+            state: {
+              stateBase64: authorized.stateBase64,
+              commitSeq: authorized.commitSeq,
+              version: authorized.version,
+              contentFormat: authorized.contentFormat,
+            },
+            expiresAt: Date.now() + 10_000,
+          })
+        }
+        const { stateBase64: _stateBase64, commitSeq: _commitSeq, ...context } = authorized
         return context
       },
       onTokenSync: async ({ documentName, token, context }) => {
         await this.reconcileRoomFence(documentName)
         this.assertRoomNotFenced(documentName)
-        const refreshed = await this.java.authorize(token, documentName)
+        const refreshed = await this.java.authorize(token, documentName, false)
         await this.reconcileRoomFence(documentName)
         if (refreshed.sessionId !== context.sessionId || refreshed.epoch !== context.epoch || refreshed.archived) {
           throw new Error('Collaboration session expired or changed')
         }
-        return refreshed
+        const { stateBase64: _stateBase64, commitSeq: _commitSeq, ...nextContext } = refreshed
+        return nextContext
       },
       onLoadDocument: async ({ document, documentName }) => {
+        this.cancelIdleUnload(documentName)
         await this.reconcileRoomFence(documentName)
         this.assertRoomNotFenced(documentName)
         const { documentId, epoch } = parseRoomName(documentName)
-        const stored = await this.java.loadState(documentId, epoch)
+        const prefetched = this.consumePrefetchedState(documentName)
+        const stored = prefetched ?? await this.java.loadState(documentId, epoch)
         await this.reconcileRoomFence(documentName)
         this.assertRoomNotFenced(documentName)
         const state: RoomState = {
@@ -101,7 +126,7 @@ export class CollaborationNode {
         }
         Y.applyUpdate(document, Buffer.from(stored.stateBase64, 'base64'))
         // Use the loaded Y.Doc as the baseline since decoding can change the binary representation.
-        const runtime = this.getOrCreateRuntime(state, Buffer.from(Y.encodeStateAsUpdate(document)).toString('base64'), true)
+        const runtime = this.getOrCreateRuntime(state, Y.encodeStateAsUpdate(document), true, document)
         document.on('update', (_update, origin) => {
           if (!isTransactionOrigin(origin)) return
           if (origin.source === 'connection') runtime.lastEditorId = origin.connection.context.userId
@@ -109,6 +134,7 @@ export class CollaborationNode {
         })
       },
       connected: async ({ documentName, connection }) => {
+        this.cancelIdleUnload(documentName)
         const runtime = this.requireRuntime(documentName)
         connection.sendStateless(JSON.stringify({
           event: 'saved',
@@ -134,7 +160,7 @@ export class CollaborationNode {
         this.leaveInFlight(parseRoomName(documentName).documentId)
       },
       beforeSync: async ({ documentName, type, payload, context }) => {
-        if (!isDocumentUpdateSyncType(type)) return
+        if (!isDocumentUpdateSyncType(type) || isEmptyYjsUpdate(payload)) return
         const runtime = this.requireRuntime(documentName)
         await this.validationQueues.run(documentName, async () => {
           if (runtime.retired) throw this.httpError(409, 'ROOM_REFRESH_REQUIRED')
@@ -142,8 +168,7 @@ export class CollaborationNode {
           try {
             Y.applyUpdate(candidate, Y.encodeStateAsUpdate(runtime.validationState))
             Y.applyUpdate(candidate, payload)
-            const candidateState = Y.encodeStateAsUpdate(candidate)
-            const projection = materializeAndInspect(runtime.contentFormat, candidateState)
+            const projection = materializeAndInspectDoc(runtime.contentFormat, candidate)
             this.assertContentSize(runtime.contentFormat, projection.contentBytes)
             // 仅当本次编辑引入尚未校验过的新图片资源时才同步请求 Java，避免普通打字频繁 HTTP 往返导致超时与 409。
             const validated = runtime.validatedImageAssetIds ?? (runtime.validatedImageAssetIds = new Set<number>())
@@ -178,7 +203,15 @@ export class CollaborationNode {
         }
         await this.persistDocument(document, runtime, undefined, false, { swallowUnrecoverable: true })
       },
+      beforeUnloadDocument: async ({ document, documentName }) => {
+        if (this.shouldUnloadRoomImmediately(documentName)) return
+        this.scheduleIdleUnload(documentName, document)
+        // Hocuspocus 通过 beforeUnloadDocument reject 取消本次立即卸载；空 Error 不触发框架 error 日志。
+        throw new Error()
+      },
       afterUnloadDocument: async ({ documentName }) => {
+        this.cancelIdleUnload(documentName)
+        this.prefetchedStates.delete(documentName)
         this.destroyRuntime(documentName)
       },
     })
@@ -190,7 +223,11 @@ export class CollaborationNode {
   }
 
   async destroy(): Promise<void> {
+    for (const timer of this.idleUnloadTimers.values()) clearTimeout(timer)
+    this.idleUnloadTimers.clear()
+    this.prefetchedStates.clear()
     for (const name of this.httpServer.hocuspocus.documents.keys()) {
+      this.forcedUnloadRooms.add(name)
       try { this.httpServer.hocuspocus.closeConnections(name) } catch { /* ignore during shutdown */ }
     }
     let shutdownTimer: ReturnType<typeof setTimeout> | undefined
@@ -206,6 +243,7 @@ export class CollaborationNode {
       if (shutdownTimer) clearTimeout(shutdownTimer)
       for (const runtime of this.runtime.values()) runtime.validationState.destroy()
       this.runtime.clear()
+      this.forcedUnloadRooms.clear()
     }
   }
 
@@ -215,6 +253,7 @@ export class CollaborationNode {
         ok: true,
         activeDocuments: instance.documents.size,
         runtimeCount: this.runtime.size,
+        idleCachedRooms: this.idleUnloadTimers.size,
         activeTransitions: this.transitionFences.size,
         memoryRssBytes: process.memoryUsage().rss,
         uptimeSeconds: Math.floor(process.uptime()),
@@ -404,7 +443,7 @@ export class CollaborationNode {
       instance.closeConnections(name)
       if (document) {
         if (!await this.waitForConnectionsClosed(document)) throw this.httpError(503, 'ROOM_CONNECTIONS_STILL_OPEN')
-        await instance.unloadDocument(document)
+        await this.forceUnloadDocument(document, name, instance)
       }
       return result
     })
@@ -535,8 +574,18 @@ export class CollaborationNode {
         this.syncValidationState(runtime, Buffer.from(runtime.stateBase64, 'base64'), projection.imageAssetIds)
         return { epoch: runtime.epoch, commitSeq: persisted.commitSeq, version: persisted.version, contentFormat: runtime.contentFormat, content: projection.content }
       } finally {
-        await connection.disconnect({ unloadImmediately: command.type === 'restore' })
-        if (command.type === 'restore') this.destroyRuntime(name)
+        if (command.type === 'restore') {
+          this.cancelIdleUnload(name)
+          this.forcedUnloadRooms.add(name)
+        }
+        try {
+          await connection.disconnect({ unloadImmediately: command.type === 'restore' })
+        } finally {
+          if (command.type === 'restore') {
+            this.forcedUnloadRooms.delete(name)
+            this.destroyRuntime(name)
+          }
+        }
       }
     })
   }
@@ -578,7 +627,7 @@ export class CollaborationNode {
         return { commitSeq: runtime.commitSeq, version: runtime.version }
       }
       if (runtime.lastEditorId == null) throw this.httpError(409, 'MISSING_DOCUMENT_EDITOR')
-      const projection = materializeAndInspect(runtime.contentFormat, state)
+      const projection = materializeAndInspectDoc(runtime.contentFormat, document)
       this.assertContentSize(runtime.contentFormat, projection.contentBytes)
       const startedAt = Date.now()
       try {
@@ -803,13 +852,77 @@ export class CollaborationNode {
   }
 
   private scheduleForceUnload(document: Document, room: string): void {
+    this.cancelIdleUnload(room)
     const timer = setTimeout(() => {
       const hocuspocus = this.httpServer.hocuspocus
       if (hocuspocus.documents.get(room) !== document) return
       try { hocuspocus.closeConnections(room) } catch { /* ignore */ }
-      void hocuspocus.unloadDocument(document).catch(() => undefined)
+      void this.forceUnloadDocument(document, room, hocuspocus).catch(() => undefined)
     }, 50)
     timer.unref?.()
+  }
+
+  private consumePrefetchedState(room: string): StoredRoomState | undefined {
+    const entry = this.prefetchedStates.get(room)
+    if (!entry) return undefined
+    this.prefetchedStates.delete(room)
+    return Date.now() <= entry.expiresAt ? entry.state : undefined
+  }
+
+  private shouldUnloadRoomImmediately(room: string): boolean {
+    if (this.forcedUnloadRooms.has(room) || this.idleRoomTtlMs <= 0 || this.maxIdleRooms <= 0) return true
+    const runtime = this.runtime.get(room)
+    if (!runtime || runtime.retired) return true
+    const { documentId } = parseRoomName(room)
+    return this.transitionFences.has(documentId)
+  }
+
+  private cancelIdleUnload(room: string): void {
+    const existing = this.idleUnloadTimers.get(room)
+    if (!existing) return
+    clearTimeout(existing)
+    this.idleUnloadTimers.delete(room)
+  }
+
+  private scheduleIdleUnload(room: string, document: Document): void {
+    this.cancelIdleUnload(room)
+    const timer = setTimeout(() => {
+      this.idleUnloadTimers.delete(room)
+      const hocuspocus = this.httpServer.hocuspocus
+      if (hocuspocus.documents.get(room) !== document) return
+      if (document.getConnectionsCount() > 0) return
+      void this.forceUnloadDocument(document, room, hocuspocus).catch(() => undefined)
+    }, this.idleRoomTtlMs)
+    timer.unref?.()
+    this.idleUnloadTimers.set(room, timer)
+    this.evictExcessIdleRooms()
+  }
+
+  private evictExcessIdleRooms(): void {
+    const hocuspocus = this.httpServer.hocuspocus
+    while (this.idleUnloadTimers.size > this.maxIdleRooms) {
+      const oldestRoom = this.idleUnloadTimers.keys().next().value
+      if (!oldestRoom) break
+      this.cancelIdleUnload(oldestRoom)
+      const doc = hocuspocus.documents.get(oldestRoom)
+      if (doc && doc.getConnectionsCount() === 0) {
+        void this.forceUnloadDocument(doc, oldestRoom, hocuspocus).catch(() => undefined)
+      }
+    }
+  }
+
+  private async forceUnloadDocument(
+    document: Document,
+    room: string,
+    instance: Server<DocumentRoomContext>['hocuspocus'] = this.httpServer.hocuspocus,
+  ): Promise<void> {
+    this.cancelIdleUnload(room)
+    this.forcedUnloadRooms.add(room)
+    try {
+      await instance.unloadDocument(document)
+    } finally {
+      this.forcedUnloadRooms.delete(room)
+    }
   }
 
   private destroyRuntime(room: string): void {
@@ -831,7 +944,12 @@ export class CollaborationNode {
     }
   }
 
-  private getOrCreateRuntime(state: RoomState, stateBase64: string, reset = false): RoomRuntime {
+  private getOrCreateRuntime(
+    state: RoomState,
+    stateInput: string | Uint8Array,
+    reset = false,
+    sourceDoc?: Y.Doc,
+  ): RoomRuntime {
     const existing = this.runtime.get(state.roomName)
     if (existing && !reset && !existing.retired) {
       existing.commitSeq = state.commitSeq
@@ -840,23 +958,21 @@ export class CollaborationNode {
       return existing
     }
     if (existing) this.destroyRuntime(state.roomName)
-    const stateBytes = Buffer.from(stateBase64, 'base64')
+    const stateBytes = typeof stateInput === 'string' ? Buffer.from(stateInput, 'base64') : stateInput
+    const stateBase64 = typeof stateInput === 'string' ? stateInput : Buffer.from(stateInput).toString('base64')
     const validationState = new Y.Doc()
     Y.applyUpdate(validationState, stateBytes)
     const validatedImageAssetIds = new Set<number>()
     if (state.contentFormat === 'BLOCKNOTE' && stateBytes.length > 0) {
-      try {
-        for (const id of materializeAndInspect('BLOCKNOTE', stateBytes).imageAssetIds) {
-          validatedImageAssetIds.add(id)
-        }
-      } catch {
-        // Defer validation if initial bytes are empty/non-blocknote.
+      // 直接遍历 Y.XmlFragment 提取已存在的图片资源 ID，避免冷加载阶段同步调用 ServerBlockNoteEditor。
+      for (const id of extractImageAssetIdsFromYDoc(sourceDoc ?? validationState)) {
+        validatedImageAssetIds.add(id)
       }
     }
     const runtime: RoomRuntime = {
       ...state,
       stateBase64,
-      persistedCounters: this.counters(validationState),
+      persistedCounters: this.counters(sourceDoc ?? validationState),
       lastEditorId: null,
       validationState,
       validatedImageAssetIds,

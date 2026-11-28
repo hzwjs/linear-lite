@@ -9,7 +9,7 @@ import { projectApi } from '../services/api/project'
 import type { ProjectDocument, ProjectDocumentTreeNode } from '../types/document'
 import DocumentsView from './DocumentsView.vue'
 
-vi.mock('../components/documents/DocumentEditor.vue', () => ({ default: { template: '<div data-editor />' } }))
+vi.mock('../components/documents/DocumentEditor.vue', () => ({ default: { template: '<div data-editor />', methods: { cachePendingBody: () => true } } }))
 vi.mock('../components/documents/DocumentHistoryPanel.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('../services/api/documentCollaboration', () => ({ documentCollaborationApi: { createSession: vi.fn() } }))
 vi.mock('../services/api/documents', async (importOriginal) => ({

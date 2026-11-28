@@ -115,6 +115,28 @@ class ProjectDocumentQueryServiceTest {
     }
 
     @Test
+    void getDocumentWithoutContentSkipsCollaborationSnapshotRoundtrip() {
+        ProjectDocument document = new ProjectDocument();
+        document.setId(11L);
+        document.setProjectId(7L);
+        document.setTitle("协作文档");
+        document.setVersion(5L);
+        document.setContentFormat("BLOCKNOTE");
+        when(documentMapper.selectById(11L)).thenReturn(document);
+        when(favoriteMapper.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(1L);
+        when(attachmentService.listImageAssets(11L)).thenReturn(List.of());
+
+        var response = service.getDocument(11L, 9L, false);
+
+        assertEquals(11L, response.id());
+        assertEquals(5L, response.version());
+        assertEquals("", response.content());
+        assertEquals(true, response.favorited());
+        verify(accessGuard).requireMember(7L, 9L);
+        verify(collaborationService, never()).getSnapshot(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    @Test
     void treeProjectionNeverSelectsDocumentContent() throws NoSuchMethodException {
         Select select = ProjectDocumentMapper.class
                 .getMethod("selectTreeNodes", Long.class, Long.class, boolean.class)

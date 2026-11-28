@@ -62,7 +62,13 @@ public class ProjectDocumentQueryService {
     }
 
     public ProjectDocumentResponse getDocument(Long documentId, Long userId) {
-        return toResponse(requireDocument(documentId, userId), isFavorite(documentId, userId));
+        return getDocument(documentId, userId, true);
+    }
+
+    public ProjectDocumentResponse getDocument(Long documentId, Long userId, boolean includeContent) {
+        ProjectDocument document = requireDocument(documentId, userId);
+        boolean favorited = isFavorite(documentId, userId);
+        return includeContent ? toResponse(document, favorited) : toMetadataResponse(document, favorited);
     }
 
     public ProjectDocumentResponse getDocumentByTitle(String title, Long userId) {
@@ -137,11 +143,35 @@ public class ProjectDocumentQueryService {
         if (snapshot.version() == null || !document.getContentFormat().equals(snapshot.contentFormat())) {
             throw new IllegalStateException("协作正文类型与文档元数据不一致");
         }
+        return toDirectResponse(
+                document,
+                snapshot.content(),
+                snapshot.version(),
+                "HTML".equals(document.getContentFormat()) ? List.of() : attachmentService.listImageAssets(document.getId()),
+                favorited);
+    }
+
+    /** 协作编辑器由 Yjs 房间承载正文时，直接返回文档元信息与图片资源清单，跳过跨进程快照投影。 */
+    ProjectDocumentResponse toMetadataResponse(ProjectDocument document, boolean favorited) {
+        return toDirectResponse(
+                document,
+                "",
+                document.getVersion(),
+                "HTML".equals(document.getContentFormat()) ? List.of() : attachmentService.listImageAssets(document.getId()),
+                favorited);
+    }
+
+    ProjectDocumentResponse toDirectResponse(
+            ProjectDocument document,
+            String content,
+            Long version,
+            List<com.linearlite.server.dto.DocumentImageAsset> imageAssets,
+            boolean favorited) {
         return new ProjectDocumentResponse(
                 document.getId(), document.getProjectId(), document.getParentDocumentId(),
                 document.getExternalSource(), document.getExternalSourceId(), document.getTitle(),
-                snapshot.content(), "HTML".equals(document.getContentFormat()) ? List.of() : attachmentService.listImageAssets(document.getId()),
-                document.getSortOrder(), snapshot.version(), document.getCreatorId(),
+                content, imageAssets,
+                document.getSortOrder(), version, document.getCreatorId(),
                 document.getLastEditorId(), favorited, document.getArchivedAt(), document.getCreatedAt(), document.getUpdatedAt(), document.getContentFormat());
     }
 

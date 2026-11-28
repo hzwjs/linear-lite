@@ -107,7 +107,9 @@ function parseEvent(payload: string): CollaborationEvent | null {
 
 function decodeState(stateBase64: string): Uint8Array {
   const binary = atob(stateBase64)
-  return Uint8Array.from(binary, (character) => character.charCodeAt(0))
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+  return bytes
 }
 
 export function useDocumentCollaboration(
@@ -270,6 +272,26 @@ export function useDocumentCollaboration(
     }
   }
 
+  function cachePendingBody(): boolean {
+    if (!hasUnsavedBody.value || isLocallyCached.value) return true
+    flushLocalDraft(true)
+    return isLocallyCached.value
+  }
+
+  function retainDraft(draft: DocumentLocalDraft): boolean {
+    if (ownerId == null || !hasOwner()) return false
+    try {
+      if (saveDocumentDraft(ownerId, createDocumentDraftId(), draft)) {
+        clearDocumentDraft(ownerId, documentId, documentDraftId)
+        return true
+      }
+    } catch {
+      // 保留原草稿，直到独立的草稿槽写入成功。
+    }
+    draftCacheFailed.value = true
+    return false
+  }
+
   function scheduleLocalDraftSave() {
     if (draftSaveTimer != null) clearTimeout(draftSaveTimer)
     isLocallyCached.value = false
@@ -282,7 +304,12 @@ export function useDocumentCollaboration(
       const pending = new Map(pendingCounters.value)
       pending.set(sessionId, next)
       pendingCounters.value = pending
-      scheduleLocalDraftSave()
+      if (contentFormat === 'BLOCKNOTE' && connectionState.value !== 'connected') {
+        // 房间未同步时，正文写入本地草稿后才算保留。
+        flushLocalDraft(true)
+      } else {
+        scheduleLocalDraftSave()
+      }
     })
   }
   trackLocalEdits(ydoc.value)
@@ -498,17 +525,25 @@ export function useDocumentCollaboration(
       if (current.documentId !== documentId || current.contentFormat !== contentFormat || current.user.id !== ownerId) {
         throw new Error('Collaboration checkpoint does not match the document')
       }
+      const draft = ownerId == null ? null : readDocumentDraft(ownerId, documentId, documentDraftId)
+      if (draft?.ydocUpdate && draft.ydocEpoch !== current.epoch) {
+        if (!retainDraft(draft)) {
+          connectionState.value = 'error'
+          return
+        }
+        options.onDraftsChanged?.()
+      }
+
       const state = decodeState(current.stateBase64)
-      const preview = new Y.Doc()
-      Y.applyUpdate(preview, state)
+      const preview = contentFormat === 'HTML' ? new Y.Doc() : null
+      if (preview != null) Y.applyUpdate(preview, state)
       Y.applyUpdate(ydoc.value, state)
 
       // Restore local draft update if available
-      const draft = ownerId == null ? null : readDocumentDraft(ownerId, documentId, documentDraftId)
       if (draft?.ydocUpdate && draft.format === contentFormat && draft.ydocEpoch === current.epoch) {
         try {
           const draftBytes = decodeBase64ToUint8Array(draft.ydocUpdate)
-          Y.applyUpdate(preview, draftBytes)
+          if (preview != null) Y.applyUpdate(preview, draftBytes)
           Y.applyUpdate(ydoc.value, draftBytes)
           // 恢复内容必须取得本会话的服务端保存确认，才能清除本地正文草稿。
           const counters = ydoc.value.getMap<number>('session-counters')
@@ -673,23 +708,11 @@ export function useDocumentCollaboration(
 
   async function restartForEpoch() {
     if (disposed) return
-    flushLocalDraft()
-    if (hasUnsavedBody.value && !isLocallyCached.value) {
-      draftCacheFailed.value = true
-      return
-    }
+    if (!cachePendingBody()) return
     if (hasOwner() && ownerId != null) {
       const draft = readDocumentDraft(ownerId, documentId, documentDraftId)
-      if (draft?.ydocUpdate) {
-        // 留存旧版本草稿，避免新版本的编辑覆盖尚未同步的正文。
-        let retained = false
-        try { retained = saveDocumentDraft(ownerId, createDocumentDraftId(), draft) } catch { /* unavailable storage identity */ }
-        if (!retained) {
-          draftCacheFailed.value = true
-          return
-        }
-        clearDocumentDraft(ownerId, documentId, documentDraftId)
-      }
+      // 留存旧版本草稿，避免新版本的编辑覆盖尚未同步的正文。
+      if (draft?.ydocUpdate && !retainDraft(draft)) return
     }
     generation += 1
     provider.value?.destroy()
@@ -718,7 +741,7 @@ export function useDocumentCollaboration(
   /** 主动重建协作会话与底层 WebSocket 传输，保留本地未同步修改并在重连后自动合并推送。 */
   async function reconnect(reconnectOptions: { resetTransport?: boolean } = {}) {
     if (disposed || !hasOwner()) return
-    if (hasUnsavedBody.value) flushLocalDraft(true)
+    if (!cachePendingBody()) return
     const previousSession = session.value
     generation += 1
     if (renewTimer != null) clearTimeout(renewTimer)
@@ -778,8 +801,10 @@ export function useDocumentCollaboration(
     }
   }
 
-  function handleBeforeUnload() {
-    flushLocalDraft()
+  function handleBeforeUnload(event: BeforeUnloadEvent) {
+    if (cachePendingBody()) return
+    event.preventDefault()
+    event.returnValue = ' '
   }
 
   function discardDraft() {
@@ -787,6 +812,7 @@ export function useDocumentCollaboration(
     draftSaveTimer = null
     if (hasOwner() && ownerId != null) clearDocumentDraft(ownerId, documentId, documentDraftId)
     restoredSourceDraftIds.clear()
+    pendingCounters.value = new Map()
     draftRestored.value = false
     isLocallyCached.value = false
     draftCacheFailed.value = false
@@ -845,6 +871,7 @@ export function useDocumentCollaboration(
     isLocallyCached: readonly(isLocallyCached),
     draftCacheFailed: readonly(draftCacheFailed),
     hasUnsavedBody,
+    cachePendingBody,
     restoreDraft,
     discardDraft,
     start,

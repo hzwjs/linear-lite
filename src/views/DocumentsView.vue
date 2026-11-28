@@ -2,7 +2,7 @@
 import { ArchiveRestore, Check, Code2, ExternalLink, FilePlus2, ImagePlus, Inbox, Loader2, Plus, Search, TriangleAlert, Upload, X } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { htmlDocumentPath } from '../utils/htmlDocument'
 import DocumentEditor from '../components/documents/DocumentEditor.vue'
 import DocumentHistoryPanel from '../components/documents/DocumentHistoryPanel.vue'
@@ -11,6 +11,7 @@ import DocumentTabs from '../components/documents/DocumentTabs.vue'
 import DocumentTree from '../components/documents/DocumentTree.vue'
 import { documentApi } from '../services/api/documents'
 import { documentCollaborationApi, type DocumentCollaborationSession } from '../services/api/documentCollaboration'
+import { warmKnownCollaborationSocket, warmSharedCollaborationSocket } from '../composables/sharedCollaborationSocket'
 import { projectApi } from '../services/api/project'
 import { useDocumentStore } from '../store/documentStore'
 import { useDocumentTabsStore } from '../store/documentTabsStore'
@@ -23,6 +24,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const store = useDocumentStore()
+const bodyEditor = ref<InstanceType<typeof DocumentEditor> | null>(null)
 const projectStore = useProjectStore()
 const authStore = useAuthStore()
 const tabsStore = useDocumentTabsStore()
@@ -95,6 +97,7 @@ const fileDropTitle = computed(() => store.treeNodes.find((node) => node.id === 
 let workspaceDisposed = false
 const members = ref<Array<{ id: number; label: string }>>([])
 let workspaceLoadSequence = 0
+let createdDocument: Awaited<ReturnType<typeof store.createDocument>> | null = null
 const collaborationPrefetch = shallowRef<{ documentId: number; promise: Promise<DocumentCollaborationSession> } | null>(null)
 
 function prefetchCollaboration(documentId: number | null) {
@@ -102,8 +105,15 @@ function prefetchCollaboration(documentId: number | null) {
     collaborationPrefetch.value = null
     return
   }
+  warmKnownCollaborationSocket(authStore.currentUser?.id)
   const promise = documentCollaborationApi.createSession(documentId)
-  void promise.catch(() => undefined)
+  void promise
+    .then((session) => {
+      if (session?.websocketUrl && session?.user?.id != null) {
+        warmSharedCollaborationSocket(session.websocketUrl, session.user.id)
+      }
+    })
+    .catch(() => undefined)
   collaborationPrefetch.value = { documentId, promise }
 }
 let documentSearchSequence = 0
@@ -235,13 +245,16 @@ async function loadWorkspace() {
   }
 }
 
-async function loadDocumentRoute() {
+async function loadDocumentRoute(created: typeof createdDocument) {
   const sequence = ++workspaceLoadSequence
-  await loadRoutedDocument(sequence, projectId.value, documentId.value)
-}
-
-async function loadRoutedDocument(sequence: number, id: number, requestedDocumentId: number | null) {
-  if (sequence !== workspaceLoadSequence) return
+  const id = projectId.value
+  const requestedDocumentId = documentId.value
+  if (created != null) {
+    const { document, collaborationSession } = created
+    collaborationPrefetch.value = { documentId: document.id, promise: Promise.resolve(collaborationSession) }
+    await store.loadDocument(document.id, { document, ownerId: collaborationSession.user.id })
+    return
+  }
   prefetchCollaboration(requestedDocumentId)
   if (requestedDocumentId == null) {
     const existingTabs = tabsStore.getTabs(id)
@@ -272,11 +285,18 @@ async function loadRoutedDocument(sequence: number, id: number, requestedDocumen
 watch(
   () => [route.params.projectId, route.params.documentId] as const,
   async (next, previous) => {
+    const created = createdDocument
+    const nextDocument = created?.document.id === documentId.value && created?.document.projectId === projectId.value
+      ? created
+      : null
+    if (nextDocument != null) createdDocument = null
     if (previous) await store.flushSaves()
+    // 保存旧标题期间，用户可能已经切换到另一条路由。
+    if (next[0] !== route.params.projectId || next[1] !== route.params.documentId) return
     try {
       // 项目切换才重载树和成员；项目内文档跳转只加载目标正文。
       if (!previous || next[0] !== previous[0]) await loadWorkspace()
-      else if (next[1] !== previous[1]) await loadDocumentRoute()
+      else if (next[1] !== previous[1]) await loadDocumentRoute(nextDocument)
     } catch {
       // 页面保留各请求自己的明确错误态，用户可原地重试。
     }
@@ -485,6 +505,7 @@ async function onSelectTab(targetId: number) {
 }
 
 async function onCloseTab(tabId: number) {
+  if (documentId.value === tabId && bodyEditor.value?.cachePendingBody() === false) return
   const nextId = tabsStore.closeTab(projectId.value, tabId)
   if (documentId.value === tabId) {
     await store.flushSaves()
@@ -498,6 +519,8 @@ async function onCloseTab(tabId: number) {
 }
 
 function onCloseOtherTabs(tabId: number) {
+  const activeTab = currentProjectTabs.value.find(t => t.id === documentId.value)
+  if (activeTab && !activeTab.pinned && activeTab.id !== tabId && bodyEditor.value?.cachePendingBody() === false) return
   tabsStore.closeOtherTabs(projectId.value, tabId)
   if (documentId.value !== tabId) {
     const isCurrentStillOpen = currentProjectTabs.value.some((t) => t.id === documentId.value)
@@ -513,6 +536,7 @@ async function onCloseToRightTabs(tabId: number) {
   if (index === -1) return
   const closedTabs = projectTabs.slice(index + 1).filter((t) => !t.pinned)
   const isActiveInClosed = closedTabs.some((t) => t.id === documentId.value)
+  if (isActiveInClosed && bodyEditor.value?.cachePendingBody() === false) return
 
   tabsStore.closeTabsToRight(projectId.value, tabId)
   if (isActiveInClosed) {
@@ -530,6 +554,8 @@ function onReorderTabs(sourceId: number, targetId: number, place: 'before' | 'af
 }
 
 async function onCloseAllTabs() {
+  const activeTab = currentProjectTabs.value.find(t => t.id === documentId.value)
+  if (activeTab && !activeTab.pinned && bodyEditor.value?.cachePendingBody() === false) return
   const remainingId = tabsStore.closeAllTabs(projectId.value)
   await store.flushSaves()
   if (remainingId != null) {
@@ -604,10 +630,15 @@ watch(
 )
 
 async function createDocument(parentDocumentId: number | null) {
-  if (creating.value || importing.value) return
+  if (creating.value || importing.value || bodyEditor.value?.cachePendingBody() === false) return
   creating.value = true
   try {
-    const document = await store.createDocument(projectId.value, parentDocumentId, t('documents.untitled'))
+    const id = projectId.value
+    const created = await store.createDocument(id, parentDocumentId, t('documents.untitled'))
+    if (workspaceDisposed || projectId.value !== id) return
+    const { document, collaborationSession } = created
+    warmSharedCollaborationSocket(collaborationSession.websocketUrl, collaborationSession.user.id)
+    createdDocument = created
     tabsStore.openTab({
       id: document.id,
       projectId: document.projectId,
@@ -616,6 +647,8 @@ async function createDocument(parentDocumentId: number | null) {
     })
     await router.push(documentRoute(document.id))
   } finally {
+    // 路由守卫取消导航时，不把这次创建的会话留给下一次打开。
+    createdDocument = null
     creating.value = false
   }
 }
@@ -634,6 +667,7 @@ async function archiveDocument(id: number) {
   const node = store.treeNodes.find((candidate) => candidate.id === id)
   if (!node || !window.confirm(t('documents.archiveConfirm', { title: node.title }))) return
   const wasActive = store.activeDocument?.id === id
+  if (wasActive && bodyEditor.value?.cachePendingBody() === false) return
   const nextTabId = tabsStore.closeTab(projectId.value, id)
   await store.archiveDocument(id)
   if (wasActive) {
@@ -649,12 +683,14 @@ async function archiveDocument(id: number) {
 }
 
 async function openArchive() {
+  if (bodyEditor.value?.cachePendingBody() === false) return
   archiveOpen.value = true
   await store.loadArchive(projectId.value)
 }
 
 async function openHistory() {
   await store.flushSaves()
+  if (bodyEditor.value?.cachePendingBody() === false) return
   historyOpen.value = true
 }
 
@@ -668,8 +704,15 @@ async function retryWorkspace() {
   await loadWorkspace()
 }
 
+onBeforeRouteUpdate((to, from) => {
+  if (
+    (to.params.projectId !== from.params.projectId || to.params.documentId !== from.params.documentId) &&
+    bodyEditor.value?.cachePendingBody() === false
+  ) return false
+})
 onBeforeRouteLeave(async () => {
   await store.flushSaves()
+  if (bodyEditor.value?.cachePendingBody() === false) return false
 })
 
 onBeforeUnmount(() => {
@@ -862,8 +905,9 @@ onBeforeUnmount(() => {
             </a>
           </div>
           <DocumentEditor
-            :key="store.activeDocument.id"
             v-else-if="store.activeDocument?.contentFormat === 'BLOCKNOTE'"
+            ref="bodyEditor"
+            :key="store.activeDocument.id"
             :document="store.activeDocument"
             :initial-session="collaborationPrefetch?.documentId === store.activeDocument.id ? collaborationPrefetch.promise : undefined"
             :tree-nodes="store.treeNodes"

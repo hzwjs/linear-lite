@@ -1,10 +1,12 @@
-import type { CollaborationConfig, ContentFormat, DocumentRoomContext, StoredRoomState } from './types.js'
+import type { AuthorizeResponse, CollaborationConfig, ContentFormat, StoredRoomState } from './types.js'
 
 export class JavaCollaborationClient {
   constructor(private readonly config: CollaborationConfig) {}
 
-  async authorize(roomToken: string, roomName: string): Promise<DocumentRoomContext> {
-    return this.post('/internal/collaboration/authorize', { roomToken, roomName })
+  async authorize(roomToken: string, roomName: string, includeState = false): Promise<AuthorizeResponse> {
+    return this.post('/internal/collaboration/authorize', includeState
+      ? { roomToken, roomName, includeState: true }
+      : { roomToken, roomName })
   }
 
   async validateUpdate(input: {

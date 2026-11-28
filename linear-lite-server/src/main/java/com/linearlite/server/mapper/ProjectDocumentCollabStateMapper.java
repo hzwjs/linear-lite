@@ -9,6 +9,10 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface ProjectDocumentCollabStateMapper extends BaseMapper<ProjectDocumentCollabState> {
+    /** 仅读取协作元数据，避免在鉴权、续期和校验路径拉取完整的 state_binary LONGBLOB。 */
+    @Select("SELECT document_id, epoch, commit_seq, transition_id, updated_at FROM project_document_collab_state WHERE document_id = #{documentId}")
+    ProjectDocumentCollabState selectMetaByDocumentId(@Param("documentId") Long documentId);
+
     @Select("SELECT * FROM project_document_collab_state WHERE document_id = #{documentId} FOR UPDATE")
     ProjectDocumentCollabState selectByDocumentIdForUpdate(@Param("documentId") Long documentId);
 

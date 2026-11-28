@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { describe, it } from 'node:test'
+import { HocuspocusProvider } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import { CollaborationNode } from './server.js'
+import { encodeDocument } from './document-codec.js'
 import { roomName, type CollaborationConfig } from './types.js'
 
 const config: CollaborationConfig = {
@@ -16,6 +18,83 @@ const config: CollaborationConfig = {
   requestTimeoutMs: 500,
   persistenceDebounceMs: 10,
 }
+
+it('persists BlockNote edits made while the room is authenticating', { timeout: 10_000 }, async () => {
+  const node = new CollaborationNode(config)
+  const documentId = 1432
+  const epoch = 'create-epoch'
+  const sessionId = 'create-session'
+  const name = roomName(documentId, epoch)
+  const checkpoint = encodeDocument('BLOCKNOTE', '[]')
+  const body = new Y.Doc()
+  Y.applyUpdate(body, checkpoint)
+  let allowJoin!: () => void
+  let notifyJoin!: () => void
+  const joinAllowed = new Promise<void>(resolve => { allowJoin = resolve })
+  const joinStarted = new Promise<void>(resolve => { notifyJoin = resolve })
+  node.java.authorize = async () => {
+    notifyJoin()
+    await joinAllowed
+    return {
+      documentId, projectId: 37, contentFormat: 'BLOCKNOTE', userId: 7, userName: 'Editor',
+      color: '#123456', sessionId, epoch, version: 1, archived: false,
+    }
+  }
+  node.java.loadState = async () => ({
+    contentFormat: 'BLOCKNOTE', stateBase64: Buffer.from(checkpoint).toString('base64'), commitSeq: 1, version: 1,
+  })
+  const stored: Array<{ content: string; editorId: number }> = []
+  node.java.storeState = async ({ content, editorId }) => {
+    stored.push({ content, editorId })
+    return { commitSeq: 2, version: 2 }
+  }
+  await node.listen()
+  const address = node.httpServer.httpServer.address() as AddressInfo
+  let acknowledge!: () => void
+  const acknowledged = new Promise<void>(resolve => { acknowledge = resolve })
+  const provider = new HocuspocusProvider({
+    url: `ws://127.0.0.1:${address.port}`,
+    name,
+    document: body,
+    token: 'test-session-token',
+    onStateless: ({ payload }) => {
+      const saved = JSON.parse(payload)
+      if (saved.event === 'saved' && saved.counters[sessionId] === 1) acknowledge()
+    },
+  })
+  try {
+    await Promise.race([joinStarted, new Promise<never>((_, reject) => {
+      AbortSignal.timeout(2_000).addEventListener('abort', () => reject(new Error('Room auth did not start')))
+    })])
+    const draft = new Y.Doc()
+    Y.applyUpdate(draft, encodeDocument('BLOCKNOTE', JSON.stringify([
+      { id: 'draft', type: 'paragraph', content: 'Written before room sync' },
+    ])))
+    const blocks = draft.getXmlFragment('document-store').toArray()
+      .filter(block => block instanceof Y.XmlElement)
+      .map(block => block.clone())
+    draft.destroy()
+    body.transact(() => {
+      body.getXmlFragment('document-store').insert(0, blocks)
+      body.getMap('session-counters').set(sessionId, 1)
+    })
+    assert.equal(provider.synced, false)
+    assert.deepEqual([...stored], [])
+    allowJoin()
+    await Promise.race([acknowledged, new Promise<never>((_, reject) => {
+      AbortSignal.timeout(3_000).addEventListener('abort', () => reject(new Error('Pre-sync draft was not acknowledged')))
+    })])
+    assert.equal(provider.synced, true)
+    assert.equal(stored.length, 1)
+    assert.equal(stored[0]?.editorId, 7)
+    assert.equal(JSON.parse(stored[0]!.content)[0]?.content[0]?.text, 'Written before room sync')
+  } finally {
+    allowJoin()
+    provider.destroy()
+    body.destroy()
+    await node.destroy()
+  }
+})
 
 describe('document snapshots', () => {
   async function readSnapshot(node: CollaborationNode, documentId: number, epoch: string, flush: boolean) {
@@ -753,6 +832,85 @@ describe('409 self-healing, unload hygiene, and on-demand validation', () => {
     } finally {
       await node.destroy()
     }
+  })
+
+  it('piggybacks state in cold-room authorize to skip loadState and retains idle rooms for warm reconnects', async () => {
+    const node = new CollaborationNode({ ...config, port: 0, idleRoomTtlMs: 250 })
+    const initialState = Buffer.from(encodeDocument('HTML', '<p>warm</p>')).toString('base64')
+    const authorizeCalls: Array<{ includeState: boolean }> = []
+    let loadStateCalls = 0
+    node.java.authorize = async (_token, _room, includeState = false) => {
+      authorizeCalls.push({ includeState })
+      return {
+        documentId: 901,
+        projectId: 1,
+        contentFormat: 'HTML',
+        userId: 7,
+        userName: 'Ada',
+        color: '#2563EB',
+        sessionId: 'sess-1',
+        epoch: 'ep1',
+        version: 2,
+        archived: false,
+        ...(includeState ? { stateBase64: initialState, commitSeq: 3 } : {}),
+      }
+    }
+    node.java.loadState = async () => {
+      loadStateCalls += 1
+      return { stateBase64: initialState, commitSeq: 3, version: 2, contentFormat: 'HTML' }
+    }
+    const room = roomName(901, 'ep1')
+    await node.listen()
+    try {
+      const address = node.httpServer.httpServer.address() as AddressInfo
+      const url = `ws://127.0.0.1:${address.port}`
+
+      // 首次冷连接：onAuthenticate 带 includeState=true，onLoadDocument 直接复用，0 次 loadState。
+      const doc1 = new Y.Doc()
+      const p1 = new HocuspocusProvider({ url, name: room, document: doc1, token: 'tok-1' })
+      await new Promise<void>((resolve) => p1.on('synced', () => resolve()))
+      assert.equal(doc1.getText('html').toString(), '<p>warm</p>')
+      assert.deepEqual(authorizeCalls, [{ includeState: true }])
+      assert.equal(loadStateCalls, 0)
+
+      // 断开后在空闲窗口内房间保留在内存。
+      p1.destroy()
+      doc1.destroy()
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      assert.equal(node.httpServer.hocuspocus.documents.has(room), true)
+
+      // 空闲窗口内重连：命中热房间，authorize 走轻量路径 includeState=false，依然 0 次 loadState。
+      const doc2 = new Y.Doc()
+      const p2 = new HocuspocusProvider({ url, name: room, document: doc2, token: 'tok-2' })
+      await new Promise<void>((resolve) => p2.on('synced', () => resolve()))
+      assert.equal(doc2.getText('html').toString(), '<p>warm</p>')
+      assert.deepEqual(authorizeCalls, [{ includeState: true }, { includeState: false }])
+      assert.equal(loadStateCalls, 0)
+
+      // 断开并等待超过 idleRoomTtlMs，房间自动卸载释放内存。
+      p2.destroy()
+      doc2.destroy()
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      assert.equal(node.httpServer.hocuspocus.documents.has(room), false)
+    } finally {
+      await node.destroy()
+    }
+  })
+
+  it('skips beforeSync validation for empty Yjs SyncStep2 payloads', async () => {
+    const node = new CollaborationNode(config)
+    const room = roomName(902, 'ep1')
+    let validateCalls = 0
+    node.java.validateUpdate = async () => { validateCalls += 1 }
+    // 不注册 runtime，如果未提前跳过会抛 ROOM_STATE_NOT_LOADED 错误。
+    await assert.doesNotReject(() => node.httpServer.hocuspocus.hooks('beforeSync', {
+      documentName: room,
+      type: 1,
+      payload: new Uint8Array([0, 0]),
+      context: { userId: 7 },
+    } as never))
+    assert.equal(validateCalls, 0)
+    await node.destroy()
   })
 })
 

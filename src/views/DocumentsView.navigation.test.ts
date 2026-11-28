@@ -11,7 +11,17 @@ import { useDocumentStore } from '../store/documentStore'
 import type { ProjectDocument, ProjectDocumentTreeNode } from '../types/document'
 import DocumentsView from './DocumentsView.vue'
 
-vi.mock('../components/documents/DocumentEditor.vue', () => ({ default: { template: '<div />' } }))
+const cachePendingBody = vi.hoisted(() => vi.fn(() => true))
+
+vi.mock('../components/documents/DocumentEditor.vue', () => ({
+  default: {
+    props: ['document', 'initialSession'],
+    data: () => ({ sessionId: '' }),
+    methods: { cachePendingBody: () => cachePendingBody() },
+    async mounted() { this.sessionId = (await this.initialSession)?.sessionId ?? '' },
+    template: '<div :data-editor-session="sessionId" />',
+  },
+}))
 vi.mock('../components/documents/DocumentHistoryPanel.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('../services/api/documentCollaboration', () => ({ documentCollaborationApi: { createSession: vi.fn() } }))
 
@@ -23,6 +33,7 @@ vi.mock('../services/api/documents', async () => {
       ...actual.documentApi,
       listTree: vi.fn(),
       get: vi.fn(),
+      create: vi.fn(),
       move: vi.fn(),
       search: vi.fn()
     }
@@ -76,6 +87,8 @@ describe('DocumentsView navigation', () => {
     localStorage.clear()
     vi.mocked(documentApi.listTree).mockReset().mockResolvedValue(treeNodes)
     vi.mocked(documentApi.get).mockReset().mockImplementation(async (id) => projectDocument(id))
+    vi.mocked(documentApi.create).mockReset()
+    cachePendingBody.mockReset().mockReturnValue(true)
     vi.mocked(documentApi.move).mockReset().mockResolvedValue(undefined)
     vi.mocked(documentApi.search).mockReset().mockResolvedValue([])
     vi.mocked(projectApi.listMembers).mockReset().mockResolvedValue([])
@@ -85,6 +98,46 @@ describe('DocumentsView navigation', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it('opens a newly created document with the session from the creation response', async () => {
+    const created: ProjectDocument = { ...projectDocument(1), id: 3, title: 'New document' }
+    const session: DocumentCollaborationSession = {
+      documentId: created.id, contentFormat: 'BLOCKNOTE', epoch: '1', roomName: 'doc:3:epoch:1',
+      websocketUrl: 'ws://collaboration.test', roomToken: 'test-session-token', sessionId: 'create-response-session',
+      user: { id: 7, name: 'Ada', color: '#123456' }, expiresAt: '2026-07-29T08:15:00Z',
+      version: 1, commitSeq: 1, stateBase64: 'AAA=',
+    }
+    vi.mocked(documentApi.create).mockResolvedValue({ ...created, collaborationSession: session })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/projects/:projectId/documents/:documentId', component: DocumentsView }],
+    })
+    await router.push('/projects/7/documents/1')
+    await router.isReady()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const pinia = setupTestPinia()
+    const app = createApp({ template: '<RouterView />' }).use(pinia).use(router).use(i18n)
+    app.mount(host)
+    try {
+      const store = useDocumentStore(pinia)
+      await vi.waitFor(() => expect(store.activeDocument?.id).toBe(1))
+      vi.mocked(documentCollaborationApi.createSession).mockClear()
+      vi.mocked(documentApi.get).mockClear()
+
+      cachePendingBody.mockReturnValueOnce(false)
+      await router.push('/projects/7/documents/2')
+      expect(router.currentRoute.value.params.documentId).toBe('1')
+      host.querySelector<HTMLButtonElement>('.documents-sidebar button[title="' + i18n.global.t('documents.newRoot') + '"]')!.click()
+      await vi.waitFor(() => expect(host.querySelector('[data-editor-session="create-response-session"]')).not.toBeNull())
+      expect(router.currentRoute.value.params.documentId).toBe('3')
+      expect(store.activeDocument).toEqual(created)
+      expect(documentApi.get).not.toHaveBeenCalled()
+      expect(documentCollaborationApi.createSession).not.toHaveBeenCalled()
+    } finally {
+      app.unmount()
+    }
   })
 
   it('opens a document in a content area tab when clicking a tree node and updates route', async () => {
@@ -119,7 +172,7 @@ describe('DocumentsView navigation', () => {
     await flushNavigation()
 
     // 路由就地更新，正文在内容区加载，新 Tab 处于激活状态
-    expect(documentApi.get).toHaveBeenLastCalledWith(2)
+    expect(documentApi.get).toHaveBeenLastCalledWith(2, { includeContent: false })
     expect(host.querySelector('.document-tab--active')?.textContent).toContain('Second')
     expect(host.querySelectorAll('.document-tab')).toHaveLength(2)
     app.unmount()
@@ -223,8 +276,8 @@ describe('DocumentsView navigation', () => {
     app.mount(host)
     await flushNavigation()
 
-    // 带文档 ID 的路由必须立即请求正文，不能被文档树的慢查询串行阻塞。
-    expect(documentApi.get).toHaveBeenCalledWith(1)
+    // 带文档 ID 的路由必须立即请求元信息与协作会话，不能被文档树的慢查询串行阻塞。
+    expect(documentApi.get).toHaveBeenCalledWith(1, { includeContent: false })
     expect(documentCollaborationApi.createSession).toHaveBeenCalledWith(1)
     expect(host.querySelector('.documents-content .spin')).not.toBeNull()
     expect(host.textContent).not.toContain('选择一篇文档或创建新文档。')
@@ -323,7 +376,7 @@ describe('DocumentsView navigation', () => {
     await vi.waitFor(() => expect(router.currentRoute.value.params.documentId).toBe('2'))
     await flushNavigation()
 
-    expect(documentApi.get).toHaveBeenLastCalledWith(2)
+    expect(documentApi.get).toHaveBeenLastCalledWith(2, { includeContent: false })
     expect(host.querySelector('.document-tab--active')?.textContent).toContain('Second')
     app.unmount()
   })

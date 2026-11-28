@@ -2,6 +2,7 @@ package com.linearlite.server.controller;
 
 import com.linearlite.server.common.ApiResponse;
 import com.linearlite.server.dto.CreateProjectDocumentRequest;
+import com.linearlite.server.dto.CreateProjectDocumentResponse;
 import com.linearlite.server.dto.MoveProjectDocumentRequest;
 import com.linearlite.server.dto.ProjectDocumentResponse;
 import com.linearlite.server.dto.ProjectContentSearchResponse;
@@ -71,17 +72,19 @@ public class ProjectDocumentController {
     }
 
     @PostMapping("/projects/{projectId}/documents")
-    public ResponseEntity<ApiResponse<ProjectDocumentResponse>> create(
+    public ResponseEntity<ApiResponse<CreateProjectDocumentResponse>> create(
             HttpServletRequest request,
             @PathVariable Long projectId,
             @RequestBody CreateProjectDocumentRequest body) {
-        return ResponseEntity.ok(ApiResponse.success(commandService.create(projectId, body, userId(request))));
+        return ResponseEntity.ok(ApiResponse.success(commandService.createWithSession(projectId, body, userId(request))));
     }
 
     @GetMapping("/project-documents/{documentId}")
     public ResponseEntity<ApiResponse<ProjectDocumentResponse>> detail(
-            HttpServletRequest request, @PathVariable Long documentId) {
-        return ResponseEntity.ok(ApiResponse.success(queryService.getDocument(documentId, userId(request))));
+            HttpServletRequest request,
+            @PathVariable Long documentId,
+            @RequestParam(defaultValue = "true") boolean includeContent) {
+        return ResponseEntity.ok(ApiResponse.success(queryService.getDocument(documentId, userId(request), includeContent)));
     }
 
     public record HtmlPreviewRequest(String content) { }

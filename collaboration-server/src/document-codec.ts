@@ -73,10 +73,40 @@ export function encodeDocument(contentFormat: ContentFormat, content: string): U
   return blockNoteCodec.encode(content)
 }
 
-export function materializeAndInspect(contentFormat: ContentFormat, state: Uint8Array) {
-  const content = materializeDocument(contentFormat, state)
-  const imageAssetIds = contentFormat === 'BLOCKNOTE'
-    ? extractImageAssetIds(JSON.parse(content))
-    : []
+export function extractImageAssetIdsFromYDoc(doc: Y.Doc): number[] {
+  const ids = new Set<number>()
+  const visit = (node: Y.XmlFragment | Y.XmlElement | Y.XmlText) => {
+    if (node instanceof Y.XmlElement && node.nodeName.toLowerCase() === 'documentimage') {
+      const assetId = Number(node.getAttribute('imageAssetId'))
+      if (Number.isSafeInteger(assetId) && assetId > 0) ids.add(assetId)
+    }
+    if (node instanceof Y.XmlFragment) {
+      for (const child of node.toArray()) {
+        if (child instanceof Y.XmlElement || child instanceof Y.XmlFragment) visit(child)
+      }
+    }
+  }
+  visit(doc.getXmlFragment(BLOCKNOTE_FRAGMENT))
+  return [...ids].sort((left, right) => left - right)
+}
+
+export function materializeAndInspectDoc(contentFormat: ContentFormat, doc: Y.Doc) {
+  if (contentFormat === 'HTML') {
+    const content = doc.getText(HTML_TEXT_FIELD).toString()
+    return { content, contentBytes: Buffer.byteLength(content, 'utf8'), imageAssetIds: [] as number[] }
+  }
+  const blocks = editor.yDocToBlocks(doc, BLOCKNOTE_FRAGMENT)
+  const content = JSON.stringify(blocks)
+  const imageAssetIds = extractImageAssetIds(blocks)
   return { content, contentBytes: Buffer.byteLength(content, 'utf8'), imageAssetIds }
+}
+
+export function materializeAndInspect(contentFormat: ContentFormat, state: Uint8Array) {
+  const doc = new Y.Doc()
+  try {
+    Y.applyUpdate(doc, state)
+    return materializeAndInspectDoc(contentFormat, doc)
+  } finally {
+    doc.destroy()
+  }
 }

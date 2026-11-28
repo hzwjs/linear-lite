@@ -1,6 +1,7 @@
 import { isAxiosError } from 'axios'
 import { api, toApiError, unwrap } from './index'
 import type { ApiResponse } from './types'
+import type { DocumentCollaborationSession } from './documentCollaboration'
 import type {
   DocumentContentFormat,
   ProjectDocument,
@@ -11,6 +12,8 @@ import type {
 } from '../../types/document'
 import type { ProjectContentSearchResult } from '../../types/search'
 import { uploadDocumentAttachment, type DocumentUploadOptions } from './documentAttachmentUpload'
+
+export type CreatedProjectDocument = ProjectDocument & { collaborationSession: DocumentCollaborationSession }
 
 const UTF8_FILENAME_PATTERN = /(?:^|;)\s*filename\*=UTF-8''([^;]+)(?:;|$)/i
 
@@ -103,9 +106,9 @@ export const documentApi = {
       .then(unwrap)
   },
 
-  create(projectId: number, body: { parentDocumentId: number | null; title: string; contentFormat: DocumentContentFormat; content?: string }): Promise<ProjectDocument> {
+  create(projectId: number, body: { parentDocumentId: number | null; title: string; contentFormat: DocumentContentFormat; content?: string }): Promise<CreatedProjectDocument> {
     return api
-      .post<ApiResponse<ProjectDocument>>(`/projects/${projectId}/documents`, body)
+      .post<ApiResponse<CreatedProjectDocument>>(`/projects/${projectId}/documents`, body)
       .then(unwrap)
   },
 
@@ -128,8 +131,9 @@ export const documentApi = {
       .catch((cause) => { throw toApiError(cause) })
   },
 
-  get(documentId: number): Promise<ProjectDocument> {
-    return api.get<ApiResponse<ProjectDocument>>(`/project-documents/${documentId}`).then(unwrap)
+  get(documentId: number, options?: { includeContent?: boolean }): Promise<ProjectDocument> {
+    const params = options?.includeContent === false ? { includeContent: false } : undefined
+    return api.get<ApiResponse<ProjectDocument>>(`/project-documents/${documentId}`, { params }).then(unwrap)
   },
 
   renderHtml(projectId: number, content: string): Promise<string> {

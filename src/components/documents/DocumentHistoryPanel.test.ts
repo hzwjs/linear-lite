@@ -9,7 +9,7 @@ const restoreRevision = vi.hoisted(() => vi.fn())
 vi.mock('../../store/documentStore', () => ({ useDocumentStore: () => ({ restoreRevision }) }))
 vi.mock('../../services/api/documents', async () => {
   const actual = await vi.importActual<typeof import('../../services/api/documents')>('../../services/api/documents')
-  return { ...actual, documentApi: { listRevisions: vi.fn(), getRevision: vi.fn() } }
+  return { ...actual, documentApi: { get: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn() } }
 })
 vi.mock('./HtmlDocumentPreview.vue', () => ({ default: { props: ['content'], template: '<div class="preview-stub">{{ content }}</div>' } }))
 vi.mock('../StructuredDocumentEditor.vue', () => ({ default: { template: '<div />' } }))
@@ -65,5 +65,17 @@ describe('document history requests and restore feedback', () => {
     expect(host.querySelector('[role=alert]')?.textContent).toContain('Refresh the page')
     expect(restoreButton(host).disabled).toBe(false)
     expect(host.querySelector('.preview-stub')?.textContent).toBe('<p>Version 1</p>')
+  })
+
+  it('fetches the current document snapshot on demand when opened from metadata-only document load', async () => {
+    vi.mocked(documentApi.get).mockResolvedValue({ ...documentValue, content: '<p>Fresh snapshot</p>' })
+    const host = window.document.createElement('div')
+    window.document.body.append(host)
+    app = createApp(DocumentHistoryPanel, { open: true, document: { ...documentValue, content: '' } }).use(i18n)
+    app.mount(host)
+    await flush()
+
+    expect(documentApi.get).toHaveBeenCalledWith(81)
+    expect(host.querySelector('.preview-stub')?.textContent).toBe('<p>Fresh snapshot</p>')
   })
 })

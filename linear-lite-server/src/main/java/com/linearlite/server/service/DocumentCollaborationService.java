@@ -69,6 +69,7 @@ public class DocumentCollaborationService {
     private final TransactionTemplate transactionTemplate;
     private final ProjectDocumentCollabTransitionMapper transitionMapper;
     private final ProjectDocumentCollabTransitionItemMapper transitionItemMapper;
+    private volatile byte[] cachedEmptyBlockNoteState;
 
     public DocumentCollaborationService(
             ProjectDocumentMapper documentMapper,
@@ -113,7 +114,7 @@ public class DocumentCollaborationService {
             throw new IllegalArgumentException("sessionId 无效");
         }
         requireActiveDocument(documentId, userId);
-        ProjectDocumentCollabState state = stateMapper.selectById(documentId);
+        ProjectDocumentCollabState state = stateMapper.selectMetaByDocumentId(documentId);
         if (state == null) {
             throw new ConflictOperationException("文档协作状态尚未初始化");
         }
@@ -144,6 +145,7 @@ public class DocumentCollaborationService {
                 Base64.getEncoder().encodeToString(state.getStateBinary()), state.getCommitSeq());
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Authorization authorize(AuthorizeRequest request) {
         if (request == null || request.roomToken() == null || request.roomName() == null) {
             throw new IllegalArgumentException("roomToken 与 roomName 不能为空");
@@ -159,13 +161,17 @@ public class DocumentCollaborationService {
             throw new IllegalArgumentException("协作房间与令牌不匹配");
         }
         ProjectDocument document = requireActiveDocument(documentId, userId);
-        ProjectDocumentCollabState state = requireState(documentId);
+        boolean includeState = Boolean.TRUE.equals(request.includeState());
+        ProjectDocumentCollabState state = includeState ? requireState(documentId) : requireStateMeta(documentId);
         if (!epoch.equals(state.getEpoch())) throw new ConflictOperationException("协作房间 epoch 已失效");
         requireNoTransitionFence(state);
         User user = userMapper.selectById(userId);
         if (user == null) throw new ResourceNotFoundException("用户不存在: " + userId);
+        String stateBase64 = includeState ? Base64.getEncoder().encodeToString(state.getStateBinary()) : null;
+        Long commitSeq = includeState ? state.getCommitSeq() : null;
         return new Authorization(documentId, document.getProjectId(), document.getContentFormat(), userId,
-                user.getUsername(), colorFor(userId), sessionId, epoch, document.getVersion(), false);
+                user.getUsername(), colorFor(userId), sessionId, epoch, document.getVersion(), false,
+                stateBase64, commitSeq);
     }
 
     public StateResponse readState(Long documentId, String epoch) {
@@ -421,7 +427,7 @@ public class DocumentCollaborationService {
             throw new IllegalArgumentException("协作更新缺少文档或用户身份");
         }
         ProjectDocument document = requireActiveDocument(request.documentId(), request.userId());
-        ProjectDocumentCollabState state = requireState(request.documentId());
+        ProjectDocumentCollabState state = requireStateMeta(request.documentId());
         if (!state.getEpoch().equals(request.epoch())) throw new ConflictOperationException("协作房间 epoch 已失效");
         requireNoTransitionFence(state);
         if (!document.getContentFormat().equals(request.contentFormat())) {
@@ -520,7 +526,7 @@ public class DocumentCollaborationService {
     public ProjectDocument updateTitle(Long documentId, String expectedTitle, String title, Long editorId) {
         ProjectDocument observed = requireActiveDocument(documentId, editorId);
         String normalized = requireTitle(title);
-        ProjectDocumentCollabState observedState = requireState(documentId);
+        ProjectDocumentCollabState observedState = requireStateMeta(documentId);
         requireNoTransitionFence(observedState);
         CollaborationNodeClient.SnapshotResponse snapshot = nodeClient.snapshot(
                 documentId, observedState.getEpoch(), true);
@@ -607,6 +613,23 @@ public class DocumentCollaborationService {
     public ProjectDocumentCollabState createInitialState(ProjectDocument document, String content) {
         String format = document.getContentFormat();
         validateContent(document.getId(), format, content);
+        byte[] stateBinary = encodeInitialStateBinary(format, content);
+        ProjectDocumentCollabState state = new ProjectDocumentCollabState();
+        state.setDocumentId(document.getId());
+        state.setEpoch(UUID.randomUUID().toString());
+        state.setCommitSeq(1L);
+        state.setStateBinary(stateBinary);
+        stateMapper.insert(state);
+        revisionSnapshots.captureForced(document, document.getCreatorId(), content);
+        return state;
+    }
+
+    private byte[] encodeInitialStateBinary(String format, String content) {
+        boolean isEmptyBlockNote = "BLOCKNOTE".equals(format) && "[]".equals(content);
+        if (isEmptyBlockNote) {
+            byte[] cached = cachedEmptyBlockNoteState;
+            if (cached != null) return cached;
+        }
         CollaborationNodeClient.EncodeResponse encoded = nodeClient.encode(format, content);
         if (encoded == null || encoded.stateBase64() == null || encoded.content() == null) {
             throw new IllegalStateException("协作服务未返回 Yjs 初始状态");
@@ -614,25 +637,22 @@ public class DocumentCollaborationService {
         if (!sameProjection(format, content, encoded.content())) {
             throw new IllegalStateException("协作服务编码回读与初始正文不一致");
         }
-        ProjectDocumentCollabState state = new ProjectDocumentCollabState();
-        state.setDocumentId(document.getId());
-        state.setEpoch(UUID.randomUUID().toString());
-        state.setCommitSeq(1L);
-        state.setStateBinary(decodeState(encoded.stateBase64()));
-        stateMapper.insert(state);
-        revisionSnapshots.captureForced(document, document.getCreatorId(), content);
-        return state;
+        byte[] decoded = decodeState(encoded.stateBase64());
+        if (isEmptyBlockNote) {
+            cachedEmptyBlockNoteState = decoded;
+        }
+        return decoded;
     }
 
     public CollaborationNodeClient.SnapshotResponse getSnapshot(Long documentId, boolean flush) {
-        ProjectDocumentCollabState state = requireState(documentId);
+        ProjectDocumentCollabState state = requireStateMeta(documentId);
         requireNoTransitionFence(state);
         return nodeClient.snapshot(documentId, state.getEpoch(), flush);
     }
 
     public void validateReplacement(Long documentId, String contentFormat, String content, Long userId) {
         ProjectDocument document = requireActiveDocument(documentId, userId);
-        requireNoTransitionFence(requireState(documentId));
+        requireNoTransitionFence(requireStateMeta(documentId));
         if (!document.getContentFormat().equals(contentFormat)) {
             throw new IllegalArgumentException("文档类型不能变更");
         }
@@ -641,6 +661,12 @@ public class DocumentCollaborationService {
 
     public ProjectDocumentCollabState requireState(Long documentId) {
         ProjectDocumentCollabState state = stateMapper.selectById(documentId);
+        if (state == null) throw new ResourceNotFoundException("项目文档协作状态不存在: " + documentId);
+        return state;
+    }
+
+    public ProjectDocumentCollabState requireStateMeta(Long documentId) {
+        ProjectDocumentCollabState state = stateMapper.selectMetaByDocumentId(documentId);
         if (state == null) throw new ResourceNotFoundException("项目文档协作状态不存在: " + documentId);
         return state;
     }
@@ -739,7 +765,7 @@ public class DocumentCollaborationService {
         List<TransitionDocumentState> documents = new ArrayList<>(context.items().size());
         for (ProjectDocumentCollabTransitionItem item : context.items()) {
             ProjectDocument document = documentMapper.selectById(item.getDocumentId());
-            ProjectDocumentCollabState state = stateMapper.selectById(item.getDocumentId());
+            ProjectDocumentCollabState state = stateMapper.selectMetaByDocumentId(item.getDocumentId());
             documents.add(new TransitionDocumentState(item.getDocumentId(), state.getEpoch(),
                     state.getCommitSeq(), document.getVersion(), document.getArchivedAt() != null));
         }

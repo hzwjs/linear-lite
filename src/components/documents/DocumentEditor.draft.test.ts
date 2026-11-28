@@ -10,6 +10,8 @@ const mockOffline = vi.hoisted(() => ({
   enabled: false,
   authFailed: false,
   hasUnsavedBody: true,
+  connecting: false,
+  hasSynced: null as null | { value: boolean },
   epochChanged: null as null | { value: boolean },
 }))
 
@@ -22,10 +24,10 @@ vi.mock('../../composables/useDocumentCollaboration', async () => {
       previewDoc: vue.shallowRef(mockOffline.enabled ? new Y.Doc() : null),
       session: vue.shallowRef(mockOffline.enabled ? null : { user: { name: 'Ada', color: '#123456' }, sessionId: 'session-1', epoch: 'epoch-1' }),
       provider: vue.shallowRef(mockOffline.enabled ? null : { awareness: undefined }),
-      hasSynced: vue.ref(true),
+      hasSynced: mockOffline.hasSynced = vue.ref(!mockOffline.connecting),
       authFailed: vue.ref(mockOffline.authFailed),
       saveState: vue.ref('saved'),
-      connectionState: vue.ref(mockOffline.authFailed ? 'error' : 'connected'),
+      connectionState: vue.ref(mockOffline.authFailed ? 'error' : mockOffline.connecting ? 'connecting' : 'connected'),
       collaborators: vue.ref([]),
       serverVersion: vue.ref(1),
       commitSeq: vue.ref(0),
@@ -47,9 +49,10 @@ vi.mock('../../composables/useDocumentCollaboration', async () => {
 vi.mock('../StructuredDocumentEditor.vue', () => ({
   default: defineComponent({
     name: 'StructuredDocumentEditorStub',
-    setup(_props, { expose }) {
+    props: { readonly: Boolean },
+    setup(props, { expose }) {
       expose({ focus: vi.fn() })
-      return () => h('div', { 'data-testid': 'document-body' })
+      return () => h('div', { 'data-testid': 'document-body', contenteditable: !props.readonly })
     },
   }),
 }))
@@ -89,6 +92,7 @@ describe('DocumentEditor local cache and draft restoration', () => {
     mockOffline.enabled = false
     mockOffline.authFailed = false
     mockOffline.hasUnsavedBody = true
+    mockOffline.connecting = false
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
     document.body.innerHTML = ''
     discardDraftMock.mockClear()
@@ -196,11 +200,23 @@ describe('DocumentEditor local cache and draft restoration', () => {
     expect(badge?.textContent).toContain('Cached locally')
   })
 
+  it('keeps the same editable body when the first room sync arrives', async () => {
+    mockOffline.connecting = true
+    const { host, app } = renderEditor()
+    await nextTick()
+    const editor = host.querySelector('[data-testid="document-body"][contenteditable="true"]')
+    expect(editor).not.toBeNull()
+    mockOffline.hasSynced!.value = true
+    await nextTick()
+    expect(host.querySelector('[data-testid="document-body"][contenteditable="true"]')).toBe(editor)
+    app.unmount()
+  })
+
   it('renders the recovered body as a read-only preview when the session is offline', async () => {
     mockOffline.enabled = true
     const { host } = renderEditor()
     await nextTick()
-    expect(host.querySelector('[data-testid="document-body"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="document-body"][contenteditable="false"]')).not.toBeNull()
   })
 
   it('restores the selected snapshot and sends the same snapshot and owner to the title store', async () => {

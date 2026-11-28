@@ -41,7 +41,7 @@ vi.mock('../store/authStore', async () => {
 
 import { documentCollaborationApi } from '../services/api/documentCollaboration'
 import { useAuthStore } from '../store/authStore'
-import { documentDraftId } from '../utils/documentDraftStorage'
+import { decodeBase64ToUint8Array, documentDraftId, listDocumentDrafts } from '../utils/documentDraftStorage'
 const draftKey = "linear-lite.doc-draft.v3:7:19:" + documentDraftId
 
 const makeSession = (epoch: string) => ({
@@ -129,14 +129,47 @@ describe('document collaboration transaction tracking', () => {
 })
 
 describe('document collaboration epoch lifecycle', () => {
-  it('shows an isolated checkpoint before live room sync', async () => {
+  it('shows an isolated HTML checkpoint before live room sync', async () => {
     const checkpoint = new Y.Doc()
-    checkpoint.getXmlFragment('document-store').insert(0, [new Y.XmlElement('paragraph')])
+    checkpoint.getText('html').insert(0, '<p>preview</p>')
     const initial = {
       ...makeSession('1'),
+      contentFormat: 'HTML' as const,
       stateBase64: btoa(String.fromCharCode(...Y.encodeStateAsUpdate(checkpoint))),
     }
     checkpoint.destroy()
+    app = createApp(defineComponent({
+      setup() {
+        state = useDocumentCollaboration(19, 'HTML')
+        return () => h('div')
+      },
+    }))
+    app.mount(document.createElement('div'))
+    await state!.start(Promise.resolve(initial))
+
+    const preview = state!.previewDoc.value!
+    expect(preview).not.toBe(state!.ydoc.value)
+    expect(preview.getText('html').toString()).toBe('<p>preview</p>')
+    expect(state!.ydoc.value.getText('html').toString()).toBe('<p>preview</p>')
+    expect(state!.hasSynced.value).toBe(false)
+    expect(documentCollaborationApi.createSession).not.toHaveBeenCalled()
+    expect(mockProviders[0]?.attach).toHaveBeenCalledOnce()
+
+    preview.getText('html').insert(0, 'isolated ')
+    expect(state!.ydoc.value.getText('html').toString()).toBe('<p>preview</p>')
+    mockProviders[0]!.config.onSynced()
+    state!.retirePreview()
+    expect(preview.isDestroyed).toBe(true)
+    expect(state!.hasSynced.value).toBe(true)
+    mockProviders[0]!.config.onDisconnect()
+    expect(state!.hasSynced.value).toBe(true)
+    mockProviders[0]!.config.onAuthenticationFailed()
+    expect(state!.authFailed.value).toBe(true)
+  })
+
+  it('caches pre-sync BlockNote edits and keeps the same document until the server acknowledges them', async () => {
+    localStorage.clear()
+    const initial = makeSession('1')
     app = createApp(defineComponent({
       setup() {
         state = useDocumentCollaboration(19, 'BLOCKNOTE')
@@ -146,24 +179,90 @@ describe('document collaboration epoch lifecycle', () => {
     app.mount(document.createElement('div'))
     await state!.start(Promise.resolve(initial))
 
-    const preview = state!.previewDoc.value!
-    expect(preview).not.toBe(state!.ydoc.value)
-    expect(preview.getXmlFragment('document-store').length).toBe(1)
-    expect(state!.ydoc.value.getXmlFragment('document-store').length).toBe(1)
-    expect(state!.hasSynced.value).toBe(false)
-    expect(documentCollaborationApi.createSession).not.toHaveBeenCalled()
-    expect(mockProviders[0]?.attach).toHaveBeenCalledOnce()
+    const body = state!.ydoc.value
+    const provider = mockProviders[0]!
+    const block = new Y.XmlElement('paragraph')
+    block.setAttribute('id', 'pre-sync-edit')
+    body.transact(() => body.getXmlFragment('document-store').insert(0, [block]), ySyncPluginKey)
 
-    preview.getXmlFragment('document-store').insert(1, [new Y.XmlElement('paragraph')])
-    expect(state!.ydoc.value.getXmlFragment('document-store').length).toBe(1)
-    mockProviders[0]!.config.onSynced()
-    state!.retirePreview()
-    expect(preview.isDestroyed).toBe(true)
-    expect(state!.hasSynced.value).toBe(true)
-    mockProviders[0]!.config.onDisconnect()
-    expect(state!.hasSynced.value).toBe(true)
-    mockProviders[0]!.config.onAuthenticationFailed()
-    expect(state!.authFailed.value).toBe(true)
+    expect(documentCollaborationApi.createSession).not.toHaveBeenCalled()
+    expect(state!.hasSynced.value).toBe(false)
+    expect(provider.config.document).toBe(body)
+    expect(state!.isLocallyCached.value).toBe(true)
+    const cached = JSON.parse(localStorage.getItem(draftKey)!)
+    expect(cached.ydocEpoch).toBe(initial.epoch)
+    const recovered = new Y.Doc()
+    Y.applyUpdate(recovered, decodeBase64ToUint8Array(cached.ydocUpdate))
+    expect((recovered.getXmlFragment('document-store').get(0) as Y.XmlElement).getAttribute('id')).toBe('pre-sync-edit')
+    recovered.destroy()
+
+    provider.config.onSynced()
+    expect(state!.ydoc.value).toBe(body)
+    expect(state!.saveState.value).toBe('saving')
+    const acknowledge = (counters: Record<string, number>) => provider.config.onStateless({
+      payload: JSON.stringify({ event: 'saved', epoch: initial.epoch, counters, version: 2, commitSeq: 2 }),
+    })
+    acknowledge({})
+    expect(localStorage.getItem(draftKey)).not.toBeNull()
+    acknowledge({ [initial.sessionId]: 1 })
+    expect(state!.saveState.value).toBe('saved')
+    expect(localStorage.getItem(draftKey)).toBeNull()
+  })
+
+  it('keeps pending input in memory and warns before closing when local storage rejects it', async () => {
+    localStorage.clear()
+    app = createApp(defineComponent({
+      setup() {
+        state = useDocumentCollaboration(19, 'BLOCKNOTE')
+        return () => h('div')
+      },
+    }))
+    app.mount(document.createElement('div'))
+    await state!.start(Promise.resolve(makeSession('1')))
+    const body = state!.ydoc.value
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Draft storage full', 'QuotaExceededError')
+    })
+    try {
+      body.transact(() => body.getXmlFragment('document-store').insert(0, [new Y.XmlElement('paragraph')]), ySyncPluginKey)
+      expect(state!.draftCacheFailed.value).toBe(true)
+      expect(state!.cachePendingBody()).toBe(false)
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      await state!.reconnect()
+      expect(state!.ydoc.value).toBe(body)
+      expect(body.getXmlFragment('document-store').length).toBe(1)
+    } finally {
+      setItem.mockRestore()
+    }
+    expect(state!.cachePendingBody()).toBe(true)
+    expect(localStorage.getItem(draftKey)).not.toBeNull()
+  })
+
+  it('retains a draft from a previous epoch when the document is reopened', async () => {
+    localStorage.clear()
+    const draftDoc = new Y.Doc()
+    draftDoc.getXmlFragment('document-store').insert(0, [new Y.XmlElement('paragraph')])
+    const draft = {
+      documentId: 19, format: 'BLOCKNOTE', titleDirty: false, ydocEpoch: '1',
+      ydocUpdate: btoa(String.fromCharCode(...Y.encodeStateAsUpdate(draftDoc))),
+      serverVersion: 1, savedAt: Date.now(),
+    }
+    draftDoc.destroy()
+    localStorage.setItem(draftKey, JSON.stringify(draft))
+    app = createApp(defineComponent({
+      setup() {
+        state = useDocumentCollaboration(19, 'BLOCKNOTE')
+        return () => h('div')
+      },
+    }))
+    app.mount(document.createElement('div'))
+    await state!.start(Promise.resolve(makeSession('2')))
+
+    expect(state!.ydoc.value.getXmlFragment('document-store').length).toBe(0)
+    expect(localStorage.getItem(draftKey)).toBeNull()
+    expect(listDocumentDrafts(7, 19).map(entry => entry.draft)).toEqual([draft])
   })
 
   it('discards the old Y.Doc and requests a new session after epochChanged', async () => {

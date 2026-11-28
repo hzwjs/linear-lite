@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { createDocumentCodec, encodeDocument, materializeAndInspect, materializeDocument } from './document-codec.js'
+import * as Y from 'yjs'
+import { createDocumentCodec, encodeDocument, extractImageAssetIdsFromYDoc, materializeAndInspect, materializeDocument } from './document-codec.js'
 import { extractImageAssetIds } from '../../collaboration-schema.js'
 
 const blocks = [
@@ -98,5 +99,24 @@ describe('BlockNote Yjs codec', () => {
       { type: 'documentImage', props: { imageAssetId: 12 }, children: [{ type: 'documentImage', props: { imageAssetId: '12' } }] },
       { type: 'documentImage', props: { imageAssetId: 8 } },
     ]), [8, 12])
+  })
+
+  it('extracts documentImage asset ids directly from Y.XmlFragment without BlockNote decoding', () => {
+    const state = encodeDocument('BLOCKNOTE', JSON.stringify([
+      { id: 'img-1', type: 'documentImage', props: { imageAssetId: 731, caption: 'top' }, children: [] },
+      {
+        id: 'list-1',
+        type: 'bulletListItem',
+        content: 'nested',
+        children: [{ id: 'img-2', type: 'documentImage', props: { imageAssetId: 12 }, children: [] }],
+      },
+    ]))
+    const doc = new Y.Doc()
+    try {
+      Y.applyUpdate(doc, state)
+      assert.deepEqual(extractImageAssetIdsFromYDoc(doc), [12, 731])
+    } finally {
+      doc.destroy()
+    }
   })
 })

@@ -157,6 +157,27 @@ public interface ProjectDocumentMapper extends BaseMapper<ProjectDocument> {
             @Param("parentDocumentId") Long parentDocumentId,
             @Param("sortOrder") Integer sortOrder);
 
+    /** 新建文档插入 0 号位时一次性后移同级兄弟，替代逐行 N+1 UPDATE。 */
+    @Update("""
+            <script>
+            UPDATE project_documents
+            SET sort_order = sort_order + 1
+            WHERE project_id = #{projectId}
+              AND archived_at IS NULL
+              <choose>
+                  <when test="parentDocumentId == null">
+                      AND parent_document_id IS NULL
+                  </when>
+                  <otherwise>
+                      AND parent_document_id = #{parentDocumentId}
+                  </otherwise>
+              </choose>
+            </script>
+            """)
+    int shiftSiblingsRight(
+            @Param("projectId") Long projectId,
+            @Param("parentDocumentId") Long parentDocumentId);
+
     /** 数据库递归查询是循环校验和子树操作的唯一后代关系来源。 */
     @Select("""
             WITH RECURSIVE document_subtree AS (

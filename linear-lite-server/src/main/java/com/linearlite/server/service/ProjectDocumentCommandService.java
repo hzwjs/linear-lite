@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.linearlite.server.dto.CreateProjectDocumentRequest;
+import com.linearlite.server.dto.CreateProjectDocumentResponse;
 import com.linearlite.server.dto.DocumentCollaborationDtos;
 import com.linearlite.server.dto.MoveProjectDocumentRequest;
 import com.linearlite.server.dto.ProjectDocumentResponse;
@@ -76,6 +77,25 @@ public class ProjectDocumentCommandService {
         return toResponse(document, userId);
     }
 
+    public CreateProjectDocumentResponse createWithSession(Long projectId, CreateProjectDocumentRequest request, Long userId) {
+        CreatedDocument created = Objects.requireNonNull(transactionTemplate.execute(status -> {
+            CreatedResult result = createInternalWithResult(projectId, request, userId, null);
+            return new CreatedDocument(result.document(), result.content(), result.newlyCreated(),
+                    collaborationService.createSession(result.document().getId(), userId));
+        }));
+        // 新建文档的初始正文与版本号已在同一事务内确定，直接组装响应，避免提交后再走 Node /snapshot 回环。
+        ProjectDocumentResponse documentResponse = created.newlyCreated()
+                ? queryService.toDirectResponse(created.document(), created.content(),
+                        created.document().getVersion(), List.of(), false)
+                : toResponse(created.document(), userId);
+        return new CreateProjectDocumentResponse(documentResponse, created.session());
+    }
+
+    private record CreatedResult(ProjectDocument document, String content, boolean newlyCreated) { }
+
+    private record CreatedDocument(ProjectDocument document, String content, boolean newlyCreated,
+                                   DocumentCollaborationDtos.SessionResponse session) { }
+
     /** Creates the row and initial collaboration state atomically, then reads the Node projection after commit. */
     public ProjectDocumentResponse createWithContentFactory(
             Long projectId, CreateProjectDocumentRequest request, Long userId, LongFunction<String> contentFactory) {
@@ -89,10 +109,10 @@ public class ProjectDocumentCommandService {
     private ProjectDocument executeCreateTransaction(
             Long projectId, CreateProjectDocumentRequest request, Long userId, LongFunction<String> contentFactory) {
         return Objects.requireNonNull(transactionTemplate.execute(
-                status -> createInternal(projectId, request, userId, contentFactory)));
+                status -> createInternalWithResult(projectId, request, userId, contentFactory).document()));
     }
 
-    private ProjectDocument createInternal(
+    private CreatedResult createInternalWithResult(
             Long projectId, CreateProjectDocumentRequest request, Long userId, LongFunction<String> contentFactory) {
         projectAccessGuard.requireMember(projectId, userId);
         String format = requireFormat(request == null ? null : request.contentFormat());
@@ -113,7 +133,7 @@ public class ProjectDocumentCommandService {
                 if (!format.equals(existing.getContentFormat())) {
                     throw new IllegalArgumentException("外部绑定文档类型与请求不一致");
                 }
-                return existing;
+                return new CreatedResult(existing, null, false);
             }
         }
         String title = requireTitle(request == null ? null : request.title());
@@ -136,12 +156,9 @@ public class ProjectDocumentCommandService {
         document.setExternalSourceId(externalSourceId);
         document.setTitle(title);
         document.setContentFormat(format);
-        // 新建文档始终排在列表第一位：现有兄弟整体后移一位，新文档占据 0 号位。
+        // 新建文档始终排在列表第一位：单条 SQL 批量后移同级兄弟，新文档占据 0 号位。
         // 项目行锁已串行化同项目创建，兄弟排序变更与插入在同一事务内生效。
-        for (ProjectDocument sibling : loadSiblings(projectId, parentId, false)) {
-            sibling.setSortOrder(sibling.getSortOrder() + 1);
-            documentMapper.updatePosition(sibling.getId(), sibling.getParentDocumentId(), sibling.getSortOrder());
-        }
+        documentMapper.shiftSiblingsRight(projectId, parentId);
         document.setSortOrder(0);
         document.setVersion(1L);
         document.setCreatorId(userId);
@@ -150,7 +167,7 @@ public class ProjectDocumentCommandService {
         if (contentFactory != null) content = requireBlockNoteJson(contentFactory.apply(document.getId()));
         collaborationService.createInitialState(document, content);
         publishUpsert(document.getId());
-        return requireDocument(document.getId());
+        return new CreatedResult(requireDocument(document.getId()), content, true);
     }
 
     public ProjectDocumentResponse update(Long documentId, UpdateProjectDocumentRequest request, Long userId) {
