@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, readonly, ref, shallowReadonly, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import * as Y from 'yjs'
-import { HocuspocusProvider } from '@hocuspocus/provider'
+import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
 import { YSyncConfig } from 'y-codemirror.next'
 import { ySyncPluginKey } from 'y-prosemirror'
 import { documentCollaborationApi, type DocumentCollaborationRenewal, type DocumentCollaborationSession } from '../services/api/documentCollaboration'
@@ -21,6 +21,8 @@ import {
 
 export type CollaborationConnectionState = 'connecting' | 'connected' | 'offline' | 'error'
 export type CollaborationSaveState = 'connecting' | 'saved' | 'saving' | 'offline'
+
+const ROOM_JOIN_TIMEOUT_MS = 8_000
 
 export interface DocumentCollaborationOptions {
   /** 可选纯内容投影获取器（BlockNote 编辑器 JSON），用于支持跨 epoch 草稿恢复。 */
@@ -144,6 +146,7 @@ export function useDocumentCollaboration(
     return pendingCounters.value.size > 0 ? 'saving' : 'saved'
   })
   let disposed = false
+  let joinTimer: ReturnType<typeof setTimeout> | null = null
   let renewTimer: ReturnType<typeof setTimeout> | null = null
   let draftSaveTimer: ReturnType<typeof setTimeout> | null = null
   let sessionPromise: Promise<DocumentCollaborationSession> | null = null
@@ -351,7 +354,6 @@ export function useDocumentCollaboration(
   function scheduleTokenRenewal(
     current: DocumentCollaborationSession,
     activeProvider: HocuspocusProvider,
-    resolveToken: () => Promise<string>,
     retryAttempt = 0,
     delayOverrideMs?: number,
   ) {
@@ -370,10 +372,10 @@ export function useDocumentCollaboration(
           return
         }
         session.value = { ...current, roomToken: renewed.roomToken, expiresAt: renewed.expiresAt }
-        activeProvider.setConfiguration({ token: resolveToken })
+        // Provider 的 token 回调读取当前会话，续期时只需在原连接上发送令牌。
         await activeProvider.sendToken()
         if (!isCurrent()) return
-        scheduleTokenRenewal(session.value, activeProvider, resolveToken, 0)
+        scheduleTokenRenewal(session.value, activeProvider)
       } catch (cause) {
         if (!isCurrent()) return
         const status = isAxiosError(cause) ? cause.response?.status : undefined
@@ -390,17 +392,33 @@ export function useDocumentCollaboration(
         // 网络抖动或服务暂不可用：按指数退避持续重试，绝不放弃续期导致 15 分钟后静默死掉。
         connectionState.value = 'offline'
         const backoffMs = Math.min(5_000 * (2 ** retryAttempt), 30_000)
-        scheduleTokenRenewal(session.value ?? current, activeProvider, resolveToken, retryAttempt + 1, backoffMs)
+        scheduleTokenRenewal(session.value ?? current, activeProvider, retryAttempt + 1, backoffMs)
       }
     }, untilRenewal)
   }
 
-  async function createProvider(current: DocumentCollaborationSession) {
+  function clearJoinTimer() {
+    if (joinTimer != null) clearTimeout(joinTimer)
+    joinTimer = null
+  }
+
+  function destroyProvider() {
+    clearJoinTimer()
+    if (renewTimer != null) clearTimeout(renewTimer)
+    renewTimer = null
+    const previous = provider.value
+    provider.value = null
+    previous?.destroy()
+    releaseSocket?.()
+    releaseSocket = null
+  }
+
+  function createProvider(current: DocumentCollaborationSession) {
     if (disposed || epochChanged.value) return
-    session.value = current
-    serverVersion.value = current.version
     let activeProvider: HocuspocusProvider
     let epochCheckAttempt = 0
+    let joinRetried = false
+    let joinTimedOut = false
     const isCurrent = () => !disposed && !epochChanged.value && provider.value === activeProvider &&
       session.value?.sessionId === current.sessionId && session.value.epoch === current.epoch
     const checkRoomEpoch = () => {
@@ -434,14 +452,18 @@ export function useDocumentCollaboration(
     activeProvider = new HocuspocusProvider({
       websocketProvider: lease.socket,
       name: current.roomName,
+      // 同一文档重开时，旧会话的鉴权或关闭消息可能滞留在共享连接上。
+      sessionAwareness: true,
       document: ydoc.value,
       token: resolveToken,
       onStatus: ({ status }) => {
         if (!isCurrent()) return
-        if (status !== 'connected') connectionState.value = 'connecting'
+        if (status !== 'connected' && !joinTimedOut) connectionState.value = 'connecting'
       },
       onSynced: () => {
         if (isCurrent()) {
+          clearJoinTimer()
+          joinTimedOut = false
           epochCheckAttempt += 1
           connectionState.value = 'connected'
           authFailed.value = false
@@ -496,12 +518,13 @@ export function useDocumentCollaboration(
       },
       onAuthenticationFailed: () => {
         if (!isCurrent()) return
+        clearJoinTimer()
         connectionState.value = 'error'
         authFailed.value = true
         checkRoomEpoch()
       },
       onOpen: () => {
-        if (!isCurrent()) return
+        if (!isCurrent() || joinTimedOut) return
         connectionState.value = 'connecting'
       },
       onClose: () => {
@@ -513,7 +536,34 @@ export function useDocumentCollaboration(
     provider.value = activeProvider
     activeProvider.attach()
     setAwareness(activeProvider, current)
-    scheduleTokenRenewal(current, activeProvider, resolveToken)
+    scheduleTokenRenewal(current, activeProvider)
+    const handleJoinTimeout = () => {
+      joinTimer = null
+      if (!isCurrent()) return
+      if (joinRetried) {
+        joinTimedOut = true
+        connectionState.value = 'offline'
+        return
+      }
+      joinRetried = true
+      // 仅迁移当前房间，保留 Y.Doc、会话与编辑器的 Awareness 实例。
+      try {
+        activeProvider.detach()
+        releaseSocket?.()
+        const socket = new HocuspocusProviderWebsocket({ url: current.websocketUrl, autoConnect: false })
+        releaseSocket = () => socket.destroy()
+        activeProvider.onClose()
+        activeProvider.setConfiguration({ websocketProvider: socket })
+        activeProvider.attach()
+        connectionState.value = 'connecting'
+        joinTimer = setTimeout(handleJoinTimeout, ROOM_JOIN_TIMEOUT_MS)
+        void socket.connect()
+      } catch {
+        destroyProvider()
+        connectionState.value = 'offline'
+      }
+    }
+    joinTimer = setTimeout(handleJoinTimeout, ROOM_JOIN_TIMEOUT_MS)
   }
 
   async function start(initialSession?: Promise<DocumentCollaborationSession>) {
@@ -561,7 +611,9 @@ export function useDocumentCollaboration(
       previewDoc.value?.destroy()
       previewDoc.value = preview
       commitSeq.value = current.commitSeq
-      await createProvider(current)
+      session.value = current
+      serverVersion.value = current.version
+      createProvider(current)
     } catch (cause) {
       if (currentGeneration === generation && !disposed) {
         // 只有网络错误允许读取本账号草稿；鉴权和服务端错误保留错误状态。
@@ -582,10 +634,7 @@ export function useDocumentCollaboration(
             /* ignore */
           }
         }
-        provider.value?.destroy()
-        provider.value = null
-        releaseSocket?.()
-        releaseSocket = null
+        destroyProvider()
         connectionState.value = draft?.ydocUpdate ? 'offline' : 'error'
         if (isAxiosError(cause) && (cause.response?.status === 401 || cause.response?.status === 403)) authFailed.value = true
       }
@@ -715,10 +764,7 @@ export function useDocumentCollaboration(
       if (draft?.ydocUpdate && !retainDraft(draft)) return
     }
     generation += 1
-    provider.value?.destroy()
-    provider.value = null
-    releaseSocket?.()
-    releaseSocket = null
+    destroyProvider()
     retirePreview()
     ydoc.value.destroy()
     ydoc.value = new Y.Doc()
@@ -733,8 +779,6 @@ export function useDocumentCollaboration(
     authFailed.value = false
     epochChanged.value = false
     connectionState.value = 'connecting'
-    if (renewTimer != null) clearTimeout(renewTimer)
-    renewTimer = null
     await start()
   }
 
@@ -744,12 +788,7 @@ export function useDocumentCollaboration(
     if (!cachePendingBody()) return
     const previousSession = session.value
     generation += 1
-    if (renewTimer != null) clearTimeout(renewTimer)
-    renewTimer = null
-    provider.value?.destroy()
-    provider.value = null
-    releaseSocket?.()
-    releaseSocket = null
+    destroyProvider()
     if (reconnectOptions.resetTransport !== false && previousSession != null) {
       resetSharedCollaborationSocket(previousSession.websocketUrl, previousSession.user.id)
     }
@@ -823,14 +862,9 @@ export function useDocumentCollaboration(
     flushLocalDraft()
     disposed = true
     generation += 1
-    if (renewTimer != null) clearTimeout(renewTimer)
-    renewTimer = null
     if (draftSaveTimer != null) clearTimeout(draftSaveTimer)
     draftSaveTimer = null
-    provider.value?.destroy()
-    provider.value = null
-    releaseSocket?.()
-    releaseSocket = null
+    destroyProvider()
     retirePreview()
     ydoc.value.destroy()
   }

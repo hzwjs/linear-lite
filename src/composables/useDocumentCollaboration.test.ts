@@ -5,13 +5,21 @@ import { YSyncConfig } from 'y-codemirror.next'
 import { ySyncPluginKey } from 'y-prosemirror'
 import { attachSessionCounterTracking, acknowledgeCounters, useDocumentCollaboration } from './useDocumentCollaboration'
 
-const { mockProviders, MockProvider } = vi.hoisted(() => {
-  const mockProviders: Array<{ config: Record<string, any>; destroy: ReturnType<typeof vi.fn> }> = []
+const { mockProviders, MockProvider, retrySockets, MockSocket } = vi.hoisted(() => {
+  const mockProviders: MockProvider[] = []
+  const retrySockets: MockSocket[] = []
+  class MockSocket {
+    connect = vi.fn()
+    destroy = vi.fn()
+    constructor(public config: { url: string; autoConnect: boolean }) { retrySockets.push(this) }
+  }
   class MockProvider {
     awareness = { setLocalStateField: vi.fn(), getStates: () => new Map() }
     on = vi.fn()
     destroy = vi.fn()
     attach = vi.fn()
+    detach = vi.fn()
+    onClose = vi.fn()
     sendToken = vi.fn().mockResolvedValue(undefined)
     setConfiguration = vi.fn((configuration: Record<string, any>) => { this.config = { ...this.config, ...configuration } })
     config: Record<string, any>
@@ -21,11 +29,14 @@ const { mockProviders, MockProvider } = vi.hoisted(() => {
       mockProviders.push(this)
     }
   }
-  return { mockProviders, MockProvider }
+  return { mockProviders, MockProvider, retrySockets, MockSocket }
 })
 
 const resetSharedSocketMock = vi.hoisted(() => vi.fn())
-vi.mock('@hocuspocus/provider', () => ({ HocuspocusProvider: MockProvider }))
+vi.mock('@hocuspocus/provider', () => ({
+  HocuspocusProvider: MockProvider,
+  HocuspocusProviderWebsocket: MockSocket,
+}))
 vi.mock('./sharedCollaborationSocket', () => ({
   acquireSharedCollaborationSocket: vi.fn(() => ({ socket: {}, release: vi.fn() })),
   resetSharedCollaborationSocket: resetSharedSocketMock,
@@ -66,6 +77,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   useAuthStore().currentUser = { id: 7, username: 'Ada' }
   mockProviders.splice(0)
+  retrySockets.splice(0)
   app = null
   state = null
 })
@@ -129,6 +141,63 @@ describe('document collaboration transaction tracking', () => {
 })
 
 describe('document collaboration epoch lifecycle', () => {
+  it('retries a silent first room join on a fresh transport without recreating the session or draft', async () => {
+    localStorage.clear()
+    vi.useFakeTimers()
+    const initial = makeSession('1')
+    app = createApp(defineComponent({ setup() { state = useDocumentCollaboration(19, 'BLOCKNOTE'); return () => h('div') } }))
+    app.mount(document.createElement('div'))
+    await state!.start(Promise.resolve(initial))
+
+    const firstProvider = mockProviders[0]!
+    firstProvider.config.onOpen()
+    const body = state!.ydoc.value
+    body.transact(() => body.getXmlFragment('document-store').insert(0, [new Y.XmlElement('paragraph')]), ySyncPluginKey)
+
+    await vi.advanceTimersByTimeAsync(8_000)
+
+    expect(firstProvider.detach).toHaveBeenCalledOnce()
+    expect(firstProvider.attach).toHaveBeenCalledTimes(2)
+    expect(mockProviders).toHaveLength(1)
+    expect(retrySockets).toHaveLength(1)
+    expect(retrySockets[0]!.config.url).toBe(initial.websocketUrl)
+    expect(firstProvider.config.websocketProvider).toBe(retrySockets[0])
+    expect(retrySockets[0]!.connect).toHaveBeenCalledOnce()
+    expect(firstProvider.config.document).toBe(body)
+    expect(state!.session.value?.sessionId).toBe(initial.sessionId)
+    expect(documentCollaborationApi.createSession).not.toHaveBeenCalled()
+    expect(body.getMap<number>('session-counters').get(initial.sessionId)).toBe(1)
+
+    firstProvider.config.onSynced()
+    await vi.advanceTimersByTimeAsync(8_000)
+    expect(state!.saveState.value).toBe('saving')
+    expect(retrySockets).toHaveLength(1)
+    firstProvider.config.onStateless({ payload: JSON.stringify({
+      event: 'saved', epoch: initial.epoch, counters: { [initial.sessionId]: 1 }, version: 2, commitSeq: 2,
+    }) })
+    expect(state!.saveState.value).toBe('saved')
+    expect(localStorage.getItem(draftKey)).toBeNull()
+    app.unmount()
+    app = null
+    expect(retrySockets[0]!.destroy).toHaveBeenCalledOnce()
+  })
+
+  it('shows the reconnect state after the replacement room join also stalls', async () => {
+    vi.useFakeTimers()
+    app = createApp(defineComponent({ setup() { state = useDocumentCollaboration(19, 'BLOCKNOTE'); return () => h('div') } }))
+    app.mount(document.createElement('div'))
+    await state!.start(Promise.resolve(makeSession('1')))
+
+    await vi.advanceTimersByTimeAsync(16_000)
+
+    expect(state!.connectionState.value).toBe('offline')
+    expect(retrySockets).toHaveLength(1)
+    mockProviders[0]!.config.onOpen()
+    expect(state!.connectionState.value).toBe('offline')
+    mockProviders[0]!.config.onSynced()
+    expect(state!.connectionState.value).toBe('connected')
+  })
+
   it('shows an isolated HTML checkpoint before live room sync', async () => {
     const checkpoint = new Y.Doc()
     checkpoint.getText('html').insert(0, '<p>preview</p>')
@@ -421,7 +490,7 @@ describe('document collaboration session renewal', () => {
 
     expect(documentCollaborationApi.refreshSession).toHaveBeenCalledWith(19, initial.sessionId)
     expect(renewed.sessionId).toBe(initial.sessionId)
-    expect(provider.setConfiguration).toHaveBeenCalledWith({ token: expect.any(Function) })
+    expect(provider.setConfiguration).not.toHaveBeenCalled()
     expect(provider.sendToken).toHaveBeenCalledOnce()
     await expect(provider.config.token()).resolves.toBe(renewed.roomToken)
     expect(mockProviders).toHaveLength(1)
@@ -460,6 +529,7 @@ describe('document collaboration session renewal', () => {
     expect(state!.session.value?.roomToken).toBe(second.roomToken)
     expect(mockProviders[0]!.sendToken).not.toHaveBeenCalled()
     expect(mockProviders[1]!.sendToken).not.toHaveBeenCalled()
+    mockProviders[1]!.config.onSynced()
     expect(vi.getTimerCount()).toBe(1)
   })
 
