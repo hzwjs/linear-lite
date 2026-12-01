@@ -66,8 +66,9 @@ export const useNotificationStore = defineStore('notificationStore', () => {
         void refreshUnread()
       })
       es.onerror = () => {
+        if (eventSource !== es) return
         es.close()
-        if (eventSource === es) eventSource = null
+        eventSource = null
         scheduleReconnect()
       }
     } catch {
@@ -111,13 +112,28 @@ export const useNotificationStore = defineStore('notificationStore', () => {
   }
 
   const authStore = useAuthStore()
+  function subscribe() {
+    // 后台标签页释放同源 HTTP 连接，回到前台时补取未读数。
+    function syncVisibility() {
+      if (document.visibilityState !== 'visible') {
+        disconnectStream()
+        return
+      }
+      void refreshUnread()
+      connectStream()
+    }
+    document.addEventListener('visibilitychange', syncVisibility)
+    syncVisibility()
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility)
+      disconnectStream()
+    }
+  }
+
   watch(
     () => authStore.isLoggedIn,
     (loggedIn) => {
-      if (loggedIn) {
-        void refreshUnread()
-        connectStream()
-      } else {
+      if (!loggedIn) {
         disconnectStream()
         unreadCount.value = 0
         items.value = []
@@ -132,6 +148,7 @@ export const useNotificationStore = defineStore('notificationStore', () => {
     loading,
     refreshUnread,
     fetchList,
+    subscribe,
     connectStream,
     disconnectStream,
     markRead,

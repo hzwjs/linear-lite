@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { JWT_STORAGE_KEY, USER_STORAGE_KEY } from '../services/api/constants'
+import { notificationsApi } from '../services/api/notifications'
 import { useAuthStore } from './authStore'
 import { useNotificationStore } from './notificationStore'
 
@@ -48,11 +49,40 @@ describe('notificationStore SSE', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
     vi.useRealTimers()
   })
 
+  it('releases background connections and catches up on visibility until the subscriber leaves', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const unread = vi.mocked(notificationsApi.unreadCount)
+    unread.mockClear()
+    const dispose = useNotificationStore().subscribe()
+    expect(instances).toHaveLength(0)
+
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(instances).toHaveLength(1)
+    expect(unread).toHaveBeenCalledTimes(1)
+    visibility.mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(instances[0]!.close).toHaveBeenCalledOnce()
+    instances[0]!.onerror?.(new Event('error'))
+    await vi.advanceTimersByTimeAsync(SSE_RECONNECT_INITIAL_MS)
+    expect(instances).toHaveLength(1)
+
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(instances).toHaveLength(2)
+    expect(unread).toHaveBeenCalledTimes(2)
+    dispose()
+    expect(instances[1]!.close).toHaveBeenCalledOnce()
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(instances).toHaveLength(2)
+  })
+
   it('schedules reconnect after EventSource error', async () => {
-    useNotificationStore()
+    const dispose = useNotificationStore().subscribe()
     await Promise.resolve()
     await Promise.resolve()
     expect(instances.length).toBe(1)
@@ -60,13 +90,14 @@ describe('notificationStore SSE', () => {
     instances[0]!.onerror?.(new Event('error'))
     await vi.advanceTimersByTimeAsync(SSE_RECONNECT_INITIAL_MS)
     expect(instances.length).toBe(2)
+    dispose()
   })
 
   it('cancels pending reconnect on logout', async () => {
     setActivePinia(createPinia())
     const auth = useAuthStore()
     auth.setSession(tokenFor(1), 1, 'tester')
-    useNotificationStore()
+    const dispose = useNotificationStore().subscribe()
     await Promise.resolve()
     await Promise.resolve()
     expect(instances.length).toBe(1)
@@ -75,10 +106,12 @@ describe('notificationStore SSE', () => {
     auth.logout()
     await vi.advanceTimersByTimeAsync(120_000)
     expect(instances.length).toBe(1)
+    dispose()
   })
 
   it('does not reconnect using another account token before the storage event', async () => {
     const notifications = useNotificationStore()
+    const dispose = notifications.subscribe()
     await Promise.resolve()
     expect(instances).toHaveLength(1)
     localStorage.setItem(JWT_STORAGE_KEY, tokenFor(2))
@@ -86,5 +119,6 @@ describe('notificationStore SSE', () => {
     expect(instances).toHaveLength(1)
     expect(instances[0]!.close).toHaveBeenCalled()
     expect(useAuthStore().currentUser).toBeNull()
+    dispose()
   })
 })

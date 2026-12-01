@@ -32,6 +32,9 @@ const projectStore = useProjectStore()
 const taskStore = useTaskStore()
 const favoriteStore = useFavoriteStore()
 const notificationStore = useNotificationStore()
+watch(() => authStore.isLoggedIn ? authStore.currentUser?.id : null, (userId, _, onCleanup) => {
+  if (userId != null) onCleanup(notificationStore.subscribe())
+}, { immediate: true })
 const activeTab = ref<'tasks' | 'notifications'>('tasks')
 const createOpen = ref(false)
 const projectSheetOpen = ref(false)
@@ -61,7 +64,7 @@ async function initialize() {
   if (!authStore.isLoggedIn || isLogin.value || initialized.value) return
   initialized.value = true
   await projectStore.fetchProjects().catch(() => [])
-  await Promise.allSettled([loadProjectContext(), favoriteStore.fetchFavorites(), notificationStore.refreshUnread()])
+  await Promise.allSettled([loadProjectContext(), favoriteStore.fetchFavorites()])
 }
 
 function openTask(task: Task) {

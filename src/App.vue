@@ -77,7 +77,7 @@ const documentFavoriteStore = useDocumentFavoriteStore()
 const overlayStore = useOverlayStore()
 const viewModeStore = useViewModeStore()
 const localeStore = useLocaleStore()
-useNotificationStore()
+const notifications = useNotificationStore()
 const issuePanelStore = useIssuePanelStore()
 const { t } = useI18n()
 
@@ -214,16 +214,23 @@ const isDocumentTab = computed(() =>
     && (route.query.documentView === 'directory' || route.query.documentView === 'article'))
 )
 
-function ensureProjects() {
-  if (authStore.isLoggedIn && !isLoginRoute.value) {
-    projectStore.fetchProjects()
-    favoriteStore.fetchFavorites()
-    documentFavoriteStore.fetchFavorites()
-  }
-}
+const sidebarUserId = computed(() =>
+  authStore.isLoggedIn && !isLoginRoute.value && !isDocumentTab.value ? authStore.currentUser?.id : null
+)
 
-onMounted(ensureProjects)
-watch([() => route.path, () => authStore.isLoggedIn], ensureProjects, { immediate: true })
+watch([() => route.path, () => authStore.isLoggedIn], () => {
+  if (authStore.isLoggedIn && !isLoginRoute.value) void projectStore.fetchProjects()
+}, { immediate: true })
+
+watch([() => route.path, sidebarUserId], () => {
+  if (sidebarUserId.value == null) return
+  void favoriteStore.fetchFavorites()
+  void documentFavoriteStore.fetchFavorites()
+}, { immediate: true })
+
+watch(sidebarUserId, (userId, _, onCleanup) => {
+  if (userId != null) onCleanup(notifications.subscribe())
+}, { immediate: true })
 
 /** 进入登录页时清空主布局浮层状态；Pinia/App ref 在路由切换后仍保留，否则会随重新登录再次打开。 */
 watch(
@@ -276,20 +283,20 @@ async function openFavoriteDocument(documentId: number, projectId: number) {
   await router.push(`/projects/${projectId}/documents/${documentId}`)
 }
 
+// 文档详情的项目由路由确定，项目列表只提供名称，文档接口负责鉴权。
+const needsProjectSelection = computed(() =>
+  !isLoginRoute.value && !isStandaloneRoute.value && route.name !== 'project-document-detail' && authStore.isLoggedIn
+)
 const showEmptyProjects = computed(
   () =>
-    !isLoginRoute.value &&
-    !isStandaloneRoute.value &&
-    authStore.isLoggedIn &&
+    needsProjectSelection.value &&
     projectStore.projects.length === 0
 )
 
 // 有项目但未选中任一：右侧显示「请选择项目」，避免空白
 const showSelectProject = computed(
   () =>
-    !isLoginRoute.value &&
-    !isStandaloneRoute.value &&
-    authStore.isLoggedIn &&
+    needsProjectSelection.value &&
     projectStore.projects.length > 0 &&
     projectStore.activeProjectId == null
 )
