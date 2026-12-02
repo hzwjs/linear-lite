@@ -142,6 +142,16 @@ onBeforeUnmount(() => { if (installTimer != null) window.clearInterval(installTi
 .local-execution-form label { display: block; margin-bottom: 7px; color: var(--color-text-primary); font-size: 13px; font-weight: var(--font-weight-medium); }
 .local-execution-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
 .local-execution-controls .btn-primary { min-width: 126px; }
+.input { width: 100%; min-width: 0; min-height: 38px; padding: 8px 11px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-md); background: var(--color-bg-primary); }
+.input:focus { border-color: var(--color-accent); outline: none; box-shadow: 0 0 0 3px var(--color-accent-muted); }
+.input--mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.btn-primary, .btn-secondary { min-height: 36px; padding: 7px 12px; border: 1px solid; border-radius: var(--radius-md); font-weight: var(--font-weight-medium); }
+.btn-primary { border-color: var(--color-accent); color: var(--color-text-on-accent); background: var(--color-accent); }
+.btn-primary:hover:not(:disabled) { border-color: var(--color-accent-hover); background: var(--color-accent-hover); }
+.btn-secondary { border-color: var(--color-border-strong); background: var(--color-bg-primary); }
+.btn-secondary:hover:not(:disabled) { background: var(--color-bg-hover); }
+button:disabled { cursor: not-allowed; opacity: 0.55; }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .feedback { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-md); color: var(--color-text-secondary); background: var(--color-bg-secondary); font-size: 13px; }
 .feedback--error { color: var(--project-settings-danger-text); border-color: var(--project-settings-danger-border); background: var(--project-settings-danger-bg); }
 .feedback--success { color: var(--project-settings-success-text); border-color: color-mix(in srgb, var(--project-settings-success-text) 20%, transparent); background: var(--project-settings-success-bg); }

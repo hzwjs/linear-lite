@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref, watch } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { githubWebhookUrl, gitlabWebhookUrl, type GitHubRepository, type GitLabRepository } from '../services/api/project'
 import { copyTextToClipboard } from '../utils/clipboard'
@@ -9,6 +9,7 @@ import {
   ArrowLeft,
   Bell,
   Download,
+  FolderKanban,
   Github,
   Gitlab,
   Info,
@@ -69,55 +70,13 @@ const settingsPage = ref<HTMLElement | null>(null)
 const activeSection = ref('settings-general')
 const copiedValue = ref<string | null>(null)
 const copyState = ref<'idle' | 'success' | 'error'>('idle')
-const navigationTarget = ref<string | null>(null)
 let copyResetTimer: ReturnType<typeof setTimeout> | undefined
-let navigationResetTimer: ReturnType<typeof setTimeout> | undefined
-let sectionObserver: IntersectionObserver | null = null
-
-function syncActiveSection() {
-  const root = settingsPage.value
-  if (!root) return
-  const rootRect = root.getBoundingClientRect()
-  const sections = Array.from(root.querySelectorAll<HTMLElement>('.settings-content > .settings-section, .settings-content > .settings-cluster'))
-  const markerTop = rootRect.top + rootRect.height * 0.28
-  const current = sections
-    .map((section) => ({ section, top: section.getBoundingClientRect().top }))
-    .filter(({ top }) => top <= markerTop)
-    .sort((left, right) => right.top - left.top)[0]
-    ?? sections.map((section) => ({ section, top: section.getBoundingClientRect().top })).sort((left, right) => left.top - right.top)[0]
-  if (current?.section.id) activeSection.value = current.section.id
-}
-
-function observeSettingsSections() {
-  sectionObserver?.disconnect()
-  sectionObserver = null
-  if (!props.open || !settingsPage.value || typeof IntersectionObserver === 'undefined') return
-
-  // 设置页在自身滚动容器内导航，观察章节位置以同步唯一的当前导航项。
-  sectionObserver = new IntersectionObserver(
-    () => {
-      if (!navigationTarget.value) syncActiveSection()
-    },
-    { root: settingsPage.value, rootMargin: '-18% 0px -68% 0px', threshold: [0, 0.1] }
-  )
-  settingsPage.value
-    .querySelectorAll<HTMLElement>('.settings-content > .settings-section, .settings-content > .settings-cluster')
-    .forEach((section) => sectionObserver?.observe(section))
-}
-
-watch(() => props.open, async (open) => {
-  if (!open) {
-    sectionObserver?.disconnect()
-    return
-  }
-  await nextTick()
-  observeSettingsSections()
-}, { immediate: true })
+watch(() => props.open, (open) => {
+  if (open) activeSection.value = 'settings-general'
+})
 
 onUnmounted(() => {
-  sectionObserver?.disconnect()
   if (copyResetTimer) clearTimeout(copyResetTimer)
-  if (navigationResetTimer) clearTimeout(navigationResetTimer)
 })
 
 function onNameInput(event: Event) {
@@ -158,31 +117,8 @@ function copyButtonLabel(value: string) {
 }
 
 function navigateToSection(sectionId: string) {
-  const root = settingsPage.value
-  const section = root?.querySelector<HTMLElement>(`#${sectionId}`)
-  if (!root || !section) return
-
-  if (navigationResetTimer) clearTimeout(navigationResetTimer)
-  navigationTarget.value = sectionId
   activeSection.value = sectionId
-
-  // 只滚动设置页容器，避免 scrollIntoView 同时推动外层页面而回到首个区块。
-  const rootRect = root.getBoundingClientRect()
-  const sectionRect = section.getBoundingClientRect()
-  const topbarHeight = root.querySelector<HTMLElement>('.settings-topbar')?.getBoundingClientRect().height ?? 0
-  root.scrollTo({
-    top: Math.max(0, root.scrollTop + sectionRect.top - rootRect.top - topbarHeight - 12),
-    behavior: 'smooth'
-  })
-
-  const releaseNavigation = () => {
-    if (navigationTarget.value !== sectionId) return
-    navigationTarget.value = null
-    syncActiveSection()
-  }
-  root.addEventListener('scrollend', releaseNavigation, { once: true })
-  // Safari 等未实现 scrollend 的浏览器使用确定性的短暂兜底计时器。
-  navigationResetTimer = setTimeout(releaseNavigation, 900)
+  settingsPage.value?.scrollTo({ top: 0, behavior: 'instant' })
 }
 
 function onSubmit() {
@@ -221,36 +157,40 @@ function onClose() {
           <span>{{ t('projectSettingsModal.backToProject') }}</span>
         </button>
         <div class="settings-heading">
-          <span class="settings-heading__project" :title="name">{{ name }}</span>
-          <span class="settings-heading__identifier">{{ identifier }}</span>
-          <span class="settings-heading__separator" aria-hidden="true">/</span>
           <h1 id="project-settings-title">{{ t('projectSettingsModal.title') }}</h1>
         </div>
       </div>
     </header>
 
     <div class="settings-layout">
+      <aside class="settings-sidebar">
+        <div class="project-identity">
+          <span class="project-identity__icon"><FolderKanban aria-hidden="true" /></span>
+          <span class="project-identity__text"><strong :title="name">{{ name }}</strong><span>{{ identifier }}</span></span>
+        </div>
+        <p class="settings-nav-label">{{ t('projectSettingsModal.title') }}</p>
       <nav class="settings-nav" :aria-label="t('projectSettingsModal.navigationLabel')">
         <a href="#settings-general" :class="{ 'is-active': activeSection === 'settings-general' }" :aria-current="activeSection === 'settings-general' ? 'location' : undefined" @click.prevent="navigateToSection('settings-general')"><Info aria-hidden="true" />{{ t('projectSettingsModal.basicTitle') }}</a>
         <a href="#settings-members" :class="{ 'is-active': activeSection === 'settings-members' }" :aria-current="activeSection === 'settings-members' ? 'location' : undefined" @click.prevent="navigateToSection('settings-members')"><Users aria-hidden="true" />{{ t('projectSettingsModal.membersNav') }}</a>
         <a href="#settings-import" :class="{ 'is-active': activeSection === 'settings-import' }" :aria-current="activeSection === 'settings-import' ? 'location' : undefined" @click.prevent="navigateToSection('settings-import')"><Download aria-hidden="true" />{{ t('projectSettingsModal.importTitle') }}</a>
         <a href="#settings-local-execution" :class="{ 'is-active': activeSection === 'settings-local-execution' }" :aria-current="activeSection === 'settings-local-execution' ? 'location' : undefined" @click.prevent="navigateToSection('settings-local-execution')"><MonitorCog aria-hidden="true" />本地执行</a>
-        <a v-if="canDelete" href="#settings-integrations" :class="{ 'is-active': activeSection === 'settings-integrations' }" :aria-current="activeSection === 'settings-integrations' ? 'location' : undefined" @click.prevent="navigateToSection('settings-integrations')"><Gitlab aria-hidden="true" />{{ t('projectSettingsModal.integrationsNav') }}</a>
         <a v-if="canDelete" href="#settings-remote-terminal" :class="{ 'is-active': activeSection === 'settings-remote-terminal' }" :aria-current="activeSection === 'settings-remote-terminal' ? 'location' : undefined" @click.prevent="navigateToSection('settings-remote-terminal')"><ServerCog aria-hidden="true" />{{ t('remoteTerminal.nav') }}</a>
+        <a v-if="canDelete" href="#settings-integrations" :class="{ 'is-active': activeSection === 'settings-integrations' }" :aria-current="activeSection === 'settings-integrations' ? 'location' : undefined" @click.prevent="navigateToSection('settings-integrations')"><Gitlab aria-hidden="true" />{{ t('projectSettingsModal.integrationsNav') }}</a>
         <a v-if="canDelete" href="#settings-notifications" :class="{ 'is-active': activeSection === 'settings-notifications' }" :aria-current="activeSection === 'settings-notifications' ? 'location' : undefined" @click.prevent="navigateToSection('settings-notifications')"><Bell aria-hidden="true" />{{ t('projectSettingsModal.emailTitle') }}</a>
         <a v-if="canDelete" class="settings-nav__danger" href="#settings-danger" :class="{ 'is-active': activeSection === 'settings-danger' }" :aria-current="activeSection === 'settings-danger' ? 'location' : undefined" @click.prevent="navigateToSection('settings-danger')"><Trash2 aria-hidden="true" />{{ t('projectSettingsModal.deleteTitle') }}</a>
       </nav>
+      </aside>
 
-      <form class="settings-content" @submit.prevent="onSubmit">
+      <div class="settings-content">
         <p v-if="error" class="feedback feedback--error" role="alert" aria-live="assertive">{{ error }}</p>
         <p v-if="saveMessage" class="feedback feedback--success" role="status" aria-live="polite">{{ saveMessage }}</p>
 
-        <section id="settings-general" class="settings-section basic-section">
+        <section v-show="activeSection === 'settings-general'" id="settings-general" class="settings-section basic-section">
           <div class="section-header">
             <h2>{{ t('projectSettingsModal.basicTitle') }}</h2>
             <p>{{ t('projectSettingsModal.basicDescription') }}</p>
           </div>
-          <div class="basic-fields">
+          <form class="basic-fields" @submit.prevent="onSubmit">
             <div class="form-group">
               <label for="project-settings-name">{{ t('projectModal.form.nameLabel') }}</label>
               <input id="project-settings-name" :value="name" type="text" class="input" data-testid="project-settings-name" @input="onNameInput" />
@@ -265,10 +205,10 @@ function onClose() {
                 {{ isSubmitting ? t('projectSettingsModal.buttons.saving') : t('projectSettingsModal.buttons.save') }}
               </button>
             </div>
-          </div>
+          </form>
         </section>
 
-        <section id="settings-members" class="settings-section invite-zone">
+        <section v-show="activeSection === 'settings-members'" id="settings-members" class="settings-section invite-zone">
           <div class="section-header">
             <div class="section-title-row"><MailPlus aria-hidden="true" /><h2>{{ t('projectSettingsModal.inviteTitle') }}</h2></div>
             <p>{{ t('projectSettingsModal.inviteDescription') }}</p>
@@ -298,7 +238,7 @@ function onClose() {
           <p v-if="inviteMessage" class="feedback feedback--success" role="status" aria-live="polite">{{ inviteMessage }}</p>
         </section>
 
-        <section id="settings-import" class="settings-section import-zone">
+        <section v-show="activeSection === 'settings-import'" id="settings-import" class="settings-section import-zone">
           <div class="section-header">
             <h2>{{ t('projectSettingsModal.importTitle') }}</h2>
             <p>{{ t('projectSettingsModal.importDescription') }}</p>
@@ -314,11 +254,11 @@ function onClose() {
           </button>
         </section>
 
-        <ProjectLocalExecutionSettings :project-id="projectId" :project-name="name" />
+        <ProjectLocalExecutionSettings v-show="activeSection === 'settings-local-execution'" class="settings-section" :project-id="projectId" :project-name="name" />
 
-        <ProjectRemoteTerminalSettings v-if="canDelete" :project-id="projectId" />
+        <ProjectRemoteTerminalSettings v-if="canDelete" v-show="activeSection === 'settings-remote-terminal'" :project-id="projectId" />
 
-        <div v-if="canDelete" id="settings-integrations" class="settings-cluster">
+        <div v-if="canDelete" v-show="activeSection === 'settings-integrations'" id="settings-integrations" class="settings-cluster">
           <div class="cluster-header">
             <h2>{{ t('projectSettingsModal.integrationsNav') }}</h2>
             <p>{{ t('projectSettingsModal.integrationsDescription') }}</p>
@@ -397,7 +337,7 @@ function onClose() {
         </section>
         </div>
 
-        <section v-if="canDelete" id="settings-notifications" class="settings-section email-zone">
+        <section v-if="canDelete" v-show="activeSection === 'settings-notifications'" id="settings-notifications" class="settings-section email-zone">
           <div class="section-header">
             <h2>{{ t('projectSettingsModal.emailTitle') }}</h2>
             <p>{{ t('projectSettingsModal.emailDescription') }}</p>
@@ -408,7 +348,7 @@ function onClose() {
           </label>
         </section>
 
-        <section v-if="canDelete" id="settings-danger" class="settings-section danger-zone">
+        <section v-if="canDelete" v-show="activeSection === 'settings-danger'" id="settings-danger" class="settings-section danger-zone">
           <div class="section-header">
             <h2>{{ t('projectSettingsModal.deleteTitle') }}</h2>
             <p>{{ t('projectSettingsModal.deleteDescription') }}</p>
@@ -423,46 +363,55 @@ function onClose() {
             {{ isSubmitting ? t('projectSettingsModal.deleting') : t('projectSettingsModal.deleteButton') }}
           </button>
         </section>
-      </form>
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-/* 页面骨架：固定阅读宽度，保留设置导航与内容的共同对齐线。 */
-.settings-page { --settings-max-width: 1200px; --settings-rail-width: 192px; flex: 1; min-width: 0; overflow: auto; scroll-behavior: smooth; background: var(--color-bg-primary); color: var(--color-text-primary); }
-.settings-topbar { position: sticky; top: 0; z-index: 4; border-bottom: 1px solid var(--color-border-subtle); background: color-mix(in srgb, var(--color-bg-primary) 94%, transparent); backdrop-filter: blur(12px); }
-.settings-topbar__inner { width: min(var(--settings-max-width), calc(100% - 48px)); min-height: 68px; margin: 0 auto; display: grid; grid-template-columns: var(--settings-rail-width) minmax(0, 1fr); gap: 36px; align-items: center; }
+/* 项目身份固定在导航旁，设置内容按分类切换。 */
+.settings-page { --settings-max-width: 1120px; --settings-rail-width: 220px; --settings-column-gap: 32px; container: settings / inline-size; flex: 1; min-width: 0; overflow: auto; background: var(--color-bg-subtle); color: var(--color-text-primary); }
+.settings-topbar { position: sticky; top: 0; z-index: 4; border-bottom: 1px solid var(--color-border); background: var(--color-bg-primary); }
+.settings-topbar__inner { width: min(var(--settings-max-width), calc(100% - 64px)); min-height: 64px; margin: 0 auto; display: flex; gap: 24px; align-items: center; }
 .back-button { justify-self: start; min-height: 32px; padding: 5px 8px; display: inline-flex; align-items: center; gap: 7px; border-radius: var(--radius-md); color: var(--color-text-secondary); }
 .back-button:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .back-button svg { width: 15px; height: 15px; }
 .settings-heading { min-width: 0; display: flex; align-items: baseline; gap: 9px; overflow: hidden; }
-.settings-heading__project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: 13px; font-weight: var(--font-weight-medium); }
 .settings-heading h1 { margin: 0; font-size: 17px; font-weight: var(--font-weight-semibold); letter-spacing: -0.02em; }
-.settings-heading__identifier { padding: 2px 5px; border-radius: var(--radius-sm); background: var(--color-bg-muted); color: var(--color-text-muted); font: 500 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.settings-heading__separator { color: var(--color-text-muted); font-size: 14px; }
-.settings-layout { width: min(var(--settings-max-width), calc(100% - 48px)); margin: 0 auto; padding: 32px 0 72px; display: grid; grid-template-columns: var(--settings-rail-width) minmax(0, 1fr); gap: 36px; align-items: start; }
-.settings-nav { position: sticky; top: 108px; display: grid; gap: 2px; }
-.settings-nav a { min-height: 36px; padding: 7px 10px; display: flex; align-items: center; gap: 9px; border-radius: var(--radius-md); color: var(--color-text-secondary); text-decoration: none; transition: background var(--transition-fast), color var(--transition-fast), transform var(--transition-fast); }
-.settings-nav a:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.settings-nav a:active { transform: translateX(1px); }
-.settings-nav a.is-active { background: var(--color-bg-active); color: var(--color-text-primary); font-weight: var(--font-weight-medium); box-shadow: inset 2px 0 0 var(--color-accent); }
-.settings-nav a.is-active svg { color: var(--color-text-primary); }
+.settings-layout { width: min(var(--settings-max-width), calc(100% - 64px)); margin: 0 auto; padding: 40px 0 72px; display: grid; grid-template-columns: var(--settings-rail-width) minmax(0, 1fr); gap: var(--settings-column-gap); align-items: start; }
+.settings-sidebar { position: sticky; top: 96px; min-width: 0; }
+.project-identity { padding: 4px 8px 22px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--color-border); }
+.project-identity__icon { width: 40px; height: 40px; display: grid; flex: 0 0 auto; place-items: center; border: 1px solid var(--color-accent-muted-border); border-radius: var(--radius-lg); color: var(--color-accent); background: var(--color-accent-muted); }
+.project-identity__icon svg { width: 19px; height: 19px; }
+.project-identity__text { min-width: 0; display: grid; gap: 3px; }
+.project-identity__text strong { overflow: hidden; color: var(--color-text-primary); font-size: var(--font-size-subhead); font-weight: var(--font-weight-semibold); text-overflow: ellipsis; white-space: nowrap; }
+.project-identity__text > span { overflow: hidden; color: var(--color-text-muted); font-size: var(--font-size-xs); text-overflow: ellipsis; white-space: nowrap; }
+.settings-nav-label { margin: 22px 10px 9px; color: var(--color-text-muted); font-size: var(--font-size-caption); font-weight: var(--font-weight-semibold); }
+.settings-nav { display: grid; gap: 3px; }
+.settings-nav a { min-height: 38px; padding: 8px 10px; display: flex; align-items: center; gap: 10px; border-radius: var(--radius-md); color: var(--color-text-secondary); text-decoration: none; }
+.settings-nav a:hover:not(.is-active) { color: var(--color-text-primary); text-decoration: underline; text-underline-offset: 3px; }
+.settings-nav a.is-active { background: var(--color-bg-active); color: var(--color-accent-text); font-weight: var(--font-weight-semibold); }
+.settings-nav a.is-active svg { color: var(--color-accent-text); }
 .settings-nav svg { width: 15px; height: 15px; color: var(--color-text-muted); }
 .settings-nav .settings-nav__danger { margin-top: 8px; color: var(--project-settings-danger-text); }
-.settings-content { min-width: 0; display: grid; gap: 44px; }
+.settings-content { min-width: 0; padding: 36px 40px 40px; display: grid; align-content: start; gap: 20px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-primary); }
 .settings-section { scroll-margin-top: 104px; min-width: 0; }
-.settings-section + .settings-section, .settings-cluster + .settings-section { padding-top: 48px; border-top: 1px solid var(--color-border-subtle); }
+.settings-content > :is(.basic-section, .invite-zone, .import-zone, .email-zone, .danger-zone) { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr); gap: 32px; align-items: start; }
 .section-header, .cluster-header { max-width: 640px; margin-bottom: 20px; }
+.settings-content > .settings-section > .section-header { margin-bottom: 0; }
 .section-header h2, .section-header h3, .cluster-header h2, .section-header p, .cluster-header p { margin: 0; }
-.section-header h2, .cluster-header h2 { font-size: 16px; font-weight: var(--font-weight-semibold); letter-spacing: -0.01em; }
+.section-header h2, .cluster-header h2 { font-size: 20px; font-weight: var(--font-weight-semibold); letter-spacing: -0.01em; }
+:deep(.local-execution-settings > .section-header h2), :deep(.remote-terminal > .cluster-header h2) { font-size: 20px; }
 .section-header h3 { font-size: 14px; font-weight: var(--font-weight-semibold); }
-.section-header p, .cluster-header p { margin-top: 5px; color: var(--color-text-secondary); font-size: var(--font-size-caption); line-height: 1.55; }
+.section-header p { margin-top: 8px; color: var(--color-text-secondary); font-size: var(--font-size-body); line-height: 1.6; }
+.cluster-header p { margin-top: 5px; color: var(--color-text-secondary); font-size: var(--font-size-caption); line-height: 1.55; }
 .section-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .section-title-row svg { width: 16px; height: 16px; color: var(--color-text-muted); }
 .integration-status { padding: 2px 7px; border: 1px solid var(--color-border); border-radius: 999px; color: var(--color-text-muted); background: var(--color-bg-subtle); font-size: var(--font-size-xs); font-weight: var(--font-weight-medium); }
 .integration-status.is-connected { border-color: color-mix(in srgb, var(--project-settings-success-text) 24%, transparent); color: var(--project-settings-success-text); background: var(--project-settings-success-bg); }
-.basic-fields { display: grid; grid-template-columns: minmax(0, 1fr) 160px auto; gap: 16px; align-items: end; }
+.basic-fields { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 18px 12px; align-items: end; }
+.basic-fields .section-actions { grid-column: 1 / -1; }
+.basic-fields .section-actions { padding-top: 16px; border-top: 1px solid var(--color-border-subtle); }
 .form-group { display: flex; flex-direction: column; gap: 7px; }
 .form-group label { color: var(--color-text-secondary); font-size: var(--font-size-caption); font-weight: var(--font-weight-medium); }
 .input { width: 100%; min-height: 38px; padding: 8px 11px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-md); background: var(--color-bg-primary); transition: border-color var(--transition-fast), box-shadow var(--transition-fast), background var(--transition-fast); }
@@ -472,6 +421,7 @@ function onClose() {
 .section-actions { display: flex; justify-content: flex-end; }
 .invite-controls, .gitlab-controls { display: flex; align-items: center; gap: 8px; }
 .invite-controls .input, .gitlab-controls .input { flex: 1; min-width: 0; }
+.invite-zone > .feedback { grid-column: 2; }
 .pi-project-context { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; color: var(--color-text-secondary); font-size: var(--font-size-caption); }
 .pi-project-context strong { max-width: min(100%, 420px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); font-weight: var(--font-weight-medium); }
 .pi-project-context code { padding: 2px 6px; border-radius: var(--radius-sm); background: var(--color-bg-muted); color: var(--color-text-muted); font: 500 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -482,6 +432,7 @@ function onClose() {
 .settings-cluster { scroll-margin-top: 104px; display: grid; gap: 16px; }
 .settings-cluster > .cluster-header { margin-bottom: 0; }
 .integration-section { padding: 20px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-primary); box-shadow: 0 1px 2px color-mix(in srgb, var(--color-text-primary) 4%, transparent); }
+.integration-section + .integration-section { padding-top: 24px; border-top: 1px solid var(--color-border-subtle); }
 .gitlab-repository-list { display: grid; gap: 6px; margin-top: 14px; }
 .gitlab-repository-row { min-width: 0; padding: 10px 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-top: 1px solid var(--color-border-subtle); }
 .gitlab-repository-identity { min-width: 0; display: grid; gap: 3px; }
@@ -498,8 +449,8 @@ function onClose() {
 .email-toggle__copy strong { font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
 .email-toggle__copy small { color: var(--color-text-muted); font-size: var(--font-size-caption); }
 .email-toggle input { width: 30px; height: 18px; accent-color: var(--color-accent); }
-.danger-zone { padding: 20px; border: 1px solid var(--project-settings-danger-border); border-radius: var(--radius-lg); background: var(--project-settings-danger-bg); }
-.danger-zone .section-header { margin-bottom: 16px; }
+.danger-zone .btn-danger { justify-self: start; }
+.import-zone > .btn-secondary { justify-self: start; }
 .danger-zone .section-header h2, .danger-zone .section-header p { color: var(--project-settings-danger-text); }
 .btn-secondary, .btn-primary, .btn-danger, .btn-danger-ghost { min-height: 36px; padding: 7px 12px; border: 1px solid; border-radius: var(--radius-md); font-weight: var(--font-weight-medium); transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast); }
 .btn-primary, .btn-secondary, .btn-danger { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
@@ -517,19 +468,25 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--color-accent); 
 .button-spinner { width: 14px; height: 14px; animation: settings-spin 0.8s linear infinite; }
 @keyframes settings-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .settings-page { scroll-behavior: auto; } .button-spinner { animation: none; } }
-@media (max-width: 760px) {
+@container settings (max-width: 850px) {
+  .settings-content > :is(.basic-section, .invite-zone, .import-zone, .email-zone, .danger-zone) { grid-template-columns: 1fr; gap: 24px; }
+  .invite-zone > .feedback { grid-column: 1; }
+}
+@container settings (max-width: 700px) {
   .settings-topbar__inner, .settings-layout { width: min(100% - 32px, 640px); grid-template-columns: 1fr; gap: 0; }
-  .settings-topbar__inner { min-height: 64px; grid-template-columns: auto minmax(0, 1fr); gap: 16px; }
-  .settings-layout { padding-top: 20px; }
-  .settings-nav { position: static; margin-bottom: 32px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .settings-content { gap: 40px; }
+  .settings-topbar__inner { min-height: 64px; gap: 16px; }
+  .settings-layout { padding-top: 24px; }
+  .settings-sidebar { position: static; margin-bottom: 24px; }
+  .project-identity { padding-bottom: 16px; }
+  .settings-nav-label { margin-top: 16px; }
+  .settings-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .settings-content { padding: 28px; }
   .basic-fields { grid-template-columns: 1fr 160px; }
   .basic-fields .section-actions { grid-column: 1 / -1; margin-top: 4px; }
 }
-@media (max-width: 520px) {
-  .back-button span, .settings-heading__identifier, .settings-heading__separator { display: none; }
+@container settings (max-width: 520px) {
+  .back-button span { display: none; }
   .settings-heading { gap: 6px; }
-  .settings-heading__project { max-width: 42%; }
   .settings-nav { display: flex; overflow-x: auto; padding-bottom: 6px; }
   .settings-nav a { flex: 0 0 auto; }
   .basic-fields, .invite-controls, .gitlab-controls { display: grid; grid-template-columns: 1fr; }
@@ -537,6 +494,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--color-accent); 
   .basic-fields .section-actions .btn-primary { width: 100%; }
   .gitlab-repository-row { align-items: flex-start; flex-direction: column; }
   .gitlab-repository-actions { width: 100%; justify-content: flex-end; }
-  .integration-section, .danger-zone { padding: 16px; }
+  .settings-content { padding: 24px 20px; }
 }
 </style>
