@@ -578,12 +578,17 @@ watch(() => [route.params.projectId, route.params.documentId, route.name, auth.c
     <section v-show="mode === 'source' && !historyOpen" class="html-document__editor" :aria-label="t('documents.html.source')">
       <div class="html-document__fields">
         <label class="html-document__title-field"><span>{{ t('documents.html.documentTitle') }}</span><input v-model="title" maxlength="256" :disabled="saving" :placeholder="t('documents.untitled')" /></label>
-        <button type="button" :disabled="saving || readingFile" :aria-busy="readingFile" @click="fileInput?.click()"><Upload aria-hidden="true" />{{ t(document ? 'documents.html.replace' : 'documents.html.import') }}</button>
-        <button type="button" :disabled="!valid || saving || readingFile" @click="runPreview"><Play aria-hidden="true" />{{ t('documents.html.run') }}</button>
-        <input ref="fileInput" class="html-document__file" type="file" accept=".html,.htm,text/html" aria-label="HTML" @change="replaceFile" />
       </div>
       <p class="html-document__hint" id="html-source-hint">{{ t('documents.html.sourceHint') }}</p>
-      <div class="html-document__source-label"><span>{{ t('documents.html.source') }}</span>
+      <div class="html-document__source-label">
+        <div class="html-document__source-toolbar">
+          <span>{{ t('documents.html.source') }}</span>
+          <div class="html-document__source-actions">
+            <button type="button" :disabled="saving || readingFile" :aria-busy="readingFile" @click="fileInput?.click()"><Upload aria-hidden="true" />{{ t(document ? 'documents.html.replace' : 'documents.html.import') }}</button>
+            <button type="button" :disabled="!valid || saving || readingFile" @click="runPreview"><Play aria-hidden="true" />{{ t('documents.html.run') }}</button>
+          </div>
+          <input ref="fileInput" class="html-document__file" type="file" accept=".html,.htm,text/html" aria-label="HTML" @change="replaceFile" />
+        </div>
         <HtmlDocumentCollaboration
           ref="collaborationRef"
           v-if="document"
@@ -610,7 +615,7 @@ watch(() => [route.params.projectId, route.params.documentId, route.name, auth.c
 
 <style scoped>
 .html-document { --html-toolbar-size: 56px; --html-action-size: 36px; --html-page-gap: 12px; display: flex; flex-direction: column; height: 100dvh; color: var(--color-text-primary); background: var(--color-bg-base); }
-.html-document__toolbar { display: flex; min-height: var(--html-toolbar-size); flex: none; align-items: center; gap: var(--html-page-gap); padding: 8px 16px; border-bottom: 1px solid var(--color-border); }
+.html-document__toolbar { display: flex; min-width: 0; min-height: var(--html-toolbar-size); flex: none; align-items: center; gap: var(--html-page-gap); padding: 8px 16px; border-bottom: 1px solid var(--color-border); }
 .html-document h1 { min-width: 0; overflow: hidden; margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-semibold); text-overflow: ellipsis; white-space: nowrap; }
 .html-document button, .html-document__back { display: inline-flex; min-height: var(--html-action-size); align-items: center; justify-content: center; gap: 6px; border-radius: var(--radius-sm); color: var(--color-text-secondary); text-decoration: none; white-space: nowrap; }
 .html-document button:hover, .html-document__back:hover { background: var(--color-bg-hover); }
@@ -620,7 +625,7 @@ watch(() => [route.params.projectId, route.params.documentId, route.name, auth.c
 .html-document__back { width: var(--html-action-size); flex: none; }
 .html-document__type, .html-document__version { flex: none; color: var(--color-text-muted); }
 .html-document__status { color: var(--color-text-secondary); font-size: var(--font-size-xs); white-space: nowrap; }
-.html-document__actions { display: flex; margin-left: auto; align-items: center; gap: 8px; }
+.html-document__actions { display: flex; flex: none; margin-left: auto; align-items: center; gap: 8px; }
 .html-document__modes { display: flex; gap: 2px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 .html-document__modes button[aria-pressed=true] { background: var(--color-bg-active); color: var(--color-text-primary); }
 .html-document button.html-document__save { background: var(--color-accent); color: var(--color-text-on-accent); }
@@ -634,18 +639,26 @@ watch(() => [route.params.projectId, route.params.documentId, route.name, auth.c
 .html-document__draft-picker textarea { min-height: 160px; }
 .html-document__state { display: flex; min-height: 0; flex: 1; align-items: center; justify-content: center; color: var(--color-text-secondary); }
 .html-document__workspace { display: flex; min-height: 0; flex: 1; flex-direction: column; }
-.html-document__editor { display: flex; min-height: 0; flex: 1; flex-direction: column; padding: 20px; }
+.html-document__editor { display: flex; min-height: 0; flex: 1; flex-direction: column; padding: 20px 24px 24px; background: var(--color-bg-subtle); }
 .html-document__fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--html-page-gap); }
 .html-document__collaborators { display: flex; align-items: center; }
 .html-document__collaborators span { display: grid; width: 26px; height: 26px; margin-left: -5px; place-items: center; border: 2px solid var(--color-bg-base); border-radius: 50%; color: white; background: var(--collaborator-color, var(--color-accent)); font-size: 11px; }
 .html-document__title-field { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 6px; }
-.html-document__title-field input { width: 100%; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
-.html-document__hint { margin: 12px 0; color: var(--color-text-secondary); font-size: var(--font-size-xs); }
-.html-document__source-label { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: 6px; }
-.html-document__source-label > span, .html-document__title-field > span { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
-.html-document textarea { width: 100%; min-height: 0; flex: 1; resize: none; padding: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-subtle); color: var(--color-text-primary); font-family: ui-monospace, 'SF Mono', Menlo, monospace; line-height: 1.6; tab-size: 2; }
+.html-document__title-field input { width: 100%; min-height: 36px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-base); color: var(--color-text-primary); font-size: var(--font-size-body); }
+.html-document__hint { margin: 8px 0 16px; color: var(--color-text-secondary); font-size: var(--font-size-caption); line-height: 1.5; }
+.html-document__source-label { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-base); }
+.html-document__source-toolbar { display: flex; min-height: 48px; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 10px 4px 16px; border-bottom: 1px solid var(--color-border); }
+.html-document__source-toolbar > span { color: var(--color-text-primary); font-size: var(--font-size-body); font-weight: var(--font-weight-semibold); }
+.html-document__source-actions { display: flex; align-items: center; gap: 4px; }
+.html-document__source-actions button { padding: 0 10px; }
+.html-document__title-field > span { font-size: var(--font-size-caption); color: var(--color-text-secondary); }
+.html-document__source-label textarea { width: 100%; min-height: 0; flex: 1; resize: none; padding: 14px; border: 0; border-radius: 0; background: var(--color-bg-base); color: var(--color-text-primary); font-family: ui-monospace, 'SF Mono', Menlo, monospace; line-height: 1.6; tab-size: 2; }
 .html-document input:focus-visible, .html-document textarea:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .html-document__file { display: none; }
+@media (max-width: 1100px) {
+  .html-document__toolbar { flex-wrap: wrap; }
+  .html-document__actions { width: 100%; margin-left: 0; }
+}
 @media (max-width: 767px) {
   .html-document { --html-action-size: 44px; --html-page-gap: 8px; }
   .html-document__toolbar { flex-wrap: wrap; padding: 8px; }
@@ -654,5 +667,7 @@ watch(() => [route.params.projectId, route.params.documentId, route.name, auth.c
   .html-document__actions > button:last-child { margin-left: auto; }
   .html-document__editor { padding: 12px; }
   .html-document__title-field { flex-basis: 100%; }
+  .html-document__source-toolbar { flex-wrap: wrap; padding: 8px 10px; }
+  .html-document__source-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 }
 </style>
