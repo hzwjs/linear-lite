@@ -43,6 +43,7 @@ const canDelete = computed(
 )
 const dailySummaryEnabled = ref(false)
 const isEmailSaving = ref(false)
+const emailSettingsLoaded = ref(false)
 const gitlabRepositories = ref<GitLabRepository[]>([])
 const gitlabRepositoryUrl = ref('')
 const gitlabWebhookToken = ref('')
@@ -67,6 +68,7 @@ watch(
       saveMessage.value = ''
       dailySummaryEnabled.value = false
       isEmailSaving.value = false
+      emailSettingsLoaded.value = false
       gitlabRepositories.value = []
       gitlabRepositoryUrl.value = ''
       gitlabWebhookToken.value = ''
@@ -88,7 +90,8 @@ watch(
       isGitLabLoading.value = false
       isGitHubLoading.value = false
     }
-  }
+  },
+  { immediate: true }
 )
 
 async function loadEmailSettings(project: Project) {
@@ -100,6 +103,7 @@ async function loadEmailSettings(project: Project) {
     if (shouldIgnoreProjectResponse(requestSeq, emailSettingsRequestSeq, props.project?.id, projectId)) return
     const daily = settings.find((s) => s.scenarioKey === 'daily_summary')
     dailySummaryEnabled.value = daily?.enabled ?? false
+    emailSettingsLoaded.value = true
   } catch (e) {
     if (shouldIgnoreProjectResponse(requestSeq, emailSettingsRequestSeq, props.project?.id, projectId)) return
     error.value = e instanceof Error ? e.message : t('projectSettingsModal.errors.emailLoadFailed')
@@ -224,7 +228,7 @@ async function deleteGitHubRepository(repositoryId: number) {
 }
 
 async function onToggleDailySummary(enabled: boolean) {
-  if (!props.project) return
+  if (!props.project || !emailSettingsLoaded.value) return
   const projectId = props.project.id
   const previous = dailySummaryEnabled.value
   dailySummaryEnabled.value = enabled
@@ -364,7 +368,7 @@ onUnmounted(() => {
     :is-inviting="isInviting"
     :can-delete="canDelete"
     :daily-summary-enabled="dailySummaryEnabled"
-    :is-email-saving="isEmailSaving"
+    :is-email-saving="isEmailSaving || !emailSettingsLoaded"
     :gitlab-repositories="gitlabRepositories"
     :gitlab-repository-url="gitlabRepositoryUrl"
     :gitlab-webhook-token="gitlabWebhookToken"
