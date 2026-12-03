@@ -242,7 +242,9 @@ onBeforeUnmount(() => {
         />
         <span v-else>{{ avatarInitial(displayLabel) }}</span>
       </span>
-      <UserRound v-else class="assignee-trigger-icon" aria-hidden="true" />
+      <span v-else class="assignee-avatar assignee-avatar--placeholder" aria-hidden="true">
+        <UserRound class="assignee-trigger-icon" aria-hidden="true" />
+      </span>
       <span v-if="triggerMode === 'full'" class="assignee-trigger-label">{{ displayLabel }}</span>
     </button>
 
@@ -356,10 +358,10 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-full);
 }
 .assignee-select--avatar .assignee-trigger {
-  width: 26px;
-  min-width: 26px;
-  min-height: 26px;
-  height: 26px;
+  width: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  height: 28px;
   justify-content: center;
   padding: 0;
   border: 0;
@@ -370,9 +372,9 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 10%, transparent);
 }
 .assignee-trigger-icon {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
 }
 .assignee-trigger-label,
 .assignee-option-label {
@@ -389,18 +391,26 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  flex: 0 0 20px;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
   box-sizing: border-box;
   padding: 1px;
   border-radius: var(--radius-full);
-  background: var(--color-accent-muted);
-  color: var(--color-accent);
-  font-size: 9px;
-  font-weight: var(--font-weight-semibold);
+  border: 1px solid var(--color-avatar-border);
+  box-shadow: var(--shadow-subtle);
+  background: var(--color-avatar-bg);
+  color: var(--color-avatar-text);
+  font-size: 10px;
+  font-weight: var(--font-weight-medium);
   line-height: 1;
-  letter-spacing: 0;
+  letter-spacing: -0.02em;
+}
+.assignee-avatar--placeholder {
+  background: var(--color-bg-hover);
+  border: 1px dashed var(--color-border-strong);
+  box-shadow: none;
+  color: var(--color-text-muted);
 }
 .assignee-avatar > svg {
   width: 14px;

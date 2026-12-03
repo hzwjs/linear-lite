@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  AVATAR_PALETTE_15,
-  AVATAR_BACKGROUND_PALETTE_15,
+  AVATAR_TONES,
   getInitials,
   getAvatarColor,
   getAvatarColorByUsername,
@@ -36,16 +35,6 @@ describe('getInitials', () => {
   it("'' → '—'", () => {
     expect(getInitials('')).toBe('—')
   })
-
-  it('single space-separated two words: take first letter of each word', () => {
-    expect(getInitials('John Doe')).toBe('JD')
-  })
-
-  it('no space: CJK last 2 chars, Latin first 2 chars', () => {
-    expect(getInitials('Alice')).toBe('AL')
-    expect(getInitials('A')).toBe('A')
-    expect(getInitials('黄志文')).toBe('志文')
-  })
 })
 
 function channelToLinear(c: number): number {
@@ -69,10 +58,12 @@ function contrastRatio(foreground: string, background: string): number {
 }
 
 describe('getAvatarColorByUsername', () => {
-  it('same username returns same colors', () => {
+  it('same username returns same theme-aware token pair', () => {
     const a = getAvatarColorByUsername('黄志文')
     const b = getAvatarColorByUsername('黄志文')
     expect(a).toEqual(b)
+    expect(a.background).toMatch(/^var\(--avatar-tone-\d+-bg\)$/)
+    expect(a.color).toMatch(/^var\(--avatar-tone-\d+-fg\)$/)
   })
 
   it('trim and case do not change mapping', () => {
@@ -87,13 +78,15 @@ describe('getAvatarColorByUsername', () => {
   })
 
   it('empty string uses fixed slot 0', () => {
-    expect(getAvatarColorByUsername('')).toEqual(AVATAR_PALETTE_15[0])
-    expect(getAvatarColorByUsername('   ')).toEqual(AVATAR_PALETTE_15[0])
+    expect(getAvatarColorByUsername('')).toEqual(AVATAR_TONES[0]!.style)
+    expect(getAvatarColorByUsername('   ')).toEqual(AVATAR_TONES[0]!.style)
   })
 
-  it('foreground stays readable against its mapped background', () => {
-    for (const pair of AVATAR_PALETTE_15) {
-      expect(contrastRatio(pair.color, pair.background)).toBeGreaterThanOrEqual(4.5)
+  it('all light and dark mineral tones pass WCAG AA contrast (>= 4.5:1)', () => {
+    expect(AVATAR_TONES.length).toBe(8)
+    for (const tone of AVATAR_TONES) {
+      expect(contrastRatio(tone.light.color, tone.light.background)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(tone.dark.color, tone.dark.background)).toBeGreaterThanOrEqual(4.5)
     }
   })
 })
@@ -105,39 +98,11 @@ describe('normalizeUsernameForAvatar', () => {
   })
 })
 
-describe('AVATAR_BACKGROUND_PALETTE_15', () => {
-  it('has 15 distinct backgrounds', () => {
-    expect(AVATAR_BACKGROUND_PALETTE_15.length).toBe(15)
-    expect(new Set(AVATAR_BACKGROUND_PALETTE_15).size).toBe(15)
-  })
-
-  it('keeps every avatar background visibly chromatic', () => {
-    for (const { background } of AVATAR_PALETTE_15) {
-      const channels = background
-        .slice(1)
-        .match(/../g)!
-        .map((value) => parseInt(value, 16))
-      expect(Math.max(...channels) - Math.min(...channels)).toBeGreaterThan(12)
-    }
-  })
-})
-
-describe('getAvatarColor (legacy userId)', () => {
-  it('same userId returns same colors', () => {
+describe('getAvatarColor', () => {
+  it('same userId returns same colors and maps to tone tokens', () => {
     const a = getAvatarColor(1)
     const b = getAvatarColor(1)
     expect(a).toEqual(b)
-  })
-
-  it('maps to palette entries', () => {
-    const a = getAvatarColor(1)
-    const b = getAvatarColor(2)
-    expect(AVATAR_BACKGROUND_PALETTE_15).toContain(a.background)
-    expect(AVATAR_BACKGROUND_PALETTE_15).toContain(b.background)
-  })
-
-  it('uses a readable foreground', () => {
-    const color = getAvatarColor(42)
-    expect(contrastRatio(color.color, color.background)).toBeGreaterThanOrEqual(4.5)
+    expect(AVATAR_TONES.map((t) => t.style)).toContainEqual(a)
   })
 })

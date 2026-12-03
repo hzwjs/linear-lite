@@ -646,14 +646,14 @@ onUnmounted(() => {
 .board-content {
   flex: 1;
   min-height: 0;
-  padding: 8px 12px 12px;
+  padding: 6px 18px 18px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
   position: relative;
 }
 .board-content--list {
-  padding: 0;
+  padding: 6px 18px 18px;
 }
 /* 内联任务编辑器：避免多层 overflow:hidden 裁切 BlockNote 块侧栏（+ / 拖拽） */
 .board-content--inline-editor {
@@ -664,9 +664,9 @@ onUnmounted(() => {
   min-height: 0;
   display: flex;
   overflow: hidden;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-base);
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-tray);
+  background: var(--color-bg-tray);
 }
 .workspace-shell--list,
 .workspace-shell--board {
@@ -694,7 +694,9 @@ onUnmounted(() => {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: var(--color-bg-base);
+  background: var(--color-bg-tray);
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-tray);
 }
 .gantt-wrap {
   flex: 1;
@@ -703,53 +705,58 @@ onUnmounted(() => {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: var(--color-bg-base);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-tray);
+  box-shadow: var(--shadow-card);
 }
 /* 紧凑工作区给三列留出完整宽度，更多列沿用横向滚动。 */
 .board-columns {
   container-type: inline-size;
-  --board-column-gap: 12px;
+  --board-column-gap: 16px;
   display: flex;
   gap: var(--board-column-gap);
   height: 100%;
-  padding: 4px 0 0;
+  padding: 2px 0 4px;
   overflow-x: auto;
   overflow-y: hidden;
   background: transparent;
   scrollbar-width: thin;
 }
 .column {
-  --board-column-width: clamp(250px, calc((100cqw - var(--board-column-gap) * 2) / 3), 300px);
+  --board-column-width: clamp(260px, calc((100cqw - var(--board-column-gap) * 2) / 3), 312px);
   flex: 0 0 var(--board-column-width);
   width: var(--board-column-width);
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-inline-start: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-base);
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-tray);
+  background: var(--color-bg-tray);
+  padding: 4px 2px;
 }
 .column-first {
-  border-inline-start-color: transparent;
+  border-color: var(--color-border-specular);
 }
 .column--drop-target {
   background: var(--color-accent-muted);
-  box-shadow: inset 0 0 0 1px var(--color-accent-muted-border);
-  border-radius: var(--radius-lg);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent-muted-border);
+  border-radius: var(--radius-tray);
 }
 .column-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 10px 8px 12px;
-  border-bottom: 1px solid var(--color-border-subtle);
-  margin: 0 8px 8px;
+  padding: 12px 12px 8px 14px;
+  border-bottom: none;
+  margin: 0 4px 4px;
 }
 .column-header h3 {
   margin: 0;
   min-width: 0;
   font-size: var(--font-size-body);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);
   display: flex;
   align-items: center;
@@ -761,9 +768,17 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .column-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-chip);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-normal, 400);
-  color: var(--color-text-muted);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
 .column-add-btn {

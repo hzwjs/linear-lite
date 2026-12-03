@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { THEME_COLOR_PRESETS, useTheme } from './useTheme'
+import { useTheme } from './useTheme'
 
 describe('useTheme', () => {
   beforeEach(() => {
     window.localStorage.clear()
     document.documentElement.removeAttribute('data-theme')
-    document.documentElement.removeAttribute('data-theme-color')
     document.documentElement.style.colorScheme = ''
   })
 
@@ -31,17 +30,5 @@ describe('useTheme', () => {
     toggleTheme()
     expect(themeMode.value).toBe('system')
     expect(window.localStorage.getItem('linear-lite.theme')).toBe('system')
-  })
-
-  it('switches across all 5 theme color presets and persists to localStorage', () => {
-    const { setThemeColor, themeColor } = useTheme()
-    expect(THEME_COLOR_PRESETS).toHaveLength(5)
-
-    for (const preset of THEME_COLOR_PRESETS) {
-      setThemeColor(preset.id)
-      expect(themeColor.value).toBe(preset.id)
-      expect(document.documentElement.dataset.themeColor).toBe(preset.id)
-      expect(window.localStorage.getItem('linear-lite.themeColor')).toBe(preset.id)
-    }
   })
 })

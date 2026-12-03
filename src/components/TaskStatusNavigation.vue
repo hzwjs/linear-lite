@@ -42,10 +42,10 @@ const { t } = useI18n()
 
 <style scoped>
 .status-navigation {
-  --status-nav-height: 44px;
+  --status-nav-height: 42px;
   --status-nav-item-height: 30px;
-  --status-nav-gap: 8px;
-  --status-nav-inset: 20px;
+  --status-nav-gap: 6px;
+  --status-nav-inset: 18px;
   display: flex;
   flex: 0 0 auto;
   align-items: center;
@@ -53,30 +53,33 @@ const { t } = useI18n()
   min-height: var(--status-nav-height);
   padding-inline: var(--status-nav-inset);
   overflow-x: auto;
-  border-bottom: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-base);
+  border-bottom: none;
+  background: transparent;
 }
 .status-navigation-item {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: var(--status-nav-gap);
+  gap: 6px;
   min-height: var(--status-nav-item-height);
-  padding: 0 var(--status-nav-gap);
+  padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--font-size-caption);
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
-.status-navigation-item:hover { background: var(--color-bg-hover); }
+.status-navigation-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .status-navigation-item[aria-pressed='true'] {
-  background: var(--color-bg-active);
+  background: var(--color-bg-elevated);
+  border-color: var(--color-border-specular);
+  box-shadow: var(--shadow-pill);
   color: var(--color-text-primary);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
 }
 .status-navigation-item:focus-visible {
   outline: 2px solid var(--color-focus-ring);

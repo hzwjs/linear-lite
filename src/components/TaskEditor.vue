@@ -2297,7 +2297,8 @@ async function toggleDescriptionFullscreen() {
         <div class="props-card">
           <section class="prop-group prop-group--properties">
             <h3 class="prop-group-title">{{ t('taskEditor.properties') }}</h3>
-            <div class="prop-row prop-row--inline">
+            <div class="prop-row prop-row--field">
+              <span class="prop-row-name">{{ t('common.status') }}</span>
               <CustomSelect
                 id="task-status-sidebar"
                 v-model="formStatus"
@@ -2312,7 +2313,8 @@ async function toggleDescriptionFullscreen() {
                 </template>
               </CustomSelect>
             </div>
-            <div class="prop-row prop-row--inline">
+            <div class="prop-row prop-row--field">
+              <span class="prop-row-name">{{ t('common.priority') }}</span>
               <CustomSelect
                 id="task-priority-sidebar"
                 v-model="formPriority"
@@ -2321,7 +2323,8 @@ async function toggleDescriptionFullscreen() {
                 trigger-class="prop-trigger prop-trigger--linear"
               />
             </div>
-            <div class="prop-row prop-row--inline">
+            <div class="prop-row prop-row--field">
+              <span class="prop-row-name">{{ t('common.assignee') }}</span>
               <div class="prop-assignee-stack">
                 <AssigneeSelect
                   id="task-assignee-sidebar"
@@ -2390,6 +2393,7 @@ async function toggleDescriptionFullscreen() {
           </section>
 
           <section v-if="showPropRowLabels" class="prop-group prop-group--labels">
+            <h3 class="prop-group-title">{{ t('common.labels') }}</h3>
             <div class="prop-label-row">
               <Tag class="icon-14 prop-label-icon" aria-hidden="true" />
               <div class="prop-label-control">
@@ -2549,11 +2553,11 @@ async function toggleDescriptionFullscreen() {
 }
 .editor-header {
   min-height: var(--header-height);
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: none;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0 14px;
+  padding: 6px 18px;
   flex-shrink: 0;
   background: var(--color-bg-base);
 }
@@ -2751,23 +2755,28 @@ async function toggleDescriptionFullscreen() {
 .editor-body {
   flex: 1;
   display: flex;
-  gap: 0;
+  gap: 14px;
   min-height: 0;
+  padding: 4px 18px 18px;
   background: var(--color-bg-base);
 }
 .editor-content {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  padding: 16px 20px 20px;
+  padding: 24px 30px 28px;
   display: flex;
   flex-direction: column;
   gap: 0;
   overflow: visible;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-tray);
+  box-shadow: var(--shadow-card);
   /* 描述区 BlockNote（chrome）继承，用于标题覆写：calc(var(--task-editor-issue-title-size) * 比例) */
   --task-editor-issue-title-size: 2rem;
   /* 标题与描述共用内容起始线；描述区已隐藏 BlockNote 侧栏，不再需要旧的 36px 预留。 */
-  --task-editor-content-inset: 12px;
+  --task-editor-content-inset: 10px;
 }
 .editor-content-scroll {
   flex: 1;
@@ -3853,47 +3862,47 @@ async function toggleDescriptionFullscreen() {
   padding-top: 12px;
   border-top: none;
 }
-.title-input {
-  width: 100%;
-  font-size: 2rem;
-  font-weight: 700;
-  color: var(--color-text-primary);
-  border: none;
-  padding: 0;
-  line-height: 1.18;
-  letter-spacing: -0.035em;
-  background: transparent;
-}
-.title-input::placeholder {
-  color: var(--color-text-muted);
-}
 .editor-props {
   box-sizing: border-box;
-  min-width: 400px;
-  width: clamp(400px, 30vw, 500px);
+  width: 284px;
+  min-width: 272px;
+  max-width: 296px;
   flex-shrink: 0;
-  border-left: none;
-  padding: 76px 28px 28px;
+  align-self: flex-start;
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-tray);
+  padding: 12px;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  background: var(--color-bg-base);
+  background: var(--color-bg-tray);
 }
 .props-card {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 10px;
   width: 100%;
-  max-width: 360px;
+  max-width: none;
   padding: 0;
   border: none;
   border-radius: 0;
   background: transparent;
+  box-shadow: none;
 }
 .props-card.props-card--horizontal {
   gap: 6px;
   width: 100%;
   max-width: none;
+}
+.editor-props .prop-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 13px 12px 11px;
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-card);
 }
 .prop-group {
   display: flex;
@@ -3901,11 +3910,11 @@ async function toggleDescriptionFullscreen() {
   gap: 5px;
 }
 .prop-group-title {
-  margin: 0 0 8px;
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-medium);
-  letter-spacing: 0;
-  color: var(--color-text-secondary);
+  margin: 0 0 6px 4px;
+  font-size: 11px;
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.02em;
+  color: var(--color-text-muted);
 }
 .prop-row {
   display: flex;
@@ -3915,22 +3924,22 @@ async function toggleDescriptionFullscreen() {
 .prop-row--inline {
   min-height: 32px;
 }
+.prop-row--field,
 .prop-row--date,
 .prop-row--progress,
 .prop-row--readonly {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
+  grid-template-columns: 60px minmax(0, 1fr);
   align-items: center;
+  gap: 6px;
   min-height: 32px;
-}
-.prop-row--date {
-  gap: 8px;
 }
 .prop-assignee-stack {
   display: flex;
   flex-direction: column;
   gap: 6px;
   width: 100%;
+  min-width: 0;
 }
 .prop-row-stack {
   display: flex;
@@ -3940,28 +3949,30 @@ async function toggleDescriptionFullscreen() {
   min-width: 0;
 }
 .prop-row-help {
-  margin: 2px 0 0 6px;
+  margin: 2px 0 0 4px;
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   line-height: 1.35;
 }
 .prop-row-help--progress {
-  margin: -2px 0 0 0;
+  margin: 0 0 0 4px;
   color: var(--color-text-secondary);
 }
 .prop-row-name {
   flex: 0 0 auto;
   min-width: 0;
+  padding-left: 4px;
   font-size: var(--font-size-caption);
   color: var(--color-text-muted);
+  white-space: nowrap;
 }
 .prop-static-value {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 34px;
-  padding: 5px 8px;
+  min-height: 32px;
+  padding: 4px 8px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -3971,26 +3982,33 @@ async function toggleDescriptionFullscreen() {
 }
 .editor-props :deep(.prop-trigger),
 .editor-props :deep(.prop-trigger--linear) {
-  width: auto;
-  min-height: 32px;
-  padding: 5px 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
   border: 1px solid transparent;
-  color: var(--color-text-secondary);
+  background: transparent;
+  color: var(--color-text-primary);
   border-radius: var(--radius-sm);
   text-align: left;
   font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
   cursor: pointer;
   transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 .editor-props :deep(.custom-select) {
   width: 100%;
+  min-width: 0;
 }
 .editor-props :deep(.custom-select .prop-trigger) {
   width: 100%;
+  background: transparent;
+  border-color: transparent;
 }
 .editor-props :deep(.assignee-select),
 .editor-props :deep(.assignee-select .prop-trigger) {
   width: 100%;
+  background: transparent;
+  border-color: transparent;
 }
 .editor-props :deep(.custom-date-picker) {
   width: 100%;
@@ -3999,33 +4017,44 @@ async function toggleDescriptionFullscreen() {
 .editor-props :deep(.custom-date-picker .prop-trigger) {
   width: 100%;
   min-width: 0;
+  justify-content: space-between;
+  background: transparent;
+  border-color: transparent;
 }
 .editor-props :deep(.prop-trigger:hover),
 .editor-props :deep(.prop-trigger:focus-visible) {
-  background: var(--color-bg-hover);
-  border-color: var(--color-border);
+  background: var(--color-bg-base);
+  border-color: var(--color-border-subtle);
   color: var(--color-text-primary);
 }
-.editor-props :deep(.prop-trigger--due-today) {
-  color: var(--color-status-in-progress);
-  font-weight: var(--font-weight-medium);
-}
-.editor-props :deep(.prop-trigger--due-overdue) {
-  color: var(--color-status-warning);
-  font-weight: var(--font-weight-medium);
-}
 .editor-props :deep(.prop-trigger .trigger-chevron) {
-  opacity: 0.7;
+  opacity: 0;
+  color: var(--color-text-muted);
   transition: opacity var(--transition-fast);
 }
 .editor-props :deep(.prop-trigger:hover .trigger-chevron),
 .editor-props :deep(.prop-trigger:focus-visible .trigger-chevron),
 .editor-props :deep(.prop-trigger[aria-expanded='true'] .trigger-chevron) {
-  opacity: 1;
+  opacity: 0.75;
 }
 .editor-props :deep(.prop-trigger[aria-expanded='true']) {
-  background: var(--color-accent-muted);
-  color: var(--color-accent-text);
+  background: var(--color-bg-base);
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+}
+.editor-props :deep(.prop-trigger--due-today),
+.editor-props :deep(.prop-trigger--due-today:hover),
+.editor-props :deep(.prop-trigger--due-today:focus-visible),
+.editor-props :deep(.prop-trigger--due-today[aria-expanded='true']) {
+  color: var(--color-attention);
+  font-weight: var(--font-weight-medium);
+}
+.editor-props :deep(.prop-trigger--due-overdue),
+.editor-props :deep(.prop-trigger--due-overdue:hover),
+.editor-props :deep(.prop-trigger--due-overdue:focus-visible),
+.editor-props :deep(.prop-trigger--due-overdue[aria-expanded='true']) {
+  color: var(--color-danger);
+  font-weight: var(--font-weight-medium);
 }
 .editor-props :deep(.prop-trigger:focus-visible) {
   outline: 2px solid var(--color-focus-ring);
@@ -4041,19 +4070,20 @@ async function toggleDescriptionFullscreen() {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: 1;
   min-width: 0;
-  min-height: 28px;
+  min-height: 30px;
+  padding-left: 8px;
 }
 .prop-progress-visual {
   flex: 1;
   min-width: 0;
   position: relative;
-  height: 6px;
-  margin: 0 8px;
+  height: 5px;
+  margin: 0 4px;
   border-radius: var(--radius-full);
-  background: var(--color-bg-muted);
+  background: var(--color-bg-tray);
   box-shadow: inset 0 0 0 1px var(--color-border-subtle);
 }
 .prop-progress-fill {
@@ -4067,18 +4097,18 @@ async function toggleDescriptionFullscreen() {
 .prop-progress-thumb {
   position: absolute;
   top: 50%;
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--color-bg-base);
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--color-bg-elevated);
   border-radius: var(--radius-full);
   background: var(--color-accent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 34%, transparent);
+  box-shadow: var(--shadow-subtle);
   transform: translate(-50%, -50%);
   transition: left var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
 }
 .prop-progress-range {
   position: absolute;
-  inset: 0 54px 0 6px;
+  inset: 0 38px 0 8px;
   z-index: 2;
   width: auto;
   height: 100%;
@@ -4093,14 +4123,14 @@ async function toggleDescriptionFullscreen() {
 }
 .prop-progress-control:hover .prop-progress-thumb,
 .prop-progress-control:focus-within .prop-progress-thumb {
-  transform: translate(-50%, -50%) scale(1.12);
+  transform: translate(-50%, -50%) scale(1.15);
   box-shadow: 0 0 0 3px var(--color-accent-muted);
 }
 .prop-progress-range:focus-visible {
   outline: none;
 }
 .prop-progress-value {
-  min-width: 38px;
+  min-width: 32px;
   color: var(--color-text-secondary);
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-medium);

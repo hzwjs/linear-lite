@@ -434,8 +434,8 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   height: 100%;
-  min-height: 40px;
-  align-items: stretch;
+  min-height: 36px;
+  align-items: center;
   background: transparent;
   user-select: none;
   position: relative;
@@ -449,6 +449,7 @@ onBeforeUnmount(() => {
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  padding: 2px 0;
 }
 
 .document-tabs__scroll::-webkit-scrollbar {
@@ -457,29 +458,27 @@ onBeforeUnmount(() => {
 
 .document-tabs__list {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   height: 100%;
   padding: 0;
-  gap: 0;
+  gap: 6px;
 }
 
 .document-tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 200px;
-  min-width: 80px;
-  height: 100%;
-  padding: 0 8px 0 12px;
+  max-width: 210px;
+  min-width: 84px;
+  height: 32px;
+  padding: 0 8px 0 11px;
   font-size: 13px;
   color: var(--color-text-muted);
   background: transparent;
-  border-top: none;
-  border-bottom: none;
-  border-left: 1px solid transparent;
-  border-right: 1px solid transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
   cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
   position: relative;
 }
 
@@ -489,27 +488,27 @@ onBeforeUnmount(() => {
 }
 
 .document-tab--active {
-  background: var(--color-bg-base);
+  background: var(--color-bg-elevated);
   color: var(--color-text-primary);
-  font-weight: 500;
-  border-left-color: var(--color-border);
-  border-right-color: var(--color-border);
+  font-weight: var(--font-weight-semibold);
+  border-color: var(--color-border-specular);
+  box-shadow: var(--shadow-pill);
   z-index: 2;
 }
 
 .document-tab:first-child.document-tab--active {
-  border-left-color: transparent;
+  border-left-color: var(--color-border-specular);
 }
 
 .document-tab--pinned {
   max-width: 140px;
   padding-left: 10px;
   padding-right: 10px;
-  background: var(--color-bg-muted);
+  background: var(--color-bg-tray);
 }
 
 .document-tab--pinned.document-tab--active {
-  background: var(--color-bg-base);
+  background: var(--color-bg-elevated);
 }
 
 .document-tab--dragging {

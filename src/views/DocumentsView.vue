@@ -758,6 +758,7 @@ onBeforeUnmount(() => {
           </button>
         </header>
 
+        <div class="documents-sidebar__tray">
         <label class="documents-sidebar__search">
           <span class="sr-only">{{ t('documents.searchLabel') }}</span>
           <Search aria-hidden="true" />
@@ -856,6 +857,7 @@ onBeforeUnmount(() => {
             <Inbox aria-hidden="true" />{{ t('documents.archived') }}
           </button>
         </footer>
+        </div>
       </aside>
 
       <main class="documents-content">
@@ -960,35 +962,57 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.documents-view { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
-.documents-view__workspace { display: flex; min-height: 0; flex: 1; }
+.documents-view { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; background: var(--color-bg-base); }
+.documents-view__workspace { display: flex; min-height: 0; flex: 1; gap: 14px; padding: 0 18px 18px 14px; }
 .documents-sidebar {
   display: flex;
-  width: 280px;
+  width: 268px;
   min-width: 240px;
   flex: none;
   flex-direction: column;
-  border-right: 1px solid var(--color-border);
-  background: var(--color-bg-subtle);
+  border-right: none;
+  background: transparent;
 }
-.documents-sidebar > header { display: flex; min-height: 68px; align-items: center; justify-content: space-between; padding: 10px 12px; }
-.documents-sidebar > header > div { min-width: 0; flex: 1; }
-.documents-sidebar__project { display: block; overflow: hidden; color: var(--color-text-muted); font-size: var(--font-size-xs); text-overflow: ellipsis; white-space: nowrap; }
-.documents-sidebar h1 { margin: 2px 0 0; font-size: 16px; font-weight: var(--font-weight-semibold); }
-.documents-sidebar__new { display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); }
-.documents-sidebar__new:hover { background: var(--color-bg-hover); }
-.documents-sidebar__new { gap: 4px; color: var(--color-text-secondary); text-decoration: none; font-size: var(--font-size-xs); padding: 6px; }
-.documents-sidebar__new svg { width: 16px; height: 16px; }
+.documents-sidebar > header {
+  display: flex;
+  min-height: 50px;
+  height: 50px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 4px 6px 4px;
+}
+.documents-sidebar > header > div { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 6px; }
+.documents-sidebar__project { display: inline-block; overflow: hidden; color: var(--color-text-muted); font-size: var(--font-size-caption); text-overflow: ellipsis; white-space: nowrap; }
+.documents-sidebar h1 { margin: 0; font-size: 14px; font-weight: var(--font-weight-semibold); color: var(--color-text-primary); }
+.documents-sidebar__tray {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  margin-top: 6px;
+  flex-direction: column;
+  padding-top: 12px;
+  background: var(--color-bg-tray);
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-tray);
+  overflow: hidden;
+}
+.documents-sidebar__new { display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); gap: 4px; color: var(--color-text-secondary); text-decoration: none; font-size: var(--font-size-xs); padding: 5px 7px; transition: background var(--transition-fast), color var(--transition-fast); }
+.documents-sidebar__new:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.documents-sidebar__new svg { width: 15px; height: 15px; }
 .documents-sidebar__search {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  margin: 0 12px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-base);
+  margin: 0 10px 8px;
+  min-height: 34px;
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-hover);
+  box-shadow: var(--shadow-subtle);
+  transition: background var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
-.documents-sidebar__search:focus-within { border-color: var(--color-focus-ring); box-shadow: 0 0 0 2px var(--color-accent-muted); }
+.documents-sidebar__search:focus-within { background: var(--color-bg-elevated); border-color: var(--color-border); box-shadow: var(--shadow-pill); }
 .documents-sidebar__search > svg,
 .documents-sidebar__search button svg { width: 14px; height: 14px; }
 .documents-sidebar__search > svg { margin-left: 8px; color: var(--color-text-muted); }
@@ -1022,37 +1046,29 @@ onBeforeUnmount(() => {
 .documents-sidebar__empty button { border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-base); }
 .documents-sidebar__empty > svg { width: 24px; height: 24px; }
 .documents-sidebar__empty p { margin: 0; }
-.documents-sidebar footer { padding: 8px; border-top: 1px solid var(--color-border-subtle); }
-.documents-sidebar footer button { display: flex; width: 100%; align-items: center; justify-content: flex-start; gap: 8px; border-radius: var(--radius-sm); color: var(--color-text-secondary); }
+.documents-sidebar footer { padding: 8px 10px 10px; border-top: 1px solid var(--color-border-subtle); }
+.documents-sidebar footer button { display: flex; width: 100%; align-items: center; justify-content: flex-start; gap: 8px; padding: 6px 10px; border: 1px solid transparent; border-radius: 10px; color: var(--color-text-secondary); transition: background var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast); }
 .documents-sidebar footer button:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.documents-sidebar footer button.active { background: var(--color-bg-active); color: var(--color-accent-text); }
+.documents-sidebar footer button.active { background: var(--color-bg-elevated); border-color: var(--color-border-specular); box-shadow: var(--shadow-pill); color: var(--color-text-primary); font-weight: var(--font-weight-semibold); }
 .documents-sidebar footer svg { width: 14px; height: 14px; }
 .documents-content { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
 .documents-content__header {
   position: relative;
   z-index: 10;
   display: flex;
-  height: 40px;
-  min-height: 40px;
+  height: 50px;
+  min-height: 50px;
   width: 100%;
   flex: none;
-  align-items: stretch;
+  align-items: center;
   justify-content: space-between;
-  background: var(--color-bg-subtle);
+  padding: 8px 0 4px;
+  background: transparent;
 }
-/* 顶栏底边线用伪元素垫底，让激活态标签页直接覆盖底线与正文画布无缝连通。 */
 .documents-content__header::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 0;
-  height: 1px;
-  background: var(--color-border);
-  pointer-events: none;
+  display: none;
 }
-.documents-content__header--article { background: var(--color-bg-base); }
+.documents-content__header--article { background: transparent; }
 .documents-content__header--article::after { display: none; }
 .documents-content__header-spacer { flex: 1; min-width: 0; }
 .documents-content__header-actions {
@@ -1061,13 +1077,25 @@ onBeforeUnmount(() => {
   display: flex;
   flex: none;
   align-items: center;
-  padding: 0 12px 0 8px;
+  padding: 0 4px 0 8px;
 }
 .documents-content__header-actions:empty { display: none; }
 @media print {
   .documents-content__header { display: none !important; }
 }
-.documents-content__body { display: flex; min-width: 0; min-height: 0; flex: 1; position: relative; overflow: hidden; }
+.documents-content__body {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  margin-top: 6px;
+  position: relative;
+  overflow: hidden;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-tray);
+  box-shadow: var(--shadow-card);
+}
 .documents-content__state { display: flex; min-height: 240px; flex: 1; align-items: center; justify-content: center; gap: 8px; color: var(--color-text-muted); }
 .documents-content__state svg { width: 18px; height: 18px; }
 .documents-content__open { display: inline-flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--radius-sm); color: var(--color-accent-text); text-decoration: none; font-weight: var(--font-weight-medium); }

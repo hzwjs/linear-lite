@@ -21,33 +21,28 @@ export function getInitials(name: string): string {
   return trimmed.slice(0, 2).toUpperCase()
 }
 
-/**
- * 15 组固定头像配色：OKLCH 色相每 24° 一档均匀分布（15° 起），
- * 背景统一 L=0.92 / C≈0.055，文字统一 L=0.44 / C≈0.13（超出 sRGB 时降低纯度），
- * 保证各色明度一致、色相不扎堆，文字对比度均 ≥ 5.8:1。
- */
-export const AVATAR_PALETTE_15 = Object.freeze([
-  { background: '#ffdadc', color: '#8c2b3b' }, // 15° 玫红
-  { background: '#fedcd1', color: '#8b310f' }, // 39° 珊瑚
-  { background: '#ffdec1', color: '#784401' }, // 63° 橙
-  { background: '#f4e3bc', color: '#684e00' }, // 87° 琥珀
-  { background: '#e6e9bf', color: '#555701' }, // 111° 橄榄
-  { background: '#d5edc9', color: '#306101' }, // 135° 草绿
-  { background: '#c6f0d7', color: '#03633e' }, // 159° 翠绿
-  { background: '#bdf1e8', color: '#016057' }, // 183° 青绿
-  { background: '#baf0f7', color: '#055e67' }, // 207° 青
-  { background: '#c6ebff', color: '#025a7a' }, // 231° 天蓝
-  { background: '#d4e6ff', color: '#135298' }, // 255° 蓝
-  { background: '#dee3ff', color: '#454798' }, // 279° 靛
-  { background: '#ebdeff', color: '#623c8c' }, // 303° 紫
-  { background: '#f9d8f8', color: '#763377' }, // 327° 品红
-  { background: '#ffd8e8', color: '#842d5b' } // 351° 粉
-])
+export interface AvatarToneSpec {
+  id: number
+  light: { background: string; color: string }
+  dark: { background: string; color: string }
+  style: { background: string; color: string }
+}
 
-/** 保留背景色表供现有展示与测试使用。 */
-export const AVATAR_BACKGROUND_PALETTE_15: readonly string[] = Object.freeze(
-  AVATAR_PALETTE_15.map(({ background }) => background)
-)
+/**
+ * 8 组 Nordic Frost 冰雾矿物低饱和头像色阶（深浅双模式通过 CSS 变量自动切换）：
+ * 浅色采用近冰白低纯度雾底 + 深矿岩字（对比度 ≥ 6.5:1）；
+ * 深色采用深海磨砂底 + 柔亮矿岩字（对比度 ≥ 6.5:1），消除高饱和彩点割裂感。
+ */
+export const AVATAR_TONES: readonly AvatarToneSpec[] = Object.freeze([
+  { id: 0, light: { background: '#eaf2fb', color: '#2b4566' }, dark: { background: '#1b293b', color: '#a8c7e8' }, style: { background: 'var(--avatar-tone-0-bg)', color: 'var(--avatar-tone-0-fg)' } },
+  { id: 1, light: { background: '#e7f3f2', color: '#264e4d' }, dark: { background: '#182b2d', color: '#9ad0cd' }, style: { background: 'var(--avatar-tone-1-bg)', color: 'var(--avatar-tone-1-fg)' } },
+  { id: 2, light: { background: '#eceff9', color: '#37416b' }, dark: { background: '#1f253a', color: '#b4c0eb' }, style: { background: 'var(--avatar-tone-2-bg)', color: 'var(--avatar-tone-2-fg)' } },
+  { id: 3, light: { background: '#edf2f7', color: '#334155' }, dark: { background: '#1f2937', color: '#cbd5e1' }, style: { background: 'var(--avatar-tone-3-bg)', color: 'var(--avatar-tone-3-fg)' } },
+  { id: 4, light: { background: '#ebf3ee', color: '#2f503e' }, dark: { background: '#1a2b24', color: '#a3cfb6' }, style: { background: 'var(--avatar-tone-4-bg)', color: 'var(--avatar-tone-4-fg)' } },
+  { id: 5, light: { background: '#f1eef7', color: '#4d3d66' }, dark: { background: '#262136', color: '#c6b6e3' }, style: { background: 'var(--avatar-tone-5-bg)', color: 'var(--avatar-tone-5-fg)' } },
+  { id: 6, light: { background: '#f4f1ea', color: '#574b38' }, dark: { background: '#2a261f', color: '#d9ccb6' }, style: { background: 'var(--avatar-tone-6-bg)', color: 'var(--avatar-tone-6-fg)' } },
+  { id: 7, light: { background: '#f5eef0', color: '#663d48' }, dark: { background: '#2d2126', color: '#deb8c2' }, style: { background: 'var(--avatar-tone-7-bg)', color: 'var(--avatar-tone-7-fg)' } }
+])
 
 /** 空用户名（归一化后）固定使用槽位 0，保证稳定兜底 */
 const EMPTY_USERNAME_PALETTE_INDEX = 0
@@ -72,23 +67,22 @@ export function normalizeUsernameForAvatar(username: string): string {
 
 /**
  * 按 **username** 生成稳定 fallback 头像背景与前景色（主入口）。
- * 同一用户名跨页面、跨会话颜色一致；改名后颜色可能变化（本期接受）。
+ * 返回 CSS 变量引用，确保深浅双模式切换时实时适配。
  */
 export function getAvatarColorByUsername(username: string): { background: string; color: string } {
   const key = normalizeUsernameForAvatar(username)
   if (!key) {
-    return AVATAR_PALETTE_15[EMPTY_USERNAME_PALETTE_INDEX] ?? AVATAR_PALETTE_15[0]!
+    return AVATAR_TONES[EMPTY_USERNAME_PALETTE_INDEX]!.style
   }
-  const idx = fnv1a32(key) % AVATAR_BACKGROUND_PALETTE_15.length
-  return AVATAR_PALETTE_15[idx] ?? AVATAR_PALETTE_15[0]!
+  const idx = fnv1a32(key) % AVATAR_TONES.length
+  return AVATAR_TONES[idx]!.style
 }
 
 /**
- * 按 userId 的过渡兼容入口（与 username 映射独立，避免与数字用户名撞哈希）。
- * 新代码请优先使用 `getAvatarColorByUsername`。
+ * 按 userId 的映射入口（与 username 映射独立）。
  */
 export function getAvatarColor(userId: number): { background: string; color: string } {
   const id = Number.isFinite(userId) ? Math.max(0, Math.floor(userId)) : 0
-  const idx = fnv1a32(`\0legacy-uid:${id}`) % AVATAR_BACKGROUND_PALETTE_15.length
-  return AVATAR_PALETTE_15[idx] ?? AVATAR_PALETTE_15[0]!
+  const idx = fnv1a32(`\0legacy-uid:${id}`) % AVATAR_TONES.length
+  return AVATAR_TONES[idx]!.style
 }

@@ -169,38 +169,40 @@ const handleTransition = (e: Event) => {
       aria-label="Move to next status"
       @click="handleTransition"
     >
-      <span class="icon">➜</span>
+      <ArrowRight :size="14" aria-hidden="true" />
     </button>
   </div>
 </template>
 
 <style scoped>
-/* 看板卡片：头部放优先级/编号/负责人，正文标题，底部日期与标签；各行独立，避免元素挤压重叠 */
+/* 看板卡片：纯白浮起触感面 + 柔扩散阴影 + 编号胶囊 */
 .task-card {
   position: relative;
-  background: var(--color-bg-base);
-  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-specular);
   border-radius: var(--radius-lg);
-  padding: 10px 12px;
+  padding: 12px 14px;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  box-shadow: var(--shadow-card);
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast), border-color var(--transition-fast);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 .task-card:hover {
-  border-color: var(--color-border-strong);
-  box-shadow: 0 2px 8px rgba(16, 24, 40, 0.08);
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-popover);
+  transform: translateY(-1px);
 }
-.task-card.selected {
-  background: var(--color-accent-muted);
-  border-color: var(--color-accent-muted-border);
-  box-shadow: 0 0 0 1px var(--color-accent-muted-border);
-}
+.task-card.selected,
 .task-card--opening {
+  background: var(--color-bg-elevated);
   border-color: var(--color-accent-muted-border);
+  box-shadow: inset 3px 0 0 var(--color-accent), var(--shadow-card);
+}
+.task-card:is(.selected, .task-card--opening) :is(.card-meta, .taskId, .card-progress-pct, .card-status) {
+  color: var(--color-text-secondary);
 }
 .task-card--terminal .card-title {
   color: var(--color-text-secondary);
@@ -228,8 +230,13 @@ const handleTransition = (e: Event) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--color-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-base);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-mono);
+  font-weight: var(--font-weight-medium);
 }
 .priority {
   display: inline-flex;
@@ -244,34 +251,54 @@ const handleTransition = (e: Event) => {
 
 .avatar {
   margin-left: auto;
-  width: 20px;
-  height: 20px;
-  min-width: 20px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
   border-radius: 50%;
+  border: 1px solid var(--color-avatar-border);
+  box-shadow: var(--shadow-subtle);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--color-bg-muted);
-  font-size: 9px;
+  background: var(--color-avatar-bg);
+  color: var(--color-avatar-text);
+  font-size: 10px;
   font-weight: var(--font-weight-medium);
+  letter-spacing: -0.02em;
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
   flex-shrink: 0;
 }
 .avatar.placeholder {
-  background: transparent;
+  background: var(--color-bg-hover);
+  border: 1px dashed var(--color-border-strong);
+  box-shadow: none;
   color: var(--color-text-muted);
 }
-.avatar.placeholder :deep(svg) { width: 18px; height: 18px; }
+.avatar.placeholder :deep(svg) { width: 13px; height: 13px; }
 
+.card-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.card-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-height: calc(var(--font-size-body) * 1.45);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
 .card-title {
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-medium);
   line-height: 1.45;
   letter-spacing: var(--letter-spacing);
   color: var(--color-text-primary);
-  word-break: break-word;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -288,14 +315,14 @@ const handleTransition = (e: Event) => {
   min-width: 0;
   height: 4px;
   border-radius: 999px;
-  background: var(--color-bg-muted);
+  background: var(--color-bg-tray);
   overflow: hidden;
 }
 .card-progress-fill {
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: var(--color-status-in-progress);
+  background: var(--color-accent);
   transition: width var(--transition-fast);
 }
 .card-progress-pct {

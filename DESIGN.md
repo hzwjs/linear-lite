@@ -1,82 +1,88 @@
 ---
-version: 3.0
-name: Linear Lite Calibrated (Sage V3)
+version: 4.0
+name: Linear Lite Nordic Frost (V2 Mist)
 themeMode: light-primary-with-dark-switch
-description: "Calibrated V3 dual-theme workspace. Fixes WCAG AA contrast (#468344 primary button with >4.5:1 white text; split fill vs ink status tokens), removes green sidebar active tint in favor of neutral #EAECEB / rgba(255,255,255,0.08) to eliminate semantic clash with Done green, replaces pastel rainbow tag backgrounds with clean white/transparent bordered pills + a 6px semantic dot, and aligns Light (#F9FAF9) and Dark (#101211) surface color temperature."
+description: "Nordic Frost / Tactile Mist dual-theme workspace. Replaces warm white + sage green with a 4-layer cool ice-mist surface system (#FAFCFE rail -> #EBF1F6 backdrop -> #DFE9F2 22px trays -> #FFFFFF elevated cards), deep obsidian-navy (#14182B) as the sole high-contrast focal anchor, concentric radii (6/8/12/16/22px), and a cool deep obsidian-mist dark mode."
 
 colors:
-  # Light Mode (Primary Default — WCAG AA + Neutral Restraint)
-  primary: "#468344"
+  # Light Mode (Primary Default — Nordic Frost / Tactile Mist)
+  primary: "#14182B"
   on-primary: "#FFFFFF"
-  primary-hover: "#386B36"
-  primary-subtle: "#EDF5EC"
-  primary-border: "#C8DEC6"
+  primary-hover: "#232946"
+  primary-subtle: "rgba(20, 24, 43, 0.07)"
+  primary-border: "rgba(20, 24, 43, 0.16)"
 
-  canvas: "#FFFFFF"
-  surface-sidebar: "#F9FAF9"
-  surface-subtle: "#F3F5F4"
-  surface-hover: "#ECEFEE"
-  surface-active: "#EAECEB"
+  surface-rail: "#FAFCFE"
+  canvas: "#EBF1F6"
+  surface-tray: "#DFE9F2"
+  surface-subtle: "#DFE9F2"
+  surface-chip: "#D5E0EB"
+  surface-hover: "rgba(255, 255, 255, 0.58)"
+  surface-active: "#E4EBF2"
   surface-elevated: "#FFFFFF"
 
-  ink-primary: "#111827"
-  ink-secondary: "#4B5563"
-  ink-muted: "#6B7280"
-  ink-faint: "#9CA3AF"
+  ink-primary: "#14182B"
+  ink-secondary: "#475569"
+  ink-muted: "#64748B"
+  ink-faint: "#94A3B8"
 
-  border-subtle: "#ECEFED"
-  border-default: "#E3E7E4"
-  border-strong: "#CFD5D1"
+  border-subtle: "rgba(15, 23, 42, 0.06)"
+  border-default: "#D0DCE8"
+  border-strong: "#B8C8D9"
+  border-specular: "rgba(255, 255, 255, 0.88)"
 
-  # Split Fill (icons/bars) vs Ink (text) for WCAG AA compliance
-  status-todo: "#6B7280"
+  # Semantic Status (Restrained fine-stroke fill vs WCAG AA ink)
+  status-todo: "#64748B"
   status-in-progress-fill: "#3B82F6"
   status-in-progress-ink: "#1D4ED8"
   status-in-progress-bg: "#EEF6FF"
-  status-in-review-fill: "#F59E2B"
+  status-in-review-fill: "#D97706"
   status-in-review-ink: "#B45309"
   status-in-review-bg: "#FFF9EB"
-  status-done-fill: "#22C55E"
+  status-done-fill: "#16A34A"
   status-done-ink: "#15803D"
-  status-done-bg: "#E6FFF1"
+  status-done-bg: "#ECFDF3"
   semantic-danger: "#DC2626"
   semantic-danger-bg: "#FEF2F2"
 
-  # Dark Mode (Warm-Neutral Ink #101211 + Optical Step-Up)
-  dark-primary: "#86B97D"
-  dark-on-primary: "#122613"
-  dark-primary-hover: "#A8CBA0"
-  dark-primary-subtle: "rgba(134, 185, 125, 0.14)"
-  dark-primary-border: "rgba(134, 185, 125, 0.28)"
-  dark-canvas: "#101211"
-  dark-surface-sidebar: "#151816"
-  dark-surface-subtle: "#1A1E1C"
-  dark-surface-hover: "rgba(255, 255, 255, 0.05)"
-  dark-surface-active: "rgba(255, 255, 255, 0.08)"
-  dark-surface-elevated: "#181C1A"
-  dark-ink-primary: "#F2F4F3"
-  dark-ink-secondary: "#A3ACA6"
-  dark-ink-muted: "#727B75"
-  dark-border-subtle: "rgba(255, 255, 255, 0.06)"
-  dark-border-default: "rgba(255, 255, 255, 0.09)"
-  dark-border-strong: "rgba(255, 255, 255, 0.16)"
+  # Dark Mode (Cool Obsidian Mist)
+  dark-primary: "#E8EFF7"
+  dark-on-primary: "#0F1420"
+  dark-primary-hover: "#FFFFFF"
+  dark-primary-subtle: "rgba(232, 239, 247, 0.12)"
+  dark-primary-border: "rgba(232, 239, 247, 0.24)"
+  dark-surface-rail: "#0F141D"
+  dark-canvas: "#0B0F17"
+  dark-surface-tray: "#121824"
+  dark-surface-subtle: "#121824"
+  dark-surface-chip: "rgba(226, 236, 248, 0.12)"
+  dark-surface-hover: "rgba(226, 236, 248, 0.06)"
+  dark-surface-active: "rgba(226, 236, 248, 0.11)"
+  dark-surface-elevated: "#192231"
+  dark-ink-primary: "#EDF2F8"
+  dark-ink-secondary: "#9BA8BC"
+  dark-ink-muted: "#6E7D93"
+  dark-border-subtle: "rgba(226, 236, 248, 0.07)"
+  dark-border-default: "rgba(226, 236, 248, 0.12)"
+  dark-border-strong: "rgba(226, 236, 248, 0.20)"
+  dark-border-specular: "rgba(226, 236, 248, 0.10)"
   dark-status-in-progress-fill: "#60A5FA"
   dark-status-in-progress-ink: "#93C5FD"
   dark-status-in-progress-bg: "rgba(96, 165, 250, 0.14)"
-  dark-status-in-review-fill: "#FFC464"
-  dark-status-in-review-ink: "#FFD28A"
-  dark-status-in-review-bg: "rgba(255, 196, 100, 0.14)"
-  dark-status-done-fill: "#4DE880"
-  dark-status-done-ink: "#B6F7D4"
-  dark-status-done-bg: "rgba(77, 232, 128, 0.14)"
+  dark-status-in-review-fill: "#FBBF24"
+  dark-status-in-review-ink: "#FDE68A"
+  dark-status-in-review-bg: "rgba(251, 191, 36, 0.14)"
+  dark-status-done-fill: "#4ADE80"
+  dark-status-done-ink: "#BBF7D0"
+  dark-status-done-bg: "rgba(74, 222, 128, 0.14)"
   dark-semantic-danger: "#F87171"
   dark-semantic-danger-bg: "rgba(248, 113, 113, 0.14)"
 ---
 
-# Linear Lite 设计系统规范（V3 · 校准定稿版）
+# Linear Lite 设计系统规范（V2 · 冰雾极简版）
 
-1. **中性克制导航**：侧边栏激活项采用纯粹中性灰（浅色 `#EAECEB` / 深色 `rgba(255,255,255,0.08)`），绝不涂绿底，避免与「已完成」语义混淆。
-2. **标签去彩底**：所有标签采用白/透底 + `1px` 细边框 + `6px` 语义色圆点 + 中性次级文字，消除右侧彩虹噪音。
-3. **对比度合规与双阶拆分**：浅色主按钮 `#468344` + `#FFFFFF`（>4.5:1），深色主按钮 `#86B97D` + `#122613`（6.67:1）；状态图形色（fill）与文字色（ink）独立定义。
-4. **单层 48px 顶栏**：左侧为项目上下文 + 范围分段器 + `1px` 竖分割线 + 高频主按钮 `+ 新建任务`；右侧仅保留筛选、显示与视图分段器，不在右上角重复用户头像。
-5. **昼夜色温统一**：浅色 `#FFFFFF` / `#F9FAF9` 与深色 `#101211` / `#151816` 保持自然一致的微暖中性色温过渡。
+1. **四层冷雾表面体系**：`#FAFCFE` 纯白图标轨 → `#EBF1F6` 冷雾底板 → `#DFE9F2` 大圆角功能托盘（`22px`）→ `#FFFFFF` 浮起触感卡片（`1px` 高光白边 + 柔弥散阴影），以表面层次与留白替代生硬 `1px` 网格线。
+2. **单一深墨锚点**：全站以 `#14182B`（深色模式 `#E8EFF7`）作为唯一高对比主锚点，仅用于品牌标、主操作按钮、选中日期与强聚焦态；收敛移除多主题色切换，保留 `Light / Dark / System` 三态外观。
+3. **同心圆角层级**：严格按 `6px / 8px / 12px / 16px / 22px` 五档同心圆角构建容器与胶囊关系。
+4. **任务编号胶囊与克制语义**：编号与状态图标收拢为纯白微浮胶囊 `[状态圆环 + KEY]`；标签坚持白/透底 + `1px` 细边 + `6px` 语义圆点。
+5. **轻量化透明顶栏**：`44px–48px` 透明顶栏直接铺于冷雾底板之上，无硬底边框，保持主内容区视觉主导地位。

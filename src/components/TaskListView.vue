@@ -1120,11 +1120,11 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   overflow: auto;
 }
 
-/* 分组：轻底 + 稍重边框 + 字重，让标题更易辨认 */
+/* 分组容器：无硬底边框，靠留白与柔灰计数胶囊建立呼吸感 */
 .group {
-  margin: 0 12px;
+  margin: 8px 14px 4px;
   background: transparent;
-  border-bottom: 1px solid var(--list-row-border);
+  border-bottom: none;
 }
 .group:last-child {
   border-bottom: none;
@@ -1136,18 +1136,15 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 8px 0 4px;
+  margin: 6px 0 4px;
   padding: 0 10px;
-  min-height: 38px;
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 8px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
-  transition: background var(--transition-fast), border-color var(--transition-fast);
+  min-height: 36px;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-tray);
+  transition: background var(--transition-fast);
 }
 .group-header:hover {
-  background: var(--color-bg-muted);
-  border-color: var(--color-border);
+  background: var(--color-bg-hover);
 }
 .tree-chevron-glyph {
   font-size: 15px;
@@ -1184,8 +1181,18 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   flex: 0 0 auto;
 }
 .group-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-chip);
   font-size: var(--font-size-xs);
-  color: var(--color-text-muted);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
   margin-left: 4px;
 }
 .group-create {
@@ -1264,22 +1271,27 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   gap: 8px;
   min-height: var(--task-row-height);
   height: var(--task-row-height);
-  padding: 0 16px 0 var(--task-row-pad-left);
+  margin: 2px 0;
+  padding: 0 14px 0 var(--task-row-pad-left);
   cursor: pointer;
-  border-bottom: 1px solid var(--list-row-border);
-  transition: background-color var(--transition-fast), box-shadow var(--transition-fast);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  transition: background var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
   outline: none;
 }
 .task-row:last-child {
   border-bottom: none;
 }
 .task-row:hover {
-  background: var(--color-bg-hover);
+  background: var(--surface-stripe-hover);
+  border-color: var(--color-border-specular);
+  box-shadow: var(--shadow-subtle);
 }
 .task-row.selected,
 .task-row--opening {
-  background: var(--color-bg-active);
-  box-shadow: inset 2px 0 0 var(--color-accent);
+  background: var(--color-bg-elevated);
+  border-color: var(--color-border-specular);
+  box-shadow: inset 3px 0 0 var(--color-accent), var(--shadow-pill);
 }
 .task-row-opening-spinner {
   flex: 0 0 auto;
@@ -1330,17 +1342,20 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
 .icon-circle {
   color: var(--color-text-secondary);
 }
-.priority-icon {
-  color: var(--color-text-muted);
-}
 .task-row-key {
-  display: flex;
-  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
   min-width: 0;
-  color: var(--color-text-secondary);
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-specular);
+  box-shadow: var(--shadow-pill);
+  color: var(--color-text-primary);
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-medium);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-family-mono);
   letter-spacing: 0;
   white-space: nowrap;
 }

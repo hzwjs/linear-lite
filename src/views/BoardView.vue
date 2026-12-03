@@ -837,9 +837,9 @@ function onClickOutsideDisplay(event: MouseEvent) {
 .board-view--inline-editor {
   overflow: visible;
 }
-/* 顶部工具栏：所有视图保持与列表态一致的单行布局。 */
+/* 顶部工具栏：透明铺于冰雾底板之上，无硬底边框 */
 .board-toolbar {
-  --board-toolbar-control-height: 30px;
+  --board-toolbar-control-height: 32px;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
@@ -848,16 +848,16 @@ function onClickOutsideDisplay(event: MouseEvent) {
   align-items: center;
   gap: 8px 12px;
   min-height: 72px;
-  padding: 6px 12px;
-  background: var(--color-bg-subtle);
-  border-bottom: 1px solid var(--color-border-subtle);
+  padding: 8px 16px 6px;
+  background: transparent;
+  border-bottom: none;
 }
 .board-toolbar--single-row {
   grid-template-columns: auto auto minmax(12px, 1fr) auto auto;
   grid-template-areas: "scope actions spacer options view";
   gap: 8px;
   min-height: 48px;
-  padding: 8px 16px;
+  padding: 10px 18px 6px;
   background: transparent;
 }
 .toolbar-actions {
@@ -897,12 +897,13 @@ function onClickOutsideDisplay(event: MouseEvent) {
   gap: 6px;
   background: var(--color-accent);
   color: var(--color-text-on-accent);
-  padding: 4px 10px;
+  padding: 5px 14px;
   min-height: var(--board-toolbar-control-height);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
-  transition: background var(--transition-fast);
+  box-shadow: var(--shadow-subtle);
+  transition: background var(--transition-fast), transform var(--transition-fast);
 }
 .btn-create:active {
   transform: scale(0.97);
@@ -911,33 +912,33 @@ function onClickOutsideDisplay(event: MouseEvent) {
   background: var(--color-accent-hover);
 }
 .scope-tabs {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
   gap: 2px;
-  border: none;
-  border-radius: 8px;
-  overflow: hidden;
-  background: transparent;
+  padding: 3px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-tray);
 }
 .scope-tab {
-  padding: 5px 12px;
-  min-height: var(--board-toolbar-control-height);
+  padding: 3px 11px;
+  min-height: calc(var(--board-toolbar-control-height) - 6px);
   font-size: var(--font-size-caption);
   color: var(--color-text-muted);
   background: transparent;
-  border: none;
+  border: 1px solid transparent;
   cursor: pointer;
-  border-radius: 6px;
-  transition: background var(--transition-fast), color var(--transition-fast), transform 160ms ease-out;
+  border-radius: var(--radius-sm);
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 .scope-tab:hover {
-  color: var(--color-text-secondary);
-  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 .scope-tab.active {
   color: var(--color-text-primary);
-  background: var(--color-bg-base);
-  border-color: var(--color-border);
-  box-shadow: var(--shadow-subtle);
+  background: var(--color-bg-elevated);
+  border-color: var(--color-border-specular);
+  box-shadow: var(--shadow-pill);
   font-weight: var(--font-weight-medium);
 }
 .scope-tab:focus-visible,
@@ -958,7 +959,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: none;
 }
 .status-filter-row :deep(.status-navigation) {
   min-width: 0;
@@ -1167,12 +1168,12 @@ function onClickOutsideDisplay(event: MouseEvent) {
   position: absolute;
   top: 100%;
   left: 0;
-  margin-top: 4px;
+  margin-top: 6px;
   min-width: 200px;
   padding: 10px 12px;
-  background: var(--color-bg-base);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-popover);
   z-index: 50;
 }
@@ -1411,32 +1412,33 @@ function onClickOutsideDisplay(event: MouseEvent) {
 }
 
 .view-toggle {
-  display: flex;
-  border: 1px solid var(--color-border);
-  border-radius: 7px;
-  overflow: hidden;
-  background: var(--color-bg-base);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-tray);
 }
 .toggle-btn {
-  padding: var(--control-padding-y) 10px;
-  min-height: calc(var(--board-toolbar-control-height) - 2px);
+  padding: 3px 11px;
+  min-height: calc(var(--board-toolbar-control-height) - 6px);
   font-size: var(--font-size-caption);
   background: transparent;
-  color: var(--color-text-secondary);
-  border: none;
+  color: var(--color-text-muted);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 .toggle-btn:hover {
   color: var(--color-text-primary);
-  background: var(--color-bg-hover);
 }
 .toggle-btn.active {
-  background: var(--color-bg-base);
+  background: var(--color-bg-elevated);
   color: var(--color-text-primary);
-  border-color: var(--color-border);
-  box-shadow: var(--shadow-subtle);
+  border-color: var(--color-border-specular);
+  box-shadow: var(--shadow-pill);
   font-weight: var(--font-weight-medium);
 }
 .list-wrap {

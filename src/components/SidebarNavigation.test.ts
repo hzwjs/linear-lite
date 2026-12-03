@@ -74,7 +74,7 @@ describe('SidebarNavigation', () => {
     app.mount(host)
     await nextTick()
 
-    const expand = host.querySelector('.sidebar-nav__icon-button') as HTMLButtonElement
+    const expand = host.querySelector('[data-testid="sidebar-toggle-mode"]') as HTMLButtonElement
     expect(host.querySelector('[data-testid="sidebar-rail-search"]')).toBeTruthy()
 
     expand.click()

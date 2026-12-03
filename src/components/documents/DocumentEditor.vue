@@ -7,6 +7,7 @@ import DocumentMinimap from './DocumentMinimap.vue'
 import { documentApi } from '../../services/api/documents'
 import type { DocumentSaveState, ProjectDocument, ProjectDocumentTreeNode } from '../../types/document'
 import { formatRelativeTime } from '../../utils/beijingTime'
+import { getAvatarColorByUsername, getInitials } from '../../utils/avatar'
 import { startDocumentPdfExport } from '../../utils/documentPdfExport'
 import { useDocumentCollaboration } from '../../composables/useDocumentCollaboration'
 import type { DocumentCollaborationSession } from '../../services/api/documentCollaboration'
@@ -531,8 +532,8 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
             <TriangleAlert aria-hidden="true" />{{ t('documents.localDraftSaveFailed') }}
           </span>
           <div class="document-editor__collaborators" :aria-label="t('documents.collaboration.people')">
-            <span v-for="person in collaborationState.collaborators.value" :key="person.id" :title="person.name" :style="{ '--collaborator-color': person.color }">
-              {{ person.name.slice(0, 1).toUpperCase() }}
+            <span v-for="person in collaborationState.collaborators.value" :key="person.id" :title="person.name" :style="getAvatarColorByUsername(person.name)">
+              {{ getInitials(person.name) }}
             </span>
           </div>
           <button
@@ -783,7 +784,7 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  background: var(--color-bg-base);
+  background: transparent;
 }
 
 .document-editor__toolbar {
@@ -846,7 +847,7 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 .document-editor__save-state--quiet:hover { opacity: 0.9; }
 .document-editor__save-state--alert { color: var(--color-danger); }
 .document-editor__collaborators { display: flex; align-items: center; padding-inline: 2px; }
-.document-editor__collaborators span { display: grid; width: 24px; height: 24px; margin-left: -5px; place-items: center; border: 2px solid var(--color-bg-subtle); border-radius: 50%; color: white; background: var(--collaborator-color, var(--color-accent)); font-size: 11px; }
+.document-editor__collaborators span { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-left: -4px; border: 1px solid var(--color-avatar-border); border-radius: 50%; box-shadow: var(--shadow-subtle); color: var(--color-avatar-text); background: var(--color-avatar-bg); font-size: 10px; font-weight: var(--font-weight-medium); letter-spacing: -0.02em; line-height: 1; }
 .document-editor__collaboration-loading { min-height: 120px; color: var(--color-text-secondary); }
 
 .document-editor__more { position: relative; }
@@ -854,7 +855,7 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 .document-editor__more-trigger:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .document-editor__more-trigger:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
 .document-editor__more-trigger svg { width: 16px; height: 16px; }
-.document-editor__more-menu { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; width: 152px; padding: 4px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-base); box-shadow: var(--shadow-popover); }
+.document-editor__more-menu { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; width: 156px; padding: 5px; border: 1px solid var(--color-border-specular); border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-popover); }
 .document-editor__more-menu button { display: flex; width: 100%; align-items: center; gap: 8px; padding: 7px 8px; border-radius: var(--radius-sm); color: var(--color-text-secondary); text-align: left; }
 .document-editor__more-menu button:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .document-editor__more-menu button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
@@ -896,6 +897,11 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
   margin: 0;
   padding: 40px var(--document-page-horizontal-inset) 120px;
   overflow-y: auto;
+}
+.document-editor__page :deep(a) {
+  color: var(--color-status-in-progress-ink);
+  text-decoration-color: color-mix(in srgb, currentColor 42%, transparent);
+  text-underline-offset: 3px;
 }
 
 .document-editor__title {

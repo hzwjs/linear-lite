@@ -350,9 +350,12 @@ function onDocumentKeydown(event: KeyboardEvent) {
   grid-template-columns: 24px minmax(0, 1fr) 28px;
   align-items: center;
   min-height: 34px;
+  margin: 1px 0;
   padding-left: calc(8px + var(--document-depth) * 16px);
-  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  border-radius: 10px;
   color: var(--color-text-secondary);
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .document-tree-row[draggable='true'] { cursor: grab; }
@@ -369,9 +372,11 @@ function onDocumentKeydown(event: KeyboardEvent) {
 }
 
 .document-tree-row--active {
-  background: var(--color-bg-active);
-  color: var(--color-accent-text);
-  font-weight: var(--font-weight-medium);
+  background: var(--color-bg-elevated);
+  border-color: var(--color-border-specular);
+  box-shadow: var(--shadow-pill);
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
 }
 
 .document-tree-row--drop-before::before,
@@ -452,13 +457,13 @@ function onDocumentKeydown(event: KeyboardEvent) {
 .document-tree-row__menu {
   position: absolute;
   z-index: 20;
-  top: 30px;
+  top: 32px;
   right: 0;
   width: 168px;
-  padding: 4px;
-  border: 1px solid var(--color-border);
+  padding: 5px;
+  border: 1px solid var(--color-border-specular);
   border-radius: var(--radius-md);
-  background: var(--color-bg-base);
+  background: var(--color-bg-elevated);
   box-shadow: var(--shadow-popover);
 }
 

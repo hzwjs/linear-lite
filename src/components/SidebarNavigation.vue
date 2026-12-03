@@ -29,7 +29,7 @@ import {
   ListTodo,
   Star
 } from 'lucide-vue-next'
-import { THEME_COLOR_PRESETS, useTheme } from '../composables/useTheme'
+import { useTheme } from '../composables/useTheme'
 
 export type SidebarMode = 'expanded' | 'compact'
 
@@ -67,7 +67,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const { themeMode, isDark, toggleTheme, setThemeMode, themeColor, setThemeColor } = useTheme()
+const { themeMode, isDark, toggleTheme, setThemeMode } = useTheme()
 const themeToggleLabel = computed(() => {
   if (themeMode.value === 'system') {
     return props.locale === 'zh-CN' ? '外观：跟随系统（点击切换）' : 'Theme: System (click to switch)'
@@ -344,6 +344,7 @@ onUnmounted(() => {
           class="sidebar-nav__icon-button"
           :title="mode === 'expanded' ? t('sidebar.compactSidebar') : t('sidebar.expandSidebar')"
           :aria-label="mode === 'expanded' ? t('sidebar.compactSidebar') : t('sidebar.expandSidebar')"
+          data-testid="sidebar-toggle-mode"
           @click="emit('set-mode', mode === 'expanded' ? 'compact' : 'expanded')"
         >
           <PanelLeftClose v-if="mode === 'expanded'" class="sidebar-nav__icon sidebar-nav__icon--sm" />
@@ -392,25 +393,6 @@ onUnmounted(() => {
             >
               {{ locale === 'zh-CN' ? '深色' : 'Dark' }}
             </button>
-          </div>
-        </div>
-        <div class="sidebar-nav__menu-row">
-          <span class="sidebar-nav__menu-label">{{ locale === 'zh-CN' ? '主题色' : 'Theme' }}</span>
-          <div class="sidebar-nav__theme-swatches" role="radiogroup" :aria-label="locale === 'zh-CN' ? '主题色' : 'Theme color'">
-            <button
-              v-for="preset in THEME_COLOR_PRESETS"
-              :key="preset.id"
-              type="button"
-              role="radio"
-              class="sidebar-nav__theme-swatch no-tight"
-              :class="{ 'sidebar-nav__theme-swatch--active': themeColor === preset.id }"
-              :aria-checked="themeColor === preset.id"
-              :title="locale === 'zh-CN' ? preset.labelZh : preset.labelEn"
-              :aria-label="locale === 'zh-CN' ? preset.labelZh : preset.labelEn"
-              :data-testid="`sidebar-theme-color-${preset.id}`"
-              :style="{ backgroundColor: isDark ? preset.swatchDark : preset.swatchLight }"
-              @click="setThemeColor(preset.id)"
-            />
           </div>
         </div>
         <div class="sidebar-nav__menu-row">
@@ -878,24 +860,29 @@ onUnmounted(() => {
   --sidebar-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   position: relative;
   z-index: 120;
-  width: 240px;
+  width: 260px;
   flex-shrink: 0;
+  padding: 0 0 18px 18px;
   display: flex;
   flex-direction: column;
-  background: var(--sidebar-bg);
-  border-right: 1px solid var(--sidebar-divider);
+  background: var(--color-bg-base);
+  border-right: none;
   transition: width 160ms var(--sidebar-ease-out);
 }
 
 .sidebar-nav--compact {
-  width: 48px;
+  width: 56px;
+  padding: 0;
+  background: var(--color-bg-rail);
+  border-right: 1px solid var(--sidebar-divider);
+  box-shadow: 1px 0 12px rgba(15, 23, 42, 0.03);
   overflow: visible;
 }
 
 .sidebar-nav__header {
   position: relative;
-  min-height: 48px;
-  padding: 0 10px;
+  min-height: 50px;
+  padding: 10px 2px 6px 2px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -904,7 +891,7 @@ onUnmounted(() => {
 
 .sidebar-nav--compact .sidebar-nav__header {
   min-height: auto;
-  padding: 8px 4px;
+  padding: 10px 4px 8px;
   flex-direction: column;
   justify-content: flex-start;
   gap: 6px;
@@ -936,17 +923,18 @@ onUnmounted(() => {
 }
 
 .sidebar-nav__avatar {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--color-text-on-accent);
   background: var(--sidebar-accent);
-  border-radius: 7px;
+  border-radius: 9px;
+  box-shadow: var(--shadow-subtle);
 }
 
 .sidebar-nav__identity:active {
@@ -994,8 +982,8 @@ onUnmounted(() => {
 }
 
 .sidebar-nav__icon-button {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -1003,8 +991,8 @@ onUnmounted(() => {
   flex-shrink: 0;
   color: var(--sidebar-muted);
   background: transparent;
-  border-radius: 6px;
-  transition: color var(--transition-fast), background var(--transition-fast), transform 120ms var(--sidebar-ease-out);
+  border-radius: 8px;
+  transition: color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast), transform 120ms var(--sidebar-ease-out);
 }
 
 .sidebar-nav__icon-button:active {
@@ -1014,24 +1002,24 @@ onUnmounted(() => {
 .sidebar-nav__icon-button--ghost {
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: 7px;
 }
 
 .sidebar-nav__menu {
   position: absolute;
-  left: 10px;
-  top: 44px;
-  width: 204px;
-  padding: 6px;
+  left: 4px;
+  top: 48px;
+  width: 212px;
+  padding: 8px;
   background: var(--sidebar-popover-bg);
-  border: 1px solid var(--sidebar-border);
-  border-radius: 8px;
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-popover);
   z-index: 100;
 }
 
 .sidebar-nav--compact .sidebar-nav__menu {
-  left: 46px;
+  left: 54px;
   top: 8px;
 }
 
@@ -1068,56 +1056,34 @@ onUnmounted(() => {
 .sidebar-nav__locale-switcher {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--color-bg-tray);
 }
 
 .sidebar-nav__locale-pill {
-  min-height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--sidebar-border);
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: var(--sidebar-popover-bg);
+  background: transparent;
   color: var(--sidebar-subtle-text);
   font-size: 11px;
   font-weight: 500;
-  transition: border-color var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
+  transition: border-color var(--transition-fast), background var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .sidebar-nav__locale-pill:hover {
   color: var(--sidebar-text);
-  border-color: var(--sidebar-accent-border);
 }
 
 .sidebar-nav__locale-pill--active {
   color: var(--sidebar-text);
-  background: var(--sidebar-item-active-bg);
-  border-color: var(--sidebar-border);
+  background: var(--color-bg-elevated);
+  border-color: var(--color-border-specular);
+  box-shadow: var(--shadow-subtle);
   font-weight: var(--font-weight-semibold);
-}
-
-.sidebar-nav__theme-swatches {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.sidebar-nav__theme-swatch {
-  width: 16px;
-  height: 16px;
-  min-width: 16px;
-  min-height: 16px;
-  padding: 0;
-  border-radius: var(--radius-full);
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
-}
-
-.sidebar-nav__theme-swatch:hover {
-  transform: scale(1.12);
-}
-
-.sidebar-nav__theme-swatch--active {
-  box-shadow: 0 0 0 2px var(--sidebar-popover-bg), 0 0 0 3.5px var(--color-text-primary);
 }
 
 .sidebar-nav__menu-item {
@@ -1138,11 +1104,15 @@ onUnmounted(() => {
 .sidebar-nav__content {
   flex: 1;
   min-height: 0;
+  margin-top: 6px;
   overflow-y: auto;
-  padding: 10px 8px 14px;
+  padding: 12px 10px 14px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
+  background: var(--color-bg-tray);
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-tray);
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
@@ -1171,7 +1141,7 @@ onUnmounted(() => {
   color: var(--sidebar-muted);
   background: transparent;
   border: 0;
-  border-radius: 7px;
+  border-radius: 10px;
   transition: color var(--transition-fast), background var(--transition-fast), transform 120ms var(--sidebar-ease-out);
 }
 
@@ -1236,7 +1206,7 @@ onUnmounted(() => {
 .sidebar-nav__rail-popover {
   /* top 由脚本按触发按钮位置写入，并收进视口。 */
   position: fixed;
-  left: 48px;
+  left: 56px;
   z-index: 110;
   width: 272px;
   max-height: min(480px, calc(100vh - 16px));
@@ -1403,36 +1373,48 @@ onUnmounted(() => {
 
 .sidebar-nav__item {
   width: 100%;
-  min-height: 30px;
-  padding: 0 8px;
+  min-height: 32px;
+  padding: 0 10px;
   display: flex;
   align-items: center;
   gap: 9px;
   color: var(--sidebar-subtle-text);
-  border-radius: 6px;
-  transition: background var(--transition-fast), color var(--transition-fast);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .sidebar-nav__search-entry {
-  min-height: 34px;
+  min-height: 36px;
+  padding: 0 10px;
   text-align: left;
+  background: var(--color-bg-hover);
+  border: 1px solid var(--color-border-specular);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-subtle);
+}
+
+.sidebar-nav__search-entry:hover {
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-pill);
 }
 
 .sidebar-nav__shortcut {
-  min-width: 30px;
+  min-width: 28px;
   height: 20px;
   margin-left: auto;
-  padding: 0 5px;
+  padding: 0 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--sidebar-muted);
-  background: var(--sidebar-item-hover);
-  border: 1px solid var(--sidebar-border);
-  border-radius: 4px;
+  color: var(--sidebar-subtle-text);
+  background: var(--color-bg-chip);
+  border: none;
+  border-radius: var(--radius-xs);
   font-family: inherit;
   font-size: 10px;
+  font-weight: var(--font-weight-medium);
   line-height: 1;
 }
 .sidebar-nav__item--opening {
@@ -1454,25 +1436,26 @@ onUnmounted(() => {
 }
 
 .sidebar-nav__project-children {
-  margin: 0 0 3px 22px;
-  padding-left: 9px;
+  margin: 3px 0 4px 18px;
+  padding-left: 10px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  border-left: 1px solid var(--sidebar-border-muted);
+  gap: 2px;
+  border-left: 1.5px solid var(--sidebar-border-muted);
 }
 
 .sidebar-nav__project-child {
   width: 100%;
-  min-height: 28px;
-  padding: 0 8px;
+  min-height: 30px;
+  padding: 0 10px;
   display: flex;
   align-items: center;
   gap: 8px;
   color: var(--sidebar-muted);
-  border-radius: 6px;
+  border: 1px solid transparent;
+  border-radius: 10px;
   text-align: left;
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .sidebar-nav__project-child-icon {
@@ -1663,7 +1646,7 @@ onUnmounted(() => {
   .sidebar-nav__item:hover,
   .sidebar-nav__project-child:hover {
     color: var(--sidebar-text);
-    background: var(--sidebar-item-hover);
+    background: var(--color-bg-hover);
   }
 
   .sidebar-nav__section-trigger:hover {
@@ -1671,7 +1654,15 @@ onUnmounted(() => {
   }
 }
 
-.sidebar-nav :is(.sidebar-nav__item--active, .sidebar-nav__project-child--active, .sidebar-nav__rail-item--active, .sidebar-nav__compact-item--active) {
+.sidebar-nav :is(.sidebar-nav__item--active, .sidebar-nav__project-child--active) {
+  color: var(--sidebar-text);
+  background: var(--color-bg-elevated);
+  border-color: var(--color-border-specular);
+  box-shadow: var(--shadow-pill);
+  font-weight: var(--font-weight-semibold);
+}
+
+.sidebar-nav :is(.sidebar-nav__rail-item--active, .sidebar-nav__compact-item--active) {
   color: var(--sidebar-text);
   background: var(--sidebar-item-active-bg);
   font-weight: var(--font-weight-semibold);
