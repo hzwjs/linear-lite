@@ -655,8 +655,9 @@ onUnmounted(() => {
 .board-content--list {
   padding: 6px 18px 18px;
 }
-/* 内联任务编辑器：避免多层 overflow:hidden 裁切 BlockNote 块侧栏（+ / 拖拽） */
+/* 内联任务编辑器：避免多层 overflow:hidden 裁切 BlockNote 块侧栏，且由 TaskEditor 自身掌控外边距避免双重留白 */
 .board-content--inline-editor {
+  padding: 0;
   overflow: visible;
 }
 .workspace-shell {

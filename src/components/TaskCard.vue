@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Calendar, Loader2 } from 'lucide-vue-next'
+import { ArrowRight, Calendar, Loader2 } from 'lucide-vue-next'
 import type { Task, Status, Priority } from '../types/domain'
 import type { VisibleProperty } from '../utils/viewPreference'
 import { getInitials, getAvatarColorByUsername } from '../utils/avatar'

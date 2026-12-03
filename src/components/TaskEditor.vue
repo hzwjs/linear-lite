@@ -2552,12 +2552,12 @@ async function toggleDescriptionFullscreen() {
   order: 0;
 }
 .editor-header {
-  min-height: var(--header-height);
+  min-height: 50px;
   border-bottom: none;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 6px 18px;
+  padding: 10px 18px 6px 14px;
   flex-shrink: 0;
   background: var(--color-bg-base);
 }
@@ -2757,7 +2757,7 @@ async function toggleDescriptionFullscreen() {
   display: flex;
   gap: 14px;
   min-height: 0;
-  padding: 4px 18px 18px;
+  padding: 6px 18px 18px 14px;
   background: var(--color-bg-base);
 }
 .editor-content {
