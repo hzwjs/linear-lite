@@ -428,6 +428,51 @@ defineExpose({ focus, getMentionedUserIdsFromDoc, insertMention, removeAttachmen
   color: rgba(15, 23, 42, 0.95);
 }
 
+/* 编辑器未聚焦时不显示 ProseMirror 节点选中蓝框与缩放把手（首行为图片时加载即默认 NodeSelection） */
+.blocknote-editor-wrap .ProseMirror:not(.ProseMirror-focused) .ProseMirror-selectednode,
+.blocknote-editor-wrap .ProseMirror:not(.ProseMirror-focused) .ProseMirror-selectednode > * {
+  outline: none !important;
+  box-shadow: none !important;
+}
+.blocknote-editor-wrap .ProseMirror:not(.ProseMirror-focused) .ProseMirror-selectednode .bn-resize-handle {
+  visibility: hidden !important;
+}
+/* 预览按钮属于覆盖控件，绝不继承 BlockNote 的 .ProseMirror-selectednode > * 蓝色选中描边 */
+.blocknote-editor-wrap .ProseMirror-selectednode > .bn-image-preview-button {
+  outline: none !important;
+}
+
+/* 首行为图片等原子块时，提供顶部隐形点击插入带，悬停轻提示，点击立即在首行前插入段落 */
+.blocknote-editor-wrap .bn-leading-insert-zone {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 18px;
+  min-height: 18px;
+  padding: 0 2px;
+  margin-bottom: 2px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  cursor: text;
+  transition: background var(--transition-fast);
+}
+.blocknote-editor-wrap .bn-leading-insert-zone__hint {
+  font-size: 11px;
+  line-height: 1;
+  color: transparent;
+  user-select: none;
+  transition: color var(--transition-fast);
+}
+.blocknote-editor-wrap .bn-leading-insert-zone:hover,
+.blocknote-editor-wrap .bn-leading-insert-zone:focus-visible {
+  background: var(--color-bg-hover);
+}
+.blocknote-editor-wrap .bn-leading-insert-zone:hover .bn-leading-insert-zone__hint,
+.blocknote-editor-wrap .bn-leading-insert-zone:focus-visible .bn-leading-insert-zone__hint {
+  color: var(--color-text-muted);
+}
+
 /* ── Typography: inherit project font; use 15px body (matches official example density,
       13px is too tight for a block editor content area) ── */
 .bn-default-styles {

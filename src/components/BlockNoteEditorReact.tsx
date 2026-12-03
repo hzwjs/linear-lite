@@ -283,6 +283,19 @@ function getPreviewImageSize(img: HTMLImageElement): { width: number; height: nu
   return { width, height }
 }
 
+const NON_TEXT_LEADING_BLOCK_TYPES = new Set([
+  'image',
+  'documentImage',
+  'video',
+  'audio',
+  'file',
+  'table',
+])
+
+function isLeadingNonTextBlock(block: { type?: string } | undefined): boolean {
+  return Boolean(block?.type && NON_TEXT_LEADING_BLOCK_TYPES.has(block.type))
+}
+
 function collectImagePreviewItems(root: HTMLElement): ImagePreviewItem[] {
   return Array.from(root.querySelectorAll<HTMLImageElement>('img'))
     .filter((img) => {
@@ -1605,13 +1618,69 @@ export default function BlockNoteEditorReact(props: BlockNoteEditorReactProps) {
     return filterSuggestionItems([...memberItems, ...documentItems], query)
   }, [mentionDocumentsGroup, mentionMembersGroup])
 
+  const [hasLeadingNonText, setHasLeadingNonText] = useState(false)
+
+  const syncLeadingNonTextState = useCallback(() => {
+    setHasLeadingNonText(isLeadingNonTextBlock(editor.document[0]))
+  }, [editor])
+
+  const insertParagraphBeforeFirstBlock = useCallback(() => {
+    if (!editable) return
+    const firstBlock = editor.document[0]
+    if (!firstBlock || !isLeadingNonTextBlock(firstBlock)) return
+    const inserted = editor.insertBlocks([{ type: 'paragraph' }], firstBlock, 'before')
+    const target = inserted[0]
+    if (target) {
+      editor.setTextCursorPosition(target, 'start')
+    }
+    editor.focus()
+    setHasLeadingNonText(false)
+  }, [editable, editor])
+
+  const handleViewChange = useCallback(() => {
+    syncLeadingNonTextState()
+    emitDocumentToVue()
+  }, [emitDocumentToVue, syncLeadingNonTextState])
+
+  useEffect(() => {
+    syncLeadingNonTextState()
+    const root = editorRootRef.current
+    if (!root) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!editable) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowLeft') return
+      const firstBlock = editor.document[0]
+      if (!firstBlock || !isLeadingNonTextBlock(firstBlock)) return
+      const cursorBlock = editor.getTextCursorPosition()?.block
+      if (cursorBlock?.id !== firstBlock.id) return
+      event.preventDefault()
+      event.stopPropagation()
+      insertParagraphBeforeFirstBlock()
+    }
+    root.addEventListener('keydown', handleKeyDown, true)
+    return () => {
+      root.removeEventListener('keydown', handleKeyDown, true)
+    }
+  }, [editable, editor, insertParagraphBeforeFirstBlock, syncLeadingNonTextState])
+
   return (
     <DocumentImageContext.Provider value={documentImageContext}>
       <div ref={editorRootRef} className="bn-mermaid-editor-root">
+      {editable && hasLeadingNonText ? (
+        <button
+          type="button"
+          className="bn-leading-insert-zone no-tight"
+          aria-label="在首行前插入段落"
+          onClick={insertParagraphBeforeFirstBlock}
+        >
+          <span className="bn-leading-insert-zone__hint">+ 在上方插入内容</span>
+        </button>
+      ) : null}
       <BlockNoteView
         editor={editor}
         editable={editable}
-        onChange={emitDocumentToVue}
+        onChange={handleViewChange}
         onBlur={handleBlur}
         onFocus={handleFocus}
         theme="light"
