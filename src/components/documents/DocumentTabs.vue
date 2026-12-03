@@ -124,7 +124,7 @@ function toggleMoreMenu() {
   }
   if (!moreMenuBtnRef.value) return
   const rect = moreMenuBtnRef.value.getBoundingClientRect()
-  moreMenu.x = Math.max(10, rect.right - 240)
+  moreMenu.x = Math.max(10, Math.min(rect.left, window.innerWidth - 250))
   moreMenu.y = rect.bottom + 4
   moreMenu.visible = true
   void nextTick(() => moreMenuRef.value?.querySelector<HTMLElement>('[role="menuitem"]')?.focus())
@@ -323,8 +323,8 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 右侧动作栏：全部标签页下拉按钮 -->
-    <div class="document-tabs__actions">
+    <!-- 标签流末端动作：全部标签页下拉按钮（多于 1 个标签时展示） -->
+    <div v-if="tabs.length > 1" class="document-tabs__actions">
       <button
         ref="moreMenuBtnRef"
         type="button"
@@ -431,20 +431,20 @@ onBeforeUnmount(() => {
 <style scoped>
 .document-tabs {
   display: flex;
-  height: 38px;
-  min-height: 38px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  min-height: 40px;
   align-items: stretch;
-  background: var(--color-bg-subtle);
-  border-bottom: 1px solid var(--color-border);
+  background: transparent;
   user-select: none;
   position: relative;
-  z-index: 10;
+  z-index: 1;
 }
 
 .document-tabs__scroll {
   display: flex;
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
@@ -459,8 +459,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: stretch;
   height: 100%;
-  padding: 0 4px;
-  gap: 2px;
+  padding: 0;
+  gap: 0;
 }
 
 .document-tab {
@@ -470,12 +470,12 @@ onBeforeUnmount(() => {
   max-width: 200px;
   min-width: 80px;
   height: 100%;
-  padding: 0 8px 0 10px;
+  padding: 0 8px 0 12px;
   font-size: 13px;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   background: transparent;
-  border-top: 2px solid transparent;
-  border-bottom: 2px solid transparent;
+  border-top: none;
+  border-bottom: none;
   border-left: 1px solid transparent;
   border-right: 1px solid transparent;
   cursor: pointer;
@@ -490,11 +490,15 @@ onBeforeUnmount(() => {
 
 .document-tab--active {
   background: var(--color-bg-base);
-  color: var(--color-accent-text);
+  color: var(--color-text-primary);
   font-weight: 500;
-  border-bottom-color: var(--color-accent);
   border-left-color: var(--color-border);
   border-right-color: var(--color-border);
+  z-index: 2;
+}
+
+.document-tab:first-child.document-tab--active {
+  border-left-color: transparent;
 }
 
 .document-tab--pinned {
@@ -624,8 +628,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   padding: 0 4px;
-  border-left: 1px solid var(--color-border);
-  background: var(--color-bg-subtle);
+  background: transparent;
   flex-shrink: 0;
 }
 

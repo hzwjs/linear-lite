@@ -9,7 +9,7 @@ describe('DocumentEditor long-form layout', () => {
     expect(source).toMatch(/\.document-editor__page\s*\{[^}]*flex: 1/s)
     expect(source).toMatch(/\.document-editor__page\s*\{[^}]*overflow-y: auto/s)
     expect(source).toContain('--document-page-horizontal-inset: max(clamp(40px, 6vw, 96px), calc((100cqw - 1100px) / 2))')
-    expect(source).toContain('padding: 56px var(--document-page-horizontal-inset) 120px')
+    expect(source).toContain('padding: 40px var(--document-page-horizontal-inset) 120px')
   })
 
   it('forwards project document mentions into the structured editor', () => {
@@ -17,13 +17,13 @@ describe('DocumentEditor long-form layout', () => {
     expect(source).toContain(':mention-documents="mentionDocuments"')
   })
 
-  it('keeps the favorite action immediately after the toolbar document name', () => {
-    expect(source).toMatch(/class="document-editor__toolbar-meta"[\s\S]*<nav class="document-editor__breadcrumbs"[\s\S]*<\/nav>[\s\S]*class="document-editor__favorite"/)
-    expect(source).not.toMatch(/<nav class="document-editor__breadcrumbs"[\s\S]*class="document-editor__favorite"[\s\S]*<\/nav>/)
-    expect(source).not.toContain('document-editor__actions .document-editor__favorite')
+  it('renders ancestor breadcrumbs above the document title and moves favorite into compact header actions', () => {
+    expect(source).toMatch(/class="document-editor__heading"[\s\S]*<nav v-if="ancestorBreadcrumbs\.length > 0" class="document-editor__breadcrumbs"[\s\S]*<\/nav>[\s\S]*class="document-editor__title"/)
+    expect(source).toMatch(/class="document-editor__actions"[\s\S]*class="document-editor__favorite"/)
+    expect(source).not.toContain('document-editor__toolbar-meta')
   })
 
-  it('keeps history and archive actions inside the toolbar more menu', () => {
+  it('keeps exportPdf, history, and archive actions inside the toolbar more menu', () => {
     expect(source).toContain('class="document-editor__more"')
     expect(source).toContain('class="document-editor__more-menu" role="menu"')
     const moreMenuSource = source.slice(source.indexOf('class="document-editor__more-menu"'))
@@ -31,8 +31,10 @@ describe('DocumentEditor long-form layout', () => {
       source.indexOf('class="document-editor__actions"'),
       source.indexOf('class="document-editor__more"')
     )
+    expect(moreMenuSource).toContain("t('documents.exportPdf')")
     expect(moreMenuSource).toContain("t('documents.history')")
     expect(moreMenuSource).toContain("t('documents.archive')")
+    expect(toolbarActionsSource).not.toContain("t('documents.exportPdf')")
     expect(toolbarActionsSource).not.toContain("t('documents.history')")
     expect(toolbarActionsSource).not.toContain("t('documents.archive')")
   })

@@ -28,6 +28,7 @@ const props = withDefaults(defineProps<{
   conflictVersion: number | null
   mentionMembers: Array<{ id: number; label: string }>
   mentionDocuments: Array<{ id: number; title: string; projectId: number }>
+  headerActionsTarget?: HTMLElement | null
   favoritePending?: boolean
   initialSession?: Promise<DocumentCollaborationSession>
   hasRestoredDraft?: boolean
@@ -37,6 +38,7 @@ const props = withDefaults(defineProps<{
   draftCandidates?: Array<{ draftId: string; draft: DocumentLocalDraft }>
   draftOwnerId?: number | null
 }>(), {
+  headerActionsTarget: null,
   favoritePending: false,
   hasRestoredDraft: false,
   restoredDraftTime: null,
@@ -196,6 +198,7 @@ const unifiedStatus = computed<{ icon: 'loader' | 'alert' | 'check'; label: stri
   }
   return { icon: 'check', label: t('documents.collaboration.saved') }
 })
+const isQuietSaved = computed(() => unifiedStatus.value.icon === 'check')
 const previewOptions = computed(() => {
   const preview = collaborationState.previewDoc.value
   if (!preview) return null
@@ -381,6 +384,7 @@ const breadcrumbs = computed(() => {
   }
   return path
 })
+const ancestorBreadcrumbs = computed(() => breadcrumbs.value.slice(0, -1))
 
 watch(() => props.saveState, (next, prev) => {
   if (next === 'saved' && prev !== 'saved') emit('draftsChanged')
@@ -501,74 +505,77 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 
 <template>
   <article class="document-editor" :aria-label="document.title">
-    <header class="document-editor__toolbar">
-      <div class="document-editor__toolbar-meta">
-        <nav class="document-editor__breadcrumbs" :aria-label="t('documents.breadcrumbLabel')">
-          <span v-for="(item, index) in breadcrumbs" :key="item.id">
-            <span v-if="index > 0" aria-hidden="true">/</span>
-            <span :title="item.title">{{ item.title }}</span>
+    <header v-show="!headerActionsTarget" class="document-editor__toolbar">
+      <Teleport :to="headerActionsTarget || 'body'" :disabled="!headerActionsTarget">
+        <div class="document-editor__actions">
+          <span
+            class="document-editor__save-state"
+            :class="{
+              'document-editor__save-state--quiet': isQuietSaved,
+              'document-editor__save-state--alert': unifiedStatus.icon === 'alert'
+            }"
+            :title="unifiedStatus.label"
+            role="status"
+            aria-live="polite"
+          >
+            <Loader2 v-if="unifiedStatus.icon === 'loader'" class="spin" aria-hidden="true" />
+            <TriangleAlert v-else-if="unifiedStatus.icon === 'alert'" aria-hidden="true" />
+            <Check v-else aria-hidden="true" />
+            <span :class="{ 'sr-only': isQuietSaved }">{{ unifiedStatus.label }}</span>
           </span>
-        </nav>
-        <!-- 与任务详情页保持同级结构：收藏按钮紧跟文档名称并由父容器统一垂直居中。 -->
-        <button
-          type="button"
-          class="document-editor__favorite"
-          :class="{ 'document-editor__favorite--active': document.favorited }"
-          :disabled="favoritePending"
-          :aria-label="document.favorited ? t('documents.removeFavorite') : t('documents.addFavorite')"
-          :aria-pressed="document.favorited"
-          @click="emit('toggleFavorite')"
-        >
-          <Loader2 v-if="favoritePending" class="spin" aria-hidden="true" />
-          <Star v-else aria-hidden="true" />
-        </button>
-      </div>
-      <div class="document-editor__actions">
-        <span class="document-editor__save-state" role="status" aria-live="polite">
-          <Loader2 v-if="unifiedStatus.icon === 'loader'" class="spin" aria-hidden="true" />
-          <TriangleAlert v-else-if="unifiedStatus.icon === 'alert'" aria-hidden="true" />
-          <Check v-else aria-hidden="true" />
-          {{ unifiedStatus.label }}
-        </span>
-        <span v-if="isLocallyCached" class="document-editor__save-state document-editor__save-state--cached" :title="t('documents.locallyCachedTooltip')" role="status">
-          <HardDrive aria-hidden="true" />
-          {{ t('documents.locallyCached') }}
-        </span>
-        <span v-if="titleDraftCacheFailed || collaborationState.draftCacheFailed.value" class="document-editor__save-state" role="alert">
-          <TriangleAlert aria-hidden="true" />{{ t('documents.localDraftSaveFailed') }}
-        </span>
-        <div class="document-editor__collaborators" :aria-label="t('documents.collaboration.people')">
-          <span v-for="person in collaborationState.collaborators.value" :key="person.id" :title="person.name" :style="{ '--collaborator-color': person.color }">
-            {{ person.name.slice(0, 1).toUpperCase() }}
+          <span v-if="isLocallyCached" class="document-editor__save-state document-editor__save-state--cached" :title="t('documents.locallyCachedTooltip')" role="status">
+            <HardDrive aria-hidden="true" />
+            {{ t('documents.locallyCached') }}
           </span>
-        </div>
-        <button type="button" :title="t('documents.exportPdf')" :disabled="exportingPdf" @click="exportPdf">
-          <Loader2 v-if="exportingPdf" class="spin" aria-hidden="true" />
-          <FileDown v-else aria-hidden="true" /><span>{{ exportingPdf ? t('documents.exportingPdf') : t('documents.exportPdf') }}</span>
-        </button>
-        <div ref="moreMenuRef" class="document-editor__more">
+          <span v-if="titleDraftCacheFailed || collaborationState.draftCacheFailed.value" class="document-editor__save-state document-editor__save-state--alert" role="alert">
+            <TriangleAlert aria-hidden="true" />{{ t('documents.localDraftSaveFailed') }}
+          </span>
+          <div class="document-editor__collaborators" :aria-label="t('documents.collaboration.people')">
+            <span v-for="person in collaborationState.collaborators.value" :key="person.id" :title="person.name" :style="{ '--collaborator-color': person.color }">
+              {{ person.name.slice(0, 1).toUpperCase() }}
+            </span>
+          </div>
           <button
             type="button"
-            class="document-editor__more-trigger"
-            :title="t('documents.moreActions')"
-            :aria-label="t('documents.moreActions')"
-            :aria-expanded="moreOpen"
-            aria-haspopup="menu"
-            @click.stop="moreOpen = !moreOpen"
-            @keydown.esc.stop="moreOpen = false"
+            class="document-editor__favorite"
+            :class="{ 'document-editor__favorite--active': document.favorited }"
+            :disabled="favoritePending"
+            :title="document.favorited ? t('documents.removeFavorite') : t('documents.addFavorite')"
+            :aria-label="document.favorited ? t('documents.removeFavorite') : t('documents.addFavorite')"
+            :aria-pressed="document.favorited"
+            @click="emit('toggleFavorite')"
           >
-            <MoreHorizontal aria-hidden="true" />
+            <Loader2 v-if="favoritePending" class="spin" aria-hidden="true" />
+            <Star v-else aria-hidden="true" />
           </button>
-          <div v-if="moreOpen" class="document-editor__more-menu" role="menu" @keydown.esc.stop="moreOpen = false">
-            <button type="button" role="menuitem" @click="moreOpen = false; emit('history')">
-              <Clock3 aria-hidden="true" /><span>{{ t('documents.history') }}</span>
+          <div ref="moreMenuRef" class="document-editor__more">
+            <button
+              type="button"
+              class="document-editor__more-trigger"
+              :title="t('documents.moreActions')"
+              :aria-label="t('documents.moreActions')"
+              :aria-expanded="moreOpen"
+              aria-haspopup="menu"
+              @click.stop="moreOpen = !moreOpen"
+              @keydown.esc.stop="moreOpen = false"
+            >
+              <MoreHorizontal aria-hidden="true" />
             </button>
-            <button type="button" role="menuitem" @click="moreOpen = false; emit('archive')">
-              <Archive aria-hidden="true" /><span>{{ t('documents.archive') }}</span>
-            </button>
+            <div v-if="moreOpen" class="document-editor__more-menu" role="menu" @keydown.esc.stop="moreOpen = false">
+              <button type="button" role="menuitem" :title="t('documents.exportPdf')" :disabled="exportingPdf" @click="moreOpen = false; exportPdf()">
+                <Loader2 v-if="exportingPdf" class="spin" aria-hidden="true" />
+                <FileDown v-else aria-hidden="true" /><span>{{ exportingPdf ? t('documents.exportingPdf') : t('documents.exportPdf') }}</span>
+              </button>
+              <button type="button" role="menuitem" @click="moreOpen = false; emit('history')">
+                <Clock3 aria-hidden="true" /><span>{{ t('documents.history') }}</span>
+              </button>
+              <button type="button" role="menuitem" @click="moreOpen = false; emit('archive')">
+                <Archive aria-hidden="true" /><span>{{ t('documents.archive') }}</span>
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      </Teleport>
     </header>
 
     <details v-if="draftCandidates.length" class="document-editor__conflict document-editor__drafts-panel">
@@ -663,6 +670,12 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
     <DocumentMinimap :scroll-element="documentPageRef" :controls="`document-scroll-${document.id}`" />
     <div :id="`document-scroll-${document.id}`" ref="documentPageRef" class="document-editor__page">
       <div class="document-editor__heading">
+        <nav v-if="ancestorBreadcrumbs.length > 0" class="document-editor__breadcrumbs" :aria-label="t('documents.breadcrumbLabel')">
+          <span v-for="item in ancestorBreadcrumbs" :key="item.id">
+            <span :title="item.title">{{ item.title }}</span>
+            <span aria-hidden="true">/</span>
+          </span>
+        </nav>
         <label class="sr-only" :for="`document-title-${document.id}`">{{ t('documents.documentTitle') }}</label>
         <input
           :id="`document-title-${document.id}`"
@@ -775,38 +788,34 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 
 .document-editor__toolbar {
   display: flex;
-  min-height: 48px;
+  height: 40px;
+  min-height: 40px;
   flex: none;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-
-.document-editor__toolbar-meta {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
+  justify-content: flex-end;
+  padding: 0 12px;
 }
 
 .document-editor__breadcrumbs {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+  margin-bottom: 6px;
   color: var(--color-text-muted);
-  font-size: var(--font-size-caption);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .document-editor__breadcrumbs > span {
-  display: flex;
+  display: inline-flex;
   min-width: 0;
-  gap: 7px;
+  align-items: center;
+  gap: 6px;
 }
 
-.document-editor__breadcrumbs span span:last-child {
+.document-editor__breadcrumbs span span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -819,10 +828,10 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
   align-items: center;
 }
 
-.document-editor__actions { flex: none; gap: 6px; }
+.document-editor__actions { flex: none; gap: 4px; }
 .document-editor__actions > button { gap: 6px; border-radius: var(--radius-sm); color: var(--color-text-secondary); }
 .document-editor__actions > button:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.document-editor__favorite { display: inline-flex; flex: 0 0 24px; align-items: center; justify-content: center; width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 4px; border-radius: var(--radius-sm); color: var(--color-text-muted); transition: color var(--transition-fast), background var(--transition-fast); }
+.document-editor__favorite { display: inline-flex; flex: 0 0 28px; align-items: center; justify-content: center; width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0; border-radius: var(--radius-sm); color: var(--color-text-muted); transition: color var(--transition-fast), background var(--transition-fast); }
 .document-editor__favorite:hover { background: var(--color-bg-hover); color: var(--color-text-secondary); }
 .document-editor__favorite--active { color: var(--color-status-in-review-fill); }
 .document-editor__favorite--active:hover { color: var(--color-status-in-review-ink); }
@@ -831,10 +840,13 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 .document-editor__favorite:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
 .document-editor__actions > button svg,
 .document-editor__save-state svg { width: 14px; height: 14px; }
-.document-editor__favorite svg { width: 16px; height: 16px; }
+.document-editor__favorite svg { width: 15px; height: 15px; }
 .document-editor__save-state { gap: 5px; padding: 0 6px; color: var(--color-text-muted); font-size: var(--font-size-caption); }
-.document-editor__collaborators { display: flex; align-items: center; padding-inline: 4px; }
-.document-editor__collaborators span { display: grid; width: 26px; height: 26px; margin-left: -5px; place-items: center; border: 2px solid var(--color-bg-base); border-radius: 50%; color: white; background: var(--collaborator-color, var(--color-accent)); font-size: 11px; }
+.document-editor__save-state--quiet { padding: 0 4px; opacity: 0.55; transition: opacity var(--transition-fast); }
+.document-editor__save-state--quiet:hover { opacity: 0.9; }
+.document-editor__save-state--alert { color: var(--color-danger); }
+.document-editor__collaborators { display: flex; align-items: center; padding-inline: 2px; }
+.document-editor__collaborators span { display: grid; width: 24px; height: 24px; margin-left: -5px; place-items: center; border: 2px solid var(--color-bg-subtle); border-radius: 50%; color: white; background: var(--collaborator-color, var(--color-accent)); font-size: 11px; }
 .document-editor__collaboration-loading { min-height: 120px; color: var(--color-text-secondary); }
 
 .document-editor__more { position: relative; }
@@ -882,7 +894,7 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
   min-height: 0;
   flex: 1;
   margin: 0;
-  padding: 56px var(--document-page-horizontal-inset) 120px;
+  padding: 40px var(--document-page-horizontal-inset) 120px;
   overflow-y: auto;
 }
 
@@ -996,11 +1008,7 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 }
 
 .document-attachment-image-status--loading {
-  background:
-    linear-gradient(110deg, transparent 30%, color-mix(in srgb, var(--color-bg-hover) 72%, transparent) 48%, transparent 66%),
-    var(--color-bg-subtle);
-  background-size: 220% 100%;
-  animation: document-attachment-image-shimmer 1.6s ease-in-out infinite;
+  background: var(--color-bg-subtle);
 }
 
 .document-attachment-image-status--error {
@@ -1080,14 +1088,9 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 
 .spin { animation: document-spin 800ms linear infinite; }
 @keyframes document-spin { to { transform: rotate(360deg); } }
-@keyframes document-attachment-image-shimmer {
-  from { background-position: 100% 0; }
-  to { background-position: -100% 0; }
-}
 @keyframes document-attachment-image-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   .spin { animation: none; }
-  .document-attachment-image-status--loading { animation: none; }
   .document-attachment-image-status__icon,
   .document-attachment-action__spinner { animation: none; }
   .document-attachment-action { transition: none; }
@@ -1097,6 +1100,7 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 @media print {
   .document-editor { display: block; min-height: auto; background: #fff; }
   .document-editor__toolbar,
+  .document-editor__breadcrumbs,
   .document-editor__conflict,
   .document-editor__attachment-error,
   .document-attachment-overlay,

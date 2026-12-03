@@ -1,4 +1,5 @@
 import { createApp, defineComponent, h, nextTick } from 'vue'
+import { createPinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DocumentEditor from './DocumentEditor.vue'
@@ -50,6 +51,7 @@ describe('DocumentEditor PDF export', () => {
       mentionMembers: [],
       mentionDocuments: []
     })
+    app.use(createPinia())
     app.use(createI18n({
       legacy: false,
       locale: 'en',
@@ -60,6 +62,8 @@ describe('DocumentEditor PDF export', () => {
     app.mount(host)
     await nextTick()
 
+    ;(host.querySelector('.document-editor__more-trigger') as HTMLButtonElement).click()
+    await nextTick()
     ;(host.querySelector('button[title="Export PDF"]') as HTMLButtonElement).click()
     await nextTick()
     // 导出前会等待正文图片切到原图并解码，打印在微任务后触发。

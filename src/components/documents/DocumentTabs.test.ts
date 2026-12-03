@@ -92,6 +92,18 @@ describe('DocumentTabs.vue', () => {
     app.unmount()
   })
 
+  it('hides the overflow menu trigger when only a single tab is open', async () => {
+    const app = createApp(DocumentTabs, {
+      tabs: [testTabs[0]!],
+      activeId: 1
+    }).use(i18n)
+    app.mount(host)
+    await nextTick()
+
+    expect(host.querySelector('.document-tabs__more-btn')).toBeNull()
+    app.unmount()
+  })
+
   it('renders pinned tab with pin icon and hides close button', async () => {
     const pinnedTabs: DocumentTabItem[] = [
       { id: 1, projectId: 10, title: 'Pinned Doc', contentFormat: 'BLOCKNOTE', pinned: true },

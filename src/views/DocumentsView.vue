@@ -25,6 +25,7 @@ const router = useRouter()
 const { t } = useI18n()
 const store = useDocumentStore()
 const bodyEditor = ref<InstanceType<typeof DocumentEditor> | null>(null)
+const headerActionsTarget = ref<HTMLElement | null>(null)
 const projectStore = useProjectStore()
 const authStore = useAuthStore()
 const tabsStore = useDocumentTabsStore()
@@ -137,6 +138,10 @@ const documentId = computed(() => {
 const activeProject = computed(() => projectStore.projects.find((project) => project.id === projectId.value) ?? null)
 const hasDocumentSearch = computed(() => documentSearchQuery.value.trim().length > 0)
 const isArticleTab = computed(() => route.query.documentView === 'article')
+const showWorkspaceHeader = computed(() =>
+  (!isArticleTab.value && currentProjectTabs.value.length > 0) ||
+  (!archiveOpen.value && !historyOpen.value && store.activeDocument?.contentFormat === 'BLOCKNOTE')
+)
 
 function cancelDocumentSearch() {
   documentSearchSequence += 1
@@ -854,19 +859,27 @@ onBeforeUnmount(() => {
       </aside>
 
       <main class="documents-content">
-        <DocumentTabs
-          v-if="!isArticleTab"
-          :tabs="currentProjectTabs"
-          :active-id="documentId"
-          :dirty-ids="dirtyDocumentIds"
-          @select="onSelectTab"
-          @close="onCloseTab"
-          @close-others="onCloseOtherTabs"
-          @close-to-right="onCloseToRightTabs"
-          @close-all="onCloseAllTabs"
-          @toggle-pin="onTogglePinTab"
-          @reorder="onReorderTabs"
-        />
+        <header
+          v-if="showWorkspaceHeader"
+          class="documents-content__header"
+          :class="{ 'documents-content__header--article': isArticleTab }"
+        >
+          <DocumentTabs
+            v-if="!isArticleTab"
+            :tabs="currentProjectTabs"
+            :active-id="documentId"
+            :dirty-ids="dirtyDocumentIds"
+            @select="onSelectTab"
+            @close="onCloseTab"
+            @close-others="onCloseOtherTabs"
+            @close-to-right="onCloseToRightTabs"
+            @close-all="onCloseAllTabs"
+            @toggle-pin="onTogglePinTab"
+            @reorder="onReorderTabs"
+          />
+          <div v-else class="documents-content__header-spacer" />
+          <div ref="headerActionsTarget" class="documents-content__header-actions" />
+        </header>
 
         <div class="documents-content__body">
           <div v-if="store.loadingDocument" class="documents-content__state">
@@ -908,6 +921,7 @@ onBeforeUnmount(() => {
             v-else-if="store.activeDocument?.contentFormat === 'BLOCKNOTE'"
             ref="bodyEditor"
             :key="store.activeDocument.id"
+            :header-actions-target="headerActionsTarget"
             :document="store.activeDocument"
             :initial-session="collaborationPrefetch?.documentId === store.activeDocument.id ? collaborationPrefetch.promise : undefined"
             :tree-nodes="store.treeNodes"
@@ -1014,6 +1028,45 @@ onBeforeUnmount(() => {
 .documents-sidebar footer button.active { background: var(--color-bg-active); color: var(--color-accent-text); }
 .documents-sidebar footer svg { width: 14px; height: 14px; }
 .documents-content { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
+.documents-content__header {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  height: 40px;
+  min-height: 40px;
+  width: 100%;
+  flex: none;
+  align-items: stretch;
+  justify-content: space-between;
+  background: var(--color-bg-subtle);
+}
+/* 顶栏底边线用伪元素垫底，让激活态标签页直接覆盖底线与正文画布无缝连通。 */
+.documents-content__header::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  height: 1px;
+  background: var(--color-border);
+  pointer-events: none;
+}
+.documents-content__header--article { background: var(--color-bg-base); }
+.documents-content__header--article::after { display: none; }
+.documents-content__header-spacer { flex: 1; min-width: 0; }
+.documents-content__header-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 0 12px 0 8px;
+}
+.documents-content__header-actions:empty { display: none; }
+@media print {
+  .documents-content__header { display: none !important; }
+}
 .documents-content__body { display: flex; min-width: 0; min-height: 0; flex: 1; position: relative; overflow: hidden; }
 .documents-content__state { display: flex; min-height: 240px; flex: 1; align-items: center; justify-content: center; gap: 8px; color: var(--color-text-muted); }
 .documents-content__state svg { width: 18px; height: 18px; }
