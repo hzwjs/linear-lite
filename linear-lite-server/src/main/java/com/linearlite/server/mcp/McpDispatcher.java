@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.Arrays;
 import java.util.Set;
+import java.util.TreeSet;
 
 /** 标准 MCP JSON-RPC dispatcher；每个 HTTP 请求独立完成协议解析和工具执行。 */
 @Component
@@ -135,7 +136,7 @@ public class McpDispatcher {
             return success(id, toolError(new McpToolRegistry.McpToolNotFoundException("工具不存在: " + toolName)));
         }
         if (!requiredScope.isEmpty() && !scopes.contains(requiredScope)) {
-            return success(id, authorizationRequired(requiredScope));
+            return success(id, authorizationRequired(scopes, requiredScope));
         }
         JsonNode arguments = params.get("arguments");
         if (arguments == null) {
@@ -164,16 +165,19 @@ public class McpDispatcher {
         }
     }
 
-    private ObjectNode authorizationRequired(String requiredScope) {
+    private ObjectNode authorizationRequired(Set<String> currentScopes, String requiredScope) {
+        // Codex 按挑战中的 scope 换发凭据，补授权时需要保留当前权限。
+        Set<String> requestedScopes = new TreeSet<>(currentScopes);
+        requestedScopes.add(requiredScope);
         ObjectNode result = objectMapper.createObjectNode();
         result.put("isError", true);
         result.putArray("content").addObject().put("type", "text")
-                .put("text", "需要重新连接 Linear Lite 并授予写入权限。");
+                .put("text", "需要重新连接 Linear Lite 并授予 " + requiredScope + " 权限。");
         String resourceMetadata = oauthProperties.getProtectedResourceMetadataUrl();
         result.putObject("_meta").putArray("mcp/www_authenticate")
                 .add("Bearer resource_metadata=\"" + resourceMetadata
-                        + "\", error=\"insufficient_scope\", error_description=\"Linear Lite write scope is required.\", scope=\""
-                        + requiredScope + "\"");
+                        + "\", error=\"insufficient_scope\", error_description=\"Linear Lite operation requires "
+                        + requiredScope + ".\", scope=\"" + String.join(" ", requestedScopes) + "\"");
         return result;
     }
 

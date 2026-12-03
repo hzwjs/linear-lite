@@ -147,8 +147,21 @@ class McpDispatcherTest {
 
         assertTrue(response.body().path("result").path("isError").asBoolean());
         assertTrue(response.body().path("result").path("_meta").path("mcp/www_authenticate")
-                .get(0).asText().contains("linear-lite:write"));
+                .get(0).asText().endsWith("scope=\"linear-lite:read linear-lite:write\""));
         verifyNoInteractions(taskAttachmentService);
+    }
+
+    @Test
+    void getTaskRequestsReadScopeWithoutDroppingWriteScope() {
+        String body = request("get-task", "tools/call",
+                "{\"name\":\"get_task\",\"arguments\":{\"taskKey\":\"ENG-1\"}}");
+        var response = dispatcher.dispatch(body, null, null, null, null, 7L, Set.of("linear-lite:write"));
+        JsonNode result = response.body().path("result");
+
+        assertTrue(result.path("isError").asBoolean());
+        assertTrue(result.path("_meta").path("mcp/www_authenticate").get(0).asText()
+                .endsWith("scope=\"linear-lite:read linear-lite:write\""));
+        verifyNoInteractions(taskQueryService);
     }
 
     @Test
