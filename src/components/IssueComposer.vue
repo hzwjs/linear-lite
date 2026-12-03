@@ -805,7 +805,7 @@ async function handleCreate() {
 
 .composer-submit {
   background: var(--color-accent);
-  color: #fff;
+  color: var(--color-text-on-accent);
   min-height: 32px;
   border-radius: var(--radius-sm);
   padding: 7px 12px;

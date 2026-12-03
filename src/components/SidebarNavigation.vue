@@ -18,14 +18,18 @@ import {
   Folder,
   Loader2,
   LogOut,
+  Monitor,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Search,
   Settings,
+  Sun,
   ListTodo,
   Star
 } from 'lucide-vue-next'
+import { THEME_COLOR_PRESETS, useTheme } from '../composables/useTheme'
 
 export type SidebarMode = 'expanded' | 'compact'
 
@@ -63,6 +67,16 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { themeMode, isDark, toggleTheme, setThemeMode, themeColor, setThemeColor } = useTheme()
+const themeToggleLabel = computed(() => {
+  if (themeMode.value === 'system') {
+    return props.locale === 'zh-CN' ? '外观：跟随系统（点击切换）' : 'Theme: System (click to switch)'
+  }
+  if (themeMode.value === 'dark') {
+    return props.locale === 'zh-CN' ? '外观：深色（点击恢复跟随系统）' : 'Theme: Dark (click for System)'
+  }
+  return props.locale === 'zh-CN' ? '外观：浅色（点击切深色）' : 'Theme: Light (click for Dark)'
+})
 const userMenuOpen = ref(false)
 const userMenuRef = ref<HTMLElement | null>(null)
 const sidebarRef = ref<HTMLElement | null>(null)
@@ -316,6 +330,18 @@ onUnmounted(() => {
         <button
           type="button"
           class="sidebar-nav__icon-button"
+          :title="themeToggleLabel"
+          :aria-label="themeToggleLabel"
+          data-testid="sidebar-theme-toggle"
+          @click="toggleTheme"
+        >
+          <Monitor v-if="themeMode === 'system'" class="sidebar-nav__icon sidebar-nav__icon--sm" aria-hidden="true" />
+          <Sun v-else-if="isDark" class="sidebar-nav__icon sidebar-nav__icon--sm" aria-hidden="true" />
+          <Moon v-else class="sidebar-nav__icon sidebar-nav__icon--sm" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="sidebar-nav__icon-button"
           :title="mode === 'expanded' ? t('sidebar.compactSidebar') : t('sidebar.expandSidebar')"
           :aria-label="mode === 'expanded' ? t('sidebar.compactSidebar') : t('sidebar.expandSidebar')"
           @click="emit('set-mode', mode === 'expanded' ? 'compact' : 'expanded')"
@@ -330,6 +356,63 @@ onUnmounted(() => {
           <span class="sidebar-nav__menu-name">{{ userName ?? '—' }}</span>
         </div>
         <div class="sidebar-nav__menu-divider" />
+        <div class="sidebar-nav__menu-row">
+          <span class="sidebar-nav__menu-label">{{ locale === 'zh-CN' ? '外观' : 'Mode' }}</span>
+          <div class="sidebar-nav__locale-switcher" role="radiogroup" :aria-label="locale === 'zh-CN' ? '外观模式' : 'Appearance mode'">
+            <button
+              type="button"
+              role="radio"
+              class="sidebar-nav__locale-pill"
+              :class="{ 'sidebar-nav__locale-pill--active': themeMode === 'system' }"
+              :aria-checked="themeMode === 'system'"
+              data-testid="sidebar-theme-mode-system"
+              @click="setThemeMode('system')"
+            >
+              {{ locale === 'zh-CN' ? '自动' : 'Auto' }}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              class="sidebar-nav__locale-pill"
+              :class="{ 'sidebar-nav__locale-pill--active': themeMode === 'light' }"
+              :aria-checked="themeMode === 'light'"
+              data-testid="sidebar-theme-mode-light"
+              @click="setThemeMode('light')"
+            >
+              {{ locale === 'zh-CN' ? '浅色' : 'Light' }}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              class="sidebar-nav__locale-pill"
+              :class="{ 'sidebar-nav__locale-pill--active': themeMode === 'dark' }"
+              :aria-checked="themeMode === 'dark'"
+              data-testid="sidebar-theme-mode-dark"
+              @click="setThemeMode('dark')"
+            >
+              {{ locale === 'zh-CN' ? '深色' : 'Dark' }}
+            </button>
+          </div>
+        </div>
+        <div class="sidebar-nav__menu-row">
+          <span class="sidebar-nav__menu-label">{{ locale === 'zh-CN' ? '主题色' : 'Theme' }}</span>
+          <div class="sidebar-nav__theme-swatches" role="radiogroup" :aria-label="locale === 'zh-CN' ? '主题色' : 'Theme color'">
+            <button
+              v-for="preset in THEME_COLOR_PRESETS"
+              :key="preset.id"
+              type="button"
+              role="radio"
+              class="sidebar-nav__theme-swatch no-tight"
+              :class="{ 'sidebar-nav__theme-swatch--active': themeColor === preset.id }"
+              :aria-checked="themeColor === preset.id"
+              :title="locale === 'zh-CN' ? preset.labelZh : preset.labelEn"
+              :aria-label="locale === 'zh-CN' ? preset.labelZh : preset.labelEn"
+              :data-testid="`sidebar-theme-color-${preset.id}`"
+              :style="{ backgroundColor: isDark ? preset.swatchDark : preset.swatchLight }"
+              @click="setThemeColor(preset.id)"
+            />
+          </div>
+        </div>
         <div class="sidebar-nav__menu-row">
           <span class="sidebar-nav__menu-label">{{ t('common.language') }}</span>
           <div class="sidebar-nav__locale-switcher">
@@ -861,7 +944,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   font-size: 10px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--color-text-on-accent);
   background: var(--sidebar-accent);
   border-radius: 7px;
 }
@@ -979,7 +1062,7 @@ onUnmounted(() => {
 
 .sidebar-nav__menu-label {
   font-size: 12px;
-  color: var(--sidebar-muted);
+  color: var(--sidebar-subtle-text);
 }
 
 .sidebar-nav__locale-switcher {
@@ -1006,9 +1089,35 @@ onUnmounted(() => {
 }
 
 .sidebar-nav__locale-pill--active {
-  color: var(--sidebar-accent);
+  color: var(--sidebar-text);
   background: var(--sidebar-item-active-bg);
-  border-color: var(--sidebar-accent-border);
+  border-color: var(--sidebar-border);
+  font-weight: var(--font-weight-semibold);
+}
+
+.sidebar-nav__theme-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sidebar-nav__theme-swatch {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.sidebar-nav__theme-swatch:hover {
+  transform: scale(1.12);
+}
+
+.sidebar-nav__theme-swatch--active {
+  box-shadow: 0 0 0 2px var(--sidebar-popover-bg), 0 0 0 3.5px var(--color-text-primary);
 }
 
 .sidebar-nav__menu-item {
@@ -1563,9 +1672,8 @@ onUnmounted(() => {
 }
 
 .sidebar-nav :is(.sidebar-nav__item--active, .sidebar-nav__project-child--active, .sidebar-nav__rail-item--active, .sidebar-nav__compact-item--active) {
-  color: var(--color-accent-text);
+  color: var(--sidebar-text);
   background: var(--sidebar-item-active-bg);
-  box-shadow: inset 2px 0 var(--sidebar-accent);
   font-weight: var(--font-weight-semibold);
 }
 

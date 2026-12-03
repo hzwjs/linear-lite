@@ -824,8 +824,8 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 .document-editor__actions > button:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .document-editor__favorite { display: inline-flex; flex: 0 0 24px; align-items: center; justify-content: center; width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 4px; border-radius: var(--radius-sm); color: var(--color-text-muted); transition: color var(--transition-fast), background var(--transition-fast); }
 .document-editor__favorite:hover { background: var(--color-bg-hover); color: var(--color-text-secondary); }
-.document-editor__favorite--active { color: #d4a106; }
-.document-editor__favorite--active:hover { color: #b58900; }
+.document-editor__favorite--active { color: var(--color-status-in-review-fill); }
+.document-editor__favorite--active:hover { color: var(--color-status-in-review-ink); }
 .document-editor__favorite--active svg { fill: currentColor; }
 .document-editor__actions > button:focus-visible,
 .document-editor__favorite:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
@@ -864,9 +864,9 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 .document-editor__conflict button { display: flex; align-items: center; gap: 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-base); }
 .document-editor__conflict button svg { width: 14px; height: 14px; }
 .document-editor__save-state--cached { color: var(--color-accent); }
-.document-editor__draft-banner { border-bottom: 1px solid var(--color-accent); background: var(--color-accent-subtle, rgba(59, 130, 246, 0.08)); }
-.document-editor__draft-banner > svg { color: var(--color-accent); }
-.document-editor__draft-keep-btn { background: var(--color-accent) !important; color: #fff !important; border-color: var(--color-accent) !important; padding: 4px 10px; }
+.document-editor__draft-banner { border-bottom: 1px solid var(--color-accent-muted-border); background: var(--color-accent-subtle); }
+.document-editor__draft-banner > svg { color: var(--color-accent-text); }
+.document-editor__draft-keep-btn { background: var(--color-accent) !important; color: var(--color-text-on-accent) !important; border-color: var(--color-accent) !important; padding: 4px 10px; }
 .document-editor__draft-keep-btn:hover { opacity: 0.9; }
 .document-editor__drafts-panel { display: block; }
 .document-editor__drafts-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; font-weight: var(--font-weight-medium); }
@@ -874,7 +874,7 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
 .document-editor__draft-item-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; }
 .document-editor__draft-preview { margin-top: 10px; padding: 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-base); }
 .document-editor__draft-preview-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.document-editor__draft-apply-btn { background: var(--color-accent) !important; color: #fff !important; border-color: var(--color-accent) !important; padding: 4px 10px; }
+.document-editor__draft-apply-btn { background: var(--color-accent) !important; color: var(--color-text-on-accent) !important; border-color: var(--color-accent) !important; padding: 4px 10px; }
 
 .document-editor__page {
   /* 阅读区域居中，滚动容器保留整页宽度供导航和编辑操作使用。 */

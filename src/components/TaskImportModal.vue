@@ -651,7 +651,7 @@ async function submitImport() {
   min-height: 38px;
   border-radius: 10px;
   background: var(--color-accent);
-  color: white;
+  color: var(--color-text-on-accent);
   padding: 0 14px;
 }
 .import-btn--ghost {

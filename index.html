@@ -7,10 +7,18 @@
     <style>
       :root {
         --shell-bg: #ffffff;
-        --shell-sidebar-bg: #f8f8f8;
-        --shell-border: #e8e8e8;
-        --shell-muted: #f5f5f5;
+        --shell-sidebar-bg: #f9faf9;
+        --shell-border: #e3e7e4;
+        --shell-muted: #f3f5f4;
+        --shell-ink: #111827;
         --shell-sidebar-width: 260px;
+      }
+      :root[data-theme="dark"] {
+        --shell-bg: #101211;
+        --shell-sidebar-bg: #151816;
+        --shell-border: rgba(255, 255, 255, 0.09);
+        --shell-muted: #1a1e1c;
+        --shell-ink: #f2f4f3;
       }
       html,
       body,
@@ -20,7 +28,7 @@
       body {
         margin: 0;
         background: var(--shell-bg);
-        color: #0d0d0d;
+        color: var(--shell-ink);
         font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
@@ -71,6 +79,20 @@
         document.documentElement.classList.add("document-tab")
       }
       try {
+        const storedTheme = localStorage.getItem("linear-lite.theme")
+        const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+        const resolvedTheme =
+          storedTheme === "dark" || ((storedTheme === null || storedTheme === "system") && prefersDark)
+            ? "dark"
+            : "light"
+        document.documentElement.dataset.theme = resolvedTheme
+        document.documentElement.style.colorScheme = resolvedTheme
+        const storedColor = localStorage.getItem("linear-lite.themeColor")
+        if (storedColor && ["sage", "blue", "mint", "amber", "meadow"].includes(storedColor)) {
+          document.documentElement.dataset.themeColor = storedColor
+        } else {
+          document.documentElement.dataset.themeColor = "sage"
+        }
         if (localStorage.getItem("linear-lite.sidebarHidden") === "1") {
           document.documentElement.classList.add("sidebar-hidden")
         }

@@ -850,7 +850,7 @@ onUnmounted(() => {
 }
 .btn-create {
   background: var(--color-accent);
-  color: white;
+  color: var(--color-text-on-accent);
   padding: 4px 10px;
   min-height: 26px;
   border-radius: var(--radius-sm);

@@ -519,7 +519,7 @@ onBeforeUnmount(() => {
   top: 0;
   bottom: 0;
   width: 3px;
-  background: var(--color-status-in-progress, #2563eb);
+  background: var(--color-status-in-progress);
   border-radius: 1px;
   z-index: 2;
 }
@@ -531,7 +531,7 @@ onBeforeUnmount(() => {
   top: 0;
   bottom: 0;
   width: 3px;
-  background: var(--color-status-in-progress, #2563eb);
+  background: var(--color-status-in-progress);
   border-radius: 1px;
   z-index: 2;
 }
@@ -568,7 +568,7 @@ onBeforeUnmount(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background-color: var(--color-status-in-progress, #2563eb);
+  background-color: var(--color-status-in-progress);
   flex-shrink: 0;
   margin-left: 2px;
 }

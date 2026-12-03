@@ -6,7 +6,9 @@ import router, { setupRouterGuards } from "./router";
 import { i18n } from "./i18n";
 import { useLocaleStore } from "./store/localeStore";
 import { useAuthStore } from "./store/authStore";
+import { initTheme } from "./composables/useTheme";
 
+initTheme();
 const app = createApp(AdaptiveRoot);
 const pinia = createPinia();
 

@@ -1710,9 +1710,11 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   bottom: calc(100% + 8px);
   transform: translate(-50%, 2px);
   padding: 5px 8px;
-  border-radius: 6px;
-  background: #111827;
-  color: #fff;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-popover);
   font-size: 11px;
   line-height: 1;
   white-space: nowrap;
@@ -1840,9 +1842,9 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
 .bulk-bar-pill {
   display: flex;
   align-items: center;
-  background: #ffffff;
+  background: var(--color-bg-elevated);
   border: 1px solid var(--color-border);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--shadow-popover);
   border-radius: 20px;
   height: 36px;
   padding: 0 14px;
@@ -1858,8 +1860,8 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   height: 36px;
   padding: 0;
   border: 1px solid var(--color-border);
-  background: #ffffff;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-popover);
   color: var(--color-text-secondary);
   cursor: pointer;
   border-radius: 50%;

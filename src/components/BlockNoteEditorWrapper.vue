@@ -244,11 +244,29 @@ defineExpose({ focus, getMentionedUserIdsFromDoc, insertMention, removeAttachmen
 
 /* Mention chip styling to match the project design */
 .blocknote-editor-wrap :deep(.bn-mention) {
-  border-radius: 4px;
-  padding: 0 3px;
-  background: color-mix(in srgb, var(--color-accent, #5e6ad2) 18%, transparent);
-  color: var(--color-accent, #5e6ad2);
-  font-weight: 500;
+  border-radius: var(--radius-xs);
+  padding: 0 4px;
+  background: var(--color-accent-muted);
+  color: var(--color-accent-text);
+  font-weight: var(--font-weight-medium);
+}
+
+:global(:root[data-theme="dark"]) .blocknote-editor-wrap :deep(.bn-container) {
+  --bn-colors-editor-text: var(--color-text-primary);
+  --bn-colors-editor-background: transparent;
+  --bn-colors-menu-text: var(--color-text-primary);
+  --bn-colors-menu-background: var(--color-bg-elevated);
+  --bn-colors-tooltip-text: var(--color-text-primary);
+  --bn-colors-tooltip-background: var(--color-bg-elevated);
+  --bn-colors-hovered-text: var(--color-text-primary);
+  --bn-colors-hovered-background: var(--color-bg-hover);
+  --bn-colors-selected-text: var(--color-text-primary);
+  --bn-colors-selected-background: var(--color-bg-active);
+  --bn-colors-disabled-text: var(--color-text-muted);
+  --bn-colors-disabled-background: var(--color-bg-muted);
+  --bn-colors-shadow: rgba(0, 0, 0, 0.5);
+  --bn-colors-border: var(--color-border);
+  --bn-colors-side-menu: var(--color-text-muted);
 }
 
 /* `@` 联合建议保持成员/文档两种语义可辨，且沿用现有浅色 Operate 表面。 */
@@ -459,9 +477,9 @@ defineExpose({ focus, getMentionedUserIdsFromDoc, insertMention, removeAttachmen
 .bn-extend-button.bn-extend-button-add-remove-columns:hover,
 .bn-extend-button.bn-extend-button-add-remove-rows:hover,
 .bn-extend-button.bn-extend-button-editing {
-  color: var(--color-text-primary, #222) !important;
-  background: var(--color-bg-hover, #f4f4f5) !important;
-  border-color: var(--color-accent, #5e6ad2) !important;
+  color: var(--color-text-primary) !important;
+  background: var(--color-bg-hover) !important;
+  border-color: var(--color-accent) !important;
 }
 
 .bn-table-handle-menu {

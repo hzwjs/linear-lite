@@ -867,6 +867,8 @@ function onClickOutsideDisplay(event: MouseEvent) {
   gap: 10px;
   flex-wrap: wrap;
   min-width: 0;
+  padding-left: 10px;
+  border-left: 1px solid var(--color-border);
 }
 .toolbar-scope {
   grid-area: scope;
@@ -932,10 +934,11 @@ function onClickOutsideDisplay(event: MouseEvent) {
   background: var(--color-bg-hover);
 }
 .scope-tab.active {
-  color: var(--color-accent-text);
-  background: var(--color-accent-muted);
-  box-shadow: inset 0 -2px var(--color-accent);
-  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  background: var(--color-bg-base);
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-subtle);
+  font-weight: var(--font-weight-medium);
 }
 .scope-tab:focus-visible,
 .toggle-btn:focus-visible {
@@ -1152,8 +1155,8 @@ function onClickOutsideDisplay(event: MouseEvent) {
   transform: scale(0.97);
 }
 .command-btn.active {
-  color: var(--color-accent-text);
-  background: var(--color-accent-muted);
+  color: var(--color-text-primary);
+  background: var(--color-bg-active);
 }
 .command-btn.small {
   padding: 2px 6px;
@@ -1328,7 +1331,13 @@ function onClickOutsideDisplay(event: MouseEvent) {
   color: var(--color-text-primary);
   cursor: pointer;
 }
-.popover-display-option input {
+.popover-display-option input[type="checkbox"],
+.filter-check input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 15px;
+  height: 15px;
   margin: 0;
 }
 .filter-check {
@@ -1424,9 +1433,11 @@ function onClickOutsideDisplay(event: MouseEvent) {
   background: var(--color-bg-hover);
 }
 .toggle-btn.active {
-  background: var(--color-accent-muted);
-  color: var(--color-accent-text);
-  font-weight: var(--font-weight-semibold);
+  background: var(--color-bg-base);
+  color: var(--color-text-primary);
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-subtle);
+  font-weight: var(--font-weight-medium);
 }
 .list-wrap {
   flex: 1;

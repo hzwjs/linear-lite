@@ -124,8 +124,8 @@ async function onMarkAll() {
   height: 16px;
   padding: 0 4px;
   border-radius: 8px;
-  background: var(--color-accent, #5e6ad2);
-  color: #fff;
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
   font-size: 10px;
   font-weight: 600;
   line-height: 16px;
@@ -139,31 +139,32 @@ async function onMarkAll() {
   width: min(360px, 90vw);
   max-height: 420px;
   overflow: auto;
-  border-radius: 8px;
-  border: 1px solid var(--color-border, #e5e5e5);
-  background: var(--color-bg-elevated, #fff);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-popover);
 }
 .notification-dropdown-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 10px 12px;
-  font-size: 13px;
-  font-weight: 600;
-  border-bottom: 1px solid var(--color-border, #eee);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 .notification-mark-all {
   border: none;
   background: none;
-  color: var(--color-accent, #5e6ad2);
-  font-size: 12px;
+  color: var(--color-accent-text);
+  font-size: var(--font-size-caption);
   cursor: pointer;
 }
 .notification-empty {
   padding: 20px 12px;
-  font-size: 13px;
-  color: var(--color-text-muted, #888);
+  font-size: var(--font-size-body);
+  color: var(--color-text-muted);
   text-align: center;
 }
 .notification-list {
@@ -178,25 +179,25 @@ async function onMarkAll() {
   width: 100%;
   padding: 10px 12px;
   border: none;
-  border-bottom: 1px solid var(--color-border, #f0f0f0);
+  border-bottom: 1px solid var(--color-border-subtle);
   background: transparent;
   text-align: left;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--font-size-body);
 }
 .notification-item:hover {
-  background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
+  background: var(--color-bg-hover);
 }
 .notification-item.unread {
-  background: rgba(94, 106, 210, 0.06);
+  background: var(--color-bg-subtle);
 }
 .notification-item-type {
-  font-weight: 600;
-  color: var(--color-text, #111);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
 }
 .notification-item-summary {
   margin-top: 4px;
-  color: var(--color-text-muted, #666);
+  color: var(--color-text-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;

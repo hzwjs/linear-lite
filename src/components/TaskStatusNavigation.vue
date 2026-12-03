@@ -74,8 +74,8 @@ const { t } = useI18n()
 }
 .status-navigation-item:hover { background: var(--color-bg-hover); }
 .status-navigation-item[aria-pressed='true'] {
-  background: var(--color-accent-muted);
-  color: var(--color-accent-text);
+  background: var(--color-bg-active);
+  color: var(--color-text-primary);
   font-weight: var(--font-weight-medium);
 }
 .status-navigation-item:focus-visible {

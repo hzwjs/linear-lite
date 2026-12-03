@@ -555,15 +555,16 @@ watch(
   height: 28px;
   min-width: 28px;
   padding: 0;
-  border: none;
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--color-bg-subtle) 62%, #9aa3ad 38%);
-  color: color-mix(in srgb, var(--color-text-secondary) 72%, #fff 28%);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-muted);
+  color: var(--color-text-muted);
   font-size: 12px;
   line-height: 1;
   font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .comment-send-btn--corner {
@@ -573,13 +574,18 @@ watch(
 }
 
 .comment-send-btn:disabled {
-  opacity: 0.9;
+  opacity: 0.7;
   cursor: not-allowed;
 }
 
 .comment-send-btn:not(:disabled) {
-  background: var(--color-accent, #5e6ad2);
-  color: #fff;
+  border-color: transparent;
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+}
+
+.comment-send-btn:not(:disabled):hover {
+  background: var(--color-accent-hover);
 }
 
 @media (hover: none) {

@@ -97,7 +97,7 @@ function close() {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.2);
+  background: var(--color-scrim);
   z-index: 200;
   display: flex;
   align-items: center;
@@ -105,11 +105,11 @@ function close() {
 }
 /* P4-9.1: 减轻浮层感 */
 .modal {
-  background: var(--color-bg-primary);
+  background: var(--color-bg-elevated);
   border: 1px solid var(--color-border);
-  border-radius: var(--border-radius-sm);
+  border-radius: var(--radius-lg);
   min-width: 360px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--shadow-lg);
 }
 .modal-header {
   display: flex;
@@ -159,7 +159,7 @@ function close() {
 .error-msg {
   margin: 0 0 12px;
   font-size: 13px;
-  color: #e5484d;
+  color: var(--color-danger);
 }
 .modal-footer {
   display: flex;
@@ -169,9 +169,9 @@ function close() {
 }
 .btn-cancel {
   padding: 8px 16px;
-  border-radius: var(--border-radius-sm);
+  border-radius: var(--radius-md);
   color: var(--color-text-primary);
-  background: var(--color-bg-elevated);
+  background: var(--color-bg-base);
   border: 1px solid var(--color-border);
   cursor: pointer;
 }
@@ -180,9 +180,10 @@ function close() {
 }
 .btn-primary {
   padding: 8px 16px;
-  border-radius: var(--border-radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-accent);
-  color: white;
+  color: var(--color-text-on-accent);
+  font-weight: var(--font-weight-medium);
   border: none;
   cursor: pointer;
 }

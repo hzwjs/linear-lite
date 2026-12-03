@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
-import { Bot, Check, Clipboard, LockKeyhole, Radio, Terminal } from 'lucide-vue-next'
+import { useRouter } from 'vue-router'
+import { ArrowLeft, Bot, Check, Clipboard, LockKeyhole, Radio, Terminal } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 
 const MCP_ENDPOINT = 'https://linearlite.eobua.cn/mcp'
 const CONNECTOR_RELEASES_URL = 'https://github.com/hzwjs/linear-lite/releases'
 const { t } = useI18n()
+const router = useRouter()
 
 type ConnectionMode = 'remote' | 'local'
 type LocalTarget = 'vscode' | 'generic'
@@ -88,7 +90,10 @@ onUnmounted(() => {
   <main class="agent-setup" id="agent-setup-main">
     <header class="agent-setup__header">
       <div class="agent-setup__heading">
-        <span class="agent-setup__product">Linear Lite</span>
+        <button type="button" class="agent-setup__back" @click="router.push('/')">
+          <ArrowLeft :size="14" aria-hidden="true" />
+          <span>Linear Lite</span>
+        </button>
         <h1>{{ t('agentSetup.title') }}</h1>
         <p>{{ t('agentSetup.purpose') }}</p>
       </div>
@@ -249,12 +254,21 @@ onUnmounted(() => {
 }
 
 .agent-setup__heading { min-width: 0; }
-.agent-setup__product {
-  display: block;
-  margin-bottom: 9px;
+.agent-setup__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 10px;
+  padding: 2px 6px 2px 2px;
+  min-height: 24px;
+  border-radius: var(--radius-sm);
   color: var(--color-text-muted);
-  font-size: 11px;
-  letter-spacing: 0.01em;
+  font-size: var(--font-size-caption);
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+.agent-setup__back:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
 }
 .agent-setup__heading h1 {
   margin: 0;
@@ -272,13 +286,13 @@ onUnmounted(() => {
 .agent-setup__download {
   display: inline-flex;
   margin-top: 2px;
-  color: var(--color-accent, #475569);
+  color: var(--color-accent-text);
   font-size: 12px;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .agent-setup__download:focus-visible {
-  outline: 2px solid var(--color-accent, #475569);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 3px;
 }
 .agent-setup__codex-note {
@@ -335,11 +349,12 @@ onUnmounted(() => {
 }
 .agent-setup__mode:hover { color: var(--color-text-primary); background: var(--setup-muted-bg); }
 .agent-setup__mode--active {
-  border-color: color-mix(in srgb, var(--setup-accent) 22%, var(--color-border));
+  border-color: transparent;
   color: var(--color-text-primary);
-  background: color-mix(in srgb, var(--setup-accent) 6%, var(--color-bg-base));
+  background: var(--color-bg-active);
+  font-weight: var(--font-weight-medium);
 }
-.agent-setup__mode--active svg { color: var(--setup-accent); }
+.agent-setup__mode--active svg { color: var(--color-text-primary); }
 
 .agent-setup__instructions { min-width: 0; }
 .agent-setup__instructions-header {
@@ -411,15 +426,15 @@ onUnmounted(() => {
   min-height: 124px;
   margin: 9px 0 0;
   padding: 15px 16px;
-  border: 1px solid #303640;
-  border-radius: 8px;
-  color: #e9edf2;
-  background: #171a1f;
-  font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  background: var(--color-bg-subtle);
+  font: 12px/1.65 var(--font-family-mono);
   tab-size: 2;
 }
-.agent-setup__code--empty { color: #9098a3; }
-.agent-setup__copy-error { margin: 7px 0 0; color: var(--color-danger, #b42318); font-size: 11px; }
+.agent-setup__code--empty { color: var(--color-text-muted); }
+.agent-setup__copy-error { margin: 7px 0 0; color: var(--color-danger); font-size: 11px; }
 .agent-setup__credentials-note { display: flex; align-items: center; gap: 7px; margin: 12px 0 0; color: var(--color-text-muted); font-size: 11px; line-height: 1.5; }
 .agent-setup__credentials-note svg { flex: 0 0 auto; }
 

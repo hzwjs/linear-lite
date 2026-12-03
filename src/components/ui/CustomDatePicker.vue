@@ -444,10 +444,10 @@ defineExpose({ open, close, toggleOpen })
 }
 .calendar-day.today:not(.selected) {
   font-weight: 600;
-  box-shadow: 0 0 0 2px var(--color-accent, #6366f1);
+  box-shadow: 0 0 0 1.5px var(--color-accent);
 }
 .calendar-day.today.selected {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.8);
+  box-shadow: 0 0 0 2px var(--color-bg-base);
 }
 .calendar-day.pad {
   cursor: default;
@@ -455,7 +455,7 @@ defineExpose({ open, close, toggleOpen })
 .calendar-footer {
   margin-top: 10px;
   padding-top: 8px;
-  border-top: 1px solid var(--color-border-subtle, #e5e7eb);
+  border-top: 1px solid var(--color-border-subtle);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -463,8 +463,8 @@ defineExpose({ open, close, toggleOpen })
 .today-btn {
   width: 100%;
   padding: 6px 10px;
-  font-size: var(--font-size-caption, 12px);
-  color: var(--color-accent, #6366f1);
+  font-size: var(--font-size-caption);
+  color: var(--color-accent-text);
   background: transparent;
   border: 1px solid var(--color-border);
   border-radius: var(--border-radius-sm);
@@ -472,6 +472,6 @@ defineExpose({ open, close, toggleOpen })
   transition: background var(--transition-fast);
 }
 .today-btn:hover {
-  background: var(--color-bg-hover, #f3f4f6);
+  background: var(--color-bg-hover);
 }
 </style>

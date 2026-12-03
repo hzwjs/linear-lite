@@ -404,8 +404,8 @@ async function onSubmit() {
   margin-top: 8px;
   padding: 10px 16px;
   background: var(--color-accent);
-  color: white;
-  border-radius: var(--border-radius-sm);
+  color: var(--color-text-on-accent);
+  border-radius: var(--radius-md);
   font-size: 14px;
   font-weight: 500;
   transition: background var(--transition-fast);
