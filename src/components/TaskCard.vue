@@ -164,12 +164,12 @@ const handleTransition = (e: Event) => {
     <button
       v-if="getNextStatus(task.status)"
       type="button"
-      class="transition-btn"
+      class="transition-btn no-tight"
       title="Move to next status"
       aria-label="Move to next status"
       @click="handleTransition"
     >
-      <ArrowRight :size="14" aria-hidden="true" />
+      <ArrowRight :size="13" stroke-width="2" aria-hidden="true" />
     </button>
   </div>
 </template>
@@ -198,8 +198,8 @@ const handleTransition = (e: Event) => {
 .task-card.selected,
 .task-card--opening {
   background: var(--color-bg-elevated);
-  border-color: var(--color-accent-muted-border);
-  box-shadow: inset 3px 0 0 var(--color-accent), var(--shadow-card);
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 28%, transparent), var(--shadow-card);
 }
 .task-card:is(.selected, .task-card--opening) :is(.card-meta, .taskId, .card-progress-pct, .card-status) {
   color: var(--color-text-secondary);
@@ -369,29 +369,35 @@ const handleTransition = (e: Event) => {
   color: var(--color-text-secondary);
 }
 
-/* 悬停时浮在右下角，不占布局空间 */
+/* 悬停时浮在右下角，与右上角 24px 头像右缘对齐，不挤压进度文案 */
 .transition-btn {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
-  display: flex;
+  right: 12px;
+  bottom: 8px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-base);
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-elevated);
   border: 1px solid var(--color-border);
-  color: var(--color-text-muted);
-  font-size: 11px;
+  box-shadow: var(--shadow-pill);
+  color: var(--color-text-secondary);
   opacity: 0;
-  transition: opacity var(--transition-fast), color var(--transition-fast), background var(--transition-fast);
+  pointer-events: none;
+  transition: opacity var(--transition-fast), color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
 }
 .task-card:hover .transition-btn,
 .task-card:focus-within .transition-btn,
-.transition-btn:focus-visible { opacity: 1; }
+.transition-btn:focus-visible { opacity: 1; pointer-events: auto; }
 .transition-btn:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-text-on-accent);
+  transform: translateX(1px);
 }
 </style>

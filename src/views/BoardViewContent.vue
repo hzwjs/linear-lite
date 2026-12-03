@@ -748,9 +748,9 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 12px 8px 14px;
+  padding: 12px 12px 2px 14px;
   border-bottom: none;
-  margin: 0 4px 4px;
+  margin: 0 4px 0;
 }
 .column-header h3 {
   margin: 0;
@@ -810,11 +810,25 @@ onUnmounted(() => {
 .column-list {
   flex: 1;
   min-height: 0;
-  padding: 0 8px 8px;
+  padding: 10px 8px 16px;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
   transition: scrollbar-color var(--transition-fast);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 12px,
+    #000 calc(100% - 16px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 12px,
+    #000 calc(100% - 16px),
+    transparent 100%
+  );
 }
 .column:hover .column-list {
   scrollbar-color: var(--color-border-subtle) transparent;
