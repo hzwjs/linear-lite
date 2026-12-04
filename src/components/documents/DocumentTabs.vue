@@ -22,6 +22,9 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const scrollContainer = ref<HTMLElement | null>(null)
+const canScrollLeft = ref(false)
+const canScrollRight = ref(false)
+let scrollResizeObserver: ResizeObserver | null = null
 const contextMenuRef = ref<HTMLElement | null>(null)
 const contextMenuOrigin = ref<HTMLElement | null>(null)
 const moreMenuBtnRef = ref<HTMLElement | null>(null)
@@ -242,33 +245,67 @@ function closeMenuFromKeyboard(event: KeyboardEvent) {
   onGlobalKeydown(event)
 }
 
-watch(
-  () => props.activeId,
-  (id) => {
-    if (id == null) return
-    void nextTick(() => {
-      const activeEl = scrollContainer.value?.querySelector<HTMLElement>('.document-tab--active')
-      if (activeEl && typeof activeEl.scrollIntoView === 'function') {
-        activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
-      }
-    })
+function syncScrollFade() {
+  const el = scrollContainer.value
+  if (!el) {
+    canScrollLeft.value = false
+    canScrollRight.value = false
+    return
   }
+  const maxScroll = el.scrollWidth - el.clientWidth
+  canScrollLeft.value = el.scrollLeft > 2
+  canScrollRight.value = maxScroll > 2 && el.scrollLeft < maxScroll - 2
+}
+
+watch(
+  () => [props.activeId, props.tabs.length] as const,
+  ([newId]) => {
+    void nextTick(() => {
+      if (newId != null) {
+        const activeEl = scrollContainer.value?.querySelector<HTMLElement>('.document-tab--active')
+        if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+          activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+        }
+      }
+      syncScrollFade()
+    })
+  },
+  { flush: 'post' }
 )
 
 onMounted(() => {
   window.addEventListener('click', onGlobalClick)
   window.addEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('resize', syncScrollFade)
+  if (typeof ResizeObserver !== 'undefined' && scrollContainer.value) {
+    scrollResizeObserver = new ResizeObserver(syncScrollFade)
+    scrollResizeObserver.observe(scrollContainer.value)
+  }
+  void nextTick(syncScrollFade)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('click', onGlobalClick)
   window.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('resize', syncScrollFade)
+  scrollResizeObserver?.disconnect()
+  scrollResizeObserver = null
 })
 </script>
 
 <template>
   <nav v-if="tabs.length > 0" class="document-tabs" :aria-label="t('documents.tabList')">
-    <div ref="scrollContainer" class="document-tabs__scroll" @wheel="onWheel">
+    <div
+      ref="scrollContainer"
+      class="document-tabs__scroll"
+      :class="{
+        'document-tabs__scroll--fade-left': canScrollLeft && !canScrollRight,
+        'document-tabs__scroll--fade-right': !canScrollLeft && canScrollRight,
+        'document-tabs__scroll--fade-both': canScrollLeft && canScrollRight
+      }"
+      @wheel="onWheel"
+      @scroll="syncScrollFade"
+    >
       <div role="tablist" class="document-tabs__list">
         <div
           v-for="tab in tabs"
@@ -452,6 +489,21 @@ onBeforeUnmount(() => {
   padding: 2px 0;
 }
 
+.document-tabs__scroll--fade-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 100%);
+}
+
+.document-tabs__scroll--fade-right {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+}
+
+.document-tabs__scroll--fade-both {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+}
+
 .document-tabs__scroll::-webkit-scrollbar {
   display: none;
 }
@@ -460,7 +512,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   height: 100%;
-  padding: 0;
+  padding: 0 4px 0 0;
   gap: 6px;
 }
 
@@ -472,6 +524,7 @@ onBeforeUnmount(() => {
   min-width: 84px;
   height: 32px;
   padding: 0 8px 0 11px;
+  scroll-margin-inline: 24px;
   font-size: 13px;
   color: var(--color-text-muted);
   background: transparent;
