@@ -2,6 +2,7 @@ package com.linearlite.server.controller;
 
 import com.linearlite.server.config.McpOAuthProperties;
 import com.linearlite.server.mcp.McpEndpointPaths;
+import com.linearlite.server.security.McpOAuthScopes;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -29,7 +30,7 @@ public class McpOAuthMetadataController {
         Map<String, Object> metadata = Map.of(
                 "resource", properties.getResource(),
                 "authorization_servers", List.of(properties.getIssuer()),
-                "scopes_supported", List.of("linear-lite:read", "linear-lite:write", "remote-terminal"),
+                "scopes_supported", McpOAuthScopes.MCP_SCOPES,
                 "bearer_methods_supported", List.of("header"));
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.maxAge(5, TimeUnit.MINUTES).cachePublic())

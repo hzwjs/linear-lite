@@ -92,7 +92,8 @@ public final class McpOAuthRefreshTokenAuthenticationProvider implements Authent
                 throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_GRANT);
             }
             Set<String> authorizedScopes = authorization.getAuthorizedScopes();
-            if (!authorizedScopes.containsAll(rotation.scopes())) {
+            if (!authorizedScopes.containsAll(rotation.scopes())
+                    || McpOAuthScopes.mixesRemoteTerminalWithMcp(rotation.scopes())) {
                 throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_SCOPE);
             }
             Authentication userPrincipal = authorization.getAttribute(java.security.Principal.class.getName());

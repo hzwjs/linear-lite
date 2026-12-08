@@ -3,6 +3,7 @@ package com.linearlite.server.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.linearlite.server.config.McpOAuthProperties;
 import com.linearlite.server.security.McpOAuthRedirectUris;
+import com.linearlite.server.security.McpOAuthScopes;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -22,6 +23,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,8 +35,6 @@ import java.util.UUID;
 @RestController
 @ConditionalOnProperty(prefix = "mcp.oauth", name = "enabled", havingValue = "true")
 public class McpOAuthClientRegistrationController {
-
-    private static final Set<String> SCOPES = Set.of("linear-lite:read", "linear-lite:write", "remote-terminal");
 
     private final RegisteredClientRepository clients;
     private final McpOAuthProperties properties;
@@ -70,10 +70,17 @@ public class McpOAuthClientRegistrationController {
         if (!scopeNode.isMissingNode() && !scopeNode.isTextual()) {
             return invalid("Invalid scope.");
         }
-        String scope = scopeNode.isMissingNode() ? "linear-lite:read linear-lite:write" : scopeNode.textValue();
-        List<String> requestedScopes = List.of(scope.trim().split("\\s+"));
-        if (requestedScopes.isEmpty() || requestedScopes.stream().anyMatch(value -> !SCOPES.contains(value))) {
+        String scope = scopeNode.isMissingNode()
+                ? String.join(" ", McpOAuthScopes.MCP_SCOPES)
+                : scopeNode.textValue();
+        List<String> requestedScopes = Arrays.stream(scope.trim().split("\\s+"))
+                .distinct()
+                .toList();
+        if (requestedScopes.isEmpty() || requestedScopes.stream().anyMatch(value -> !McpOAuthScopes.isSupported(value))) {
             return invalid("Unsupported scope.");
+        }
+        if (McpOAuthScopes.mixesRemoteTerminalWithMcp(requestedScopes)) {
+            return invalid("remote-terminal scope cannot be combined with linear-lite scopes.");
         }
         JsonNode nameNode = request.path("client_name");
         if (!nameNode.isMissingNode() && !nameNode.isTextual()) {

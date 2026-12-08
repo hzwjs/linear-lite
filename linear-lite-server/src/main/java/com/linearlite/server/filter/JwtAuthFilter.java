@@ -3,6 +3,7 @@ package com.linearlite.server.filter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.linearlite.server.common.ApiResponse;
 import com.linearlite.server.config.McpOAuthProperties;
+import com.linearlite.server.security.McpOAuthScopes;
 import com.linearlite.server.util.DocumentAssetCookie;
 import com.linearlite.server.util.JwtUtil;
 import io.jsonwebtoken.Claims;
@@ -46,7 +47,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private static final String BEARER_PREFIX = "Bearer ";
     public static final String REQUEST_ATTR_USER_ID = "userId";
     public static final String REQUEST_ATTR_OAUTH_CLIENT_ID = "oauthClientId";
-    public static final String REMOTE_TERMINAL_SCOPE = "remote-terminal";
+    public static final String REMOTE_TERMINAL_SCOPE = McpOAuthScopes.REMOTE_TERMINAL;
     private static final String REMOTE_TERMINAL_CLIENT_PREFIX = "/api/remote-terminal/";
 
     private final JwtUtil jwtUtil;
@@ -123,11 +124,12 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             Claims claims = jwtUtil.parseToken(token);
             if (mcpRequest) {
                 Long userId = validateMcpAccessToken(request, token, claims);
-                if (extractScopes(claims).contains(REMOTE_TERMINAL_SCOPE)) {
+                Set<String> scopes = extractScopes(claims);
+                if (scopes.contains(REMOTE_TERMINAL_SCOPE)) {
                     throw new IllegalArgumentException("The OAuth token is not an MCP credential.");
                 }
                 request.setAttribute(REQUEST_ATTR_USER_ID, userId);
-                request.setAttribute("mcpScopes", extractScopes(claims));
+                request.setAttribute("mcpScopes", scopes);
             } else if (remoteTerminalClient) {
                 // 远程终端客户端接口只接受带 remote-terminal scope 的 OAuth 令牌。
                 Long userId = validateMcpAccessToken(request, token, claims);
@@ -207,7 +209,10 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         } else {
             throw new IllegalArgumentException("The OAuth token contains no scope claim.");
         }
-        if (!Set.of("linear-lite:read", "linear-lite:write", REMOTE_TERMINAL_SCOPE).containsAll(scopes)) {
+        if (scopes.isEmpty()) {
+            throw new IllegalArgumentException("The OAuth token contains no scope claim.");
+        }
+        if (!McpOAuthScopes.areAllSupported(scopes)) {
             throw new IllegalArgumentException("The OAuth token contains an unsupported scope.");
         }
         return Set.copyOf(scopes);

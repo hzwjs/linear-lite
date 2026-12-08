@@ -69,6 +69,29 @@ class McpOAuthUiControllerTest {
         assertFalse(response.getBody().contains("<form"));
     }
 
+    @Test
+    void consentAllowsRemoteTerminalScopeAlone() {
+        when(clients.findByClientId("rt-client"))
+                .thenReturn(registeredClient("rt-client", "remote-terminal-mcp"));
+
+        var response = controller.consent("rt-client", "state", "remote-terminal", () -> "user");
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertTrue(response.getBody().contains("value=\"remote-terminal\""));
+    }
+
+    @Test
+    void consentRejectsMixingRemoteTerminalWithMcpScopes() {
+        when(clients.findByClientId("mixed-client"))
+                .thenReturn(registeredClient("mixed-client", "Claude Code"));
+
+        var response = controller.consent(
+                "mixed-client", "state", "linear-lite:read linear-lite:write remote-terminal", () -> "user");
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertFalse(response.getBody().contains("<form"));
+    }
+
     private static RegisteredClient registeredClient(String clientId, String clientName) {
         return RegisteredClient.withId("internal-" + clientId)
                 .clientId(clientId)

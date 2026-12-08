@@ -1,5 +1,6 @@
 package com.linearlite.server.controller;
 
+import com.linearlite.server.security.McpOAuthScopes;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
@@ -19,7 +20,6 @@ import java.security.Principal;
 @ConditionalOnProperty(prefix = "mcp.oauth", name = "enabled", havingValue = "true")
 public class McpOAuthUiController {
 
-    private static final List<String> SUPPORTED_SCOPES = List.of("linear-lite:read", "linear-lite:write", "remote-terminal");
     private final RegisteredClientRepository clients;
 
     public McpOAuthUiController(RegisteredClientRepository clients) {
@@ -65,10 +65,10 @@ public class McpOAuthUiController {
             clientName = "该应用";
         }
         List<String> scopes = Arrays.stream(scope.split(" "))
-                .filter(SUPPORTED_SCOPES::contains)
+                .filter(McpOAuthScopes::isSupported)
                 .distinct()
                 .toList();
-        if (scopes.isEmpty()) {
+        if (scopes.isEmpty() || McpOAuthScopes.mixesRemoteTerminalWithMcp(scopes)) {
             return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN)
                     .body("Linear Lite 授权范围无效。");
         }

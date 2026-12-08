@@ -2,6 +2,7 @@ package com.linearlite.server.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.linearlite.server.security.McpOAuthRedirectUris;
+import com.linearlite.server.security.McpOAuthScopes;
 import com.linearlite.server.security.LinearLiteAuthenticationProvider;
 import com.linearlite.server.security.LinearLiteUserDetails;
 import com.linearlite.server.security.McpOAuthAuthorizationCodeAuthenticationProvider;
@@ -33,6 +34,7 @@ import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.client.JdbcRegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.jackson2.OAuth2AuthorizationServerJackson2Module;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationContext;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationException;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationToken;
@@ -101,18 +103,8 @@ public class McpOAuthServerConfiguration {
                                 .consentPage("/oauth2/consent")
                                 .authenticationProviders(providers -> providers.forEach(provider -> {
                                     if (provider instanceof OAuth2AuthorizationCodeRequestAuthenticationProvider codeProvider) {
-                                        codeProvider.setAuthenticationValidator(context -> {
-                                            String requested = ((OAuth2AuthorizationCodeRequestAuthenticationToken)
-                                                    context.getAuthentication()).getRedirectUri();
-                                            if (!McpOAuthRedirectUris.matches(
-                                                    requested, context.getRegisteredClient().getRedirectUris())) {
-                                                throw new OAuth2AuthorizationCodeRequestAuthenticationException(
-                                                        new OAuth2Error(OAuth2ErrorCodes.INVALID_REQUEST,
-                                                                "Invalid redirect_uri.", null), null);
-                                            }
-                                            OAuth2AuthorizationCodeRequestAuthenticationValidator
-                                                    .DEFAULT_SCOPE_VALIDATOR.accept(context);
-                                        });
+                                        codeProvider.setAuthenticationValidator(
+                                                McpOAuthServerConfiguration::validateAuthorizationCodeRequest);
                                     }
                                 })))
                         .tokenEndpoint(endpoint -> endpoint.authenticationProviders(providers -> {
@@ -138,7 +130,7 @@ public class McpOAuthServerConfiguration {
                                     metadata.claim("registration_endpoint", properties.getIssuer() + "/oauth2/register");
                                     metadata.claim("token_endpoint_auth_methods_supported", List.of("none"));
                                     metadata.claim("code_challenge_methods_supported", List.of("S256"));
-                                    metadata.claim("scopes_supported", List.of("linear-lite:read", "linear-lite:write", "remote-terminal"));
+                                    metadata.claim("scopes_supported", McpOAuthScopes.ALL_SCOPES);
                                     metadata.claim("grant_types_supported", List.of("authorization_code", "refresh_token"));
                                     metadata.claim("revocation_endpoint_auth_methods_supported", List.of("none"));
                                     metadata.claims(claims -> {
@@ -199,6 +191,27 @@ public class McpOAuthServerConfiguration {
         parametersMapper.setObjectMapper(objectMapper);
         authorizationService.setAuthorizationParametersMapper(parametersMapper);
         return authorizationService;
+    }
+
+    static void validateAuthorizationCodeRequest(
+            OAuth2AuthorizationCodeRequestAuthenticationContext context) {
+        OAuth2AuthorizationCodeRequestAuthenticationToken authentication =
+                (OAuth2AuthorizationCodeRequestAuthenticationToken) context.getAuthentication();
+        String requested = authentication.getRedirectUri();
+        if (!McpOAuthRedirectUris.matches(
+                requested, context.getRegisteredClient().getRedirectUris())) {
+            throw new OAuth2AuthorizationCodeRequestAuthenticationException(
+                    new OAuth2Error(OAuth2ErrorCodes.INVALID_REQUEST,
+                            "Invalid redirect_uri.", null), null);
+        }
+        OAuth2AuthorizationCodeRequestAuthenticationValidator
+                .DEFAULT_SCOPE_VALIDATOR.accept(context);
+        if (McpOAuthScopes.mixesRemoteTerminalWithMcp(authentication.getScopes())) {
+            throw new OAuth2AuthorizationCodeRequestAuthenticationException(
+                    new OAuth2Error(OAuth2ErrorCodes.INVALID_SCOPE,
+                            "remote-terminal scope cannot be combined with linear-lite scopes.", null),
+                    authentication);
+        }
     }
 
     static ObjectMapper mcpOAuthAuthorizationObjectMapper() {
