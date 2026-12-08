@@ -1169,6 +1169,39 @@ export default function BlockNoteEditorReact(props: BlockNoteEditorReactProps) {
   )
 
   useEffect(() => {
+    const root = editorRootRef.current
+    if (!root) return
+    const selectedText = new WeakMap<Event, string>()
+    const captureSelection = (event: ClipboardEvent) => {
+      const view = editor.prosemirrorView
+      if (!(event.target instanceof Node) || !view.dom.contains(event.target)) return
+      const fragment = view.state.selection.content().content
+      const text = fragment.textBetween(0, fragment.size, '\n\n', node => {
+        if (node.type.name === 'mention') return `@${node.attrs.label}`
+        return node.type.spec.leafText?.(node) ?? ''
+      })
+      selectedText.set(event, text)
+    }
+    const writePlainText = (event: ClipboardEvent) => {
+      const text = selectedText.get(event)
+      // BlockNote writes Markdown to text/plain; retain its HTML formats and replace that value.
+      if (text && event.defaultPrevented && event.clipboardData?.types.includes('blocknote/html')) {
+        event.clipboardData.setData('text/plain', text)
+      }
+    }
+    root.addEventListener('copy', captureSelection, true)
+    root.addEventListener('cut', captureSelection, true)
+    root.addEventListener('copy', writePlainText)
+    root.addEventListener('cut', writePlainText)
+    return () => {
+      root.removeEventListener('copy', captureSelection, true)
+      root.removeEventListener('cut', captureSelection, true)
+      root.removeEventListener('copy', writePlainText)
+      root.removeEventListener('cut', writePlainText)
+    }
+  }, [editor])
+
+  useEffect(() => {
     if (documentIdResolved == null) return
     assetOverridesRef.current = new Map()
     setAssetOverrides(new Map())
