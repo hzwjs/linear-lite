@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CalendarDays, ChevronRight } from 'lucide-vue-next'
+import { CalendarDays, MoreHorizontal } from 'lucide-vue-next'
 import type { Priority, Task } from '../../types/domain'
 import {
   PriorityHighIcon,
@@ -10,12 +10,12 @@ import {
 } from '../../components/icons/PriorityIcons'
 import { getInitials, getAvatarColorByUsername } from '../../utils/avatar'
 import { getPriorityLabel } from '../../utils/enumLabels'
-import { getTaskDueState } from '../../utils/taskDueState'
+import { getTaskDueState, getTaskDueTone } from '../../utils/taskDueState'
 import { assigneeDisplayLabel } from '../../utils/taskAssigneeDisplay'
 import MobileStatusGlyph from './MobileStatusGlyph.vue'
 
 const props = defineProps<{ task: Task }>()
-defineEmits<{ open: [task: Task] }>()
+defineEmits<{ open: [task: Task]; more: [task: Task] }>()
 
 const priorityIcons = {
   urgent: PriorityUrgentIcon,
@@ -27,6 +27,7 @@ const priorityIcons = {
 const assigneeName = computed(() => assigneeDisplayLabel(props.task, '未分配'))
 const avatarColor = computed(() => getAvatarColorByUsername(assigneeName.value))
 const dueState = computed(() => getTaskDueState(props.task.dueDate))
+const dueTone = computed(() => getTaskDueTone(props.task.status, dueState.value))
 const dueLabel = computed(() => {
   if (!props.task.dueDate) return ''
   if (dueState.value.isToday) return '今天'
@@ -35,26 +36,30 @@ const dueLabel = computed(() => {
 </script>
 
 <template>
-  <button type="button" class="mobile-task-row" @click="$emit('open', task)">
-    <MobileStatusGlyph :status="task.status" :size="19" />
-    <span class="mobile-task-copy">
-      <span class="mobile-task-title">{{ task.title }}</span>
-      <span class="mobile-task-meta">
-        <span class="mobile-task-key" dir="rtl"><bdi dir="ltr">{{ task.id }}</bdi></span>
-        <span v-if="task.assigneeKey != null" class="mobile-avatar mobile-avatar--small" :style="avatarColor" :aria-label="`负责人：${assigneeName}`">
-          {{ getInitials(assigneeName) }}
-        </span>
-        <component
-          :is="priorityIcons[task.priority]"
-          class="mobile-priority-icon"
-          :size="16"
-          :aria-label="`优先级：${getPriorityLabel(task.priority)}`"
-        />
-        <span v-if="dueLabel" class="mobile-task-due" :class="{ 'is-overdue': dueState.isOverdue }">
-          <CalendarDays :size="14" aria-hidden="true" />{{ dueLabel }}
+  <div class="mobile-task-row">
+    <button type="button" class="mobile-task-row-main" @click="$emit('open', task)">
+      <MobileStatusGlyph :status="task.status" :size="19" />
+      <span class="mobile-task-copy">
+        <span class="mobile-task-title">{{ task.title }}</span>
+        <span class="mobile-task-meta">
+          <span class="mobile-task-key" dir="rtl"><bdi dir="ltr">{{ task.id }}</bdi></span>
+          <span v-if="task.assigneeKey != null" class="mobile-avatar mobile-avatar--small" :style="avatarColor" :aria-label="`负责人：${assigneeName}`">
+            {{ getInitials(assigneeName) }}
+          </span>
+          <component
+            :is="priorityIcons[task.priority]"
+            class="mobile-priority-icon"
+            :size="16"
+            :aria-label="`优先级：${getPriorityLabel(task.priority)}`"
+          />
+          <span v-if="dueLabel" class="mobile-task-due" :class="`is-${dueTone}`">
+            <CalendarDays :size="14" aria-hidden="true" />{{ dueLabel }}
+          </span>
         </span>
       </span>
-    </span>
-    <ChevronRight :size="17" class="mobile-task-chevron" aria-hidden="true" />
-  </button>
+    </button>
+    <button type="button" class="mobile-task-row-more" aria-haspopup="dialog" :aria-label="`${task.title}，更多操作`" @click="$emit('more', task)">
+      <MoreHorizontal :size="20" aria-hidden="true" />
+    </button>
+  </div>
 </template>

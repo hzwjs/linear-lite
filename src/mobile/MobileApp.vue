@@ -7,7 +7,7 @@ FORM: User-approved composition I, explicitly refined by removing its title/coun
 -->
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Bell, Check, ListTodo, LogOut, Plus, Search } from 'lucide-vue-next'
+import { Bell, Check, ListTodo, LogOut, Plus, Search, Star } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../store/authStore'
 import { useFavoriteStore } from '../store/favoriteStore'
@@ -42,6 +42,9 @@ const accountSheetOpen = ref(false)
 const focusSearchToken = ref(0)
 const initialized = ref(false)
 const createDirty = ref(false)
+const taskForActions = ref<Task | null>(null)
+const favoritePending = ref(false)
+const favoriteError = ref('')
 
 const isLogin = computed(() => route.path === '/login')
 const routeTaskId = computed(() => getRouteTaskId(route))
@@ -73,6 +76,30 @@ function openTask(task: Task) {
 
 function openTaskKey(taskKey: string) {
   router.push(buildTaskRoute(taskKey, projectStore.activeProjectId))
+}
+
+function openTaskActions(task: Task) {
+  taskForActions.value = task
+  favoriteError.value = ''
+}
+
+function closeTaskActions() {
+  taskForActions.value = null
+}
+
+async function toggleTaskFavorite() {
+  const task = taskForActions.value
+  if (!task || favoritePending.value) return
+  favoritePending.value = true
+  favoriteError.value = ''
+  try {
+    await favoriteStore.toggleFavorite(task)
+    if (taskForActions.value === task) closeTaskActions()
+  } catch {
+    if (taskForActions.value === task) favoriteError.value = '收藏状态更新失败，请重试。'
+  } finally {
+    favoritePending.value = false
+  }
 }
 
 function closeDetail() {
@@ -162,6 +189,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
           :task-id="routeTaskId"
           @back="closeDetail"
           @open-task="openTask"
+          @more-task="openTaskActions"
         />
         <MobileCreateTaskView v-else-if="createOpen" @close="closeCreate" @created="onCreated" @dirty="createDirty = $event" />
         <template v-else>
@@ -169,6 +197,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
             v-if="activeTab === 'tasks'"
             :focus-search-token="focusSearchToken"
             @open-task="openTask"
+            @more-task="openTaskActions"
             @open-projects="projectSheetOpen = true"
             @open-account="accountSheetOpen = true"
             @create="openCreate"
@@ -203,6 +232,14 @@ onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
     <MobileBottomSheet v-model="accountSheetOpen" title="账户">
       <div class="mobile-account-summary"><strong>{{ authStore.currentUser?.username }}</strong><span>Linear Lite</span></div>
       <button type="button" class="mobile-danger-row" @click="logout"><LogOut :size="19" />退出登录</button>
+    </MobileBottomSheet>
+
+    <MobileBottomSheet :model-value="taskForActions !== null" title="任务操作" @update:model-value="closeTaskActions">
+      <button v-if="taskForActions" type="button" class="mobile-task-action" :disabled="favoritePending" @click="toggleTaskFavorite">
+        <Star :size="19" :fill="favoriteStore.isFavorite(taskForActions.id) ? 'currentColor' : 'none'" aria-hidden="true" />
+        {{ favoriteStore.isFavorite(taskForActions.id) ? '取消收藏' : '收藏任务' }}
+      </button>
+      <p v-if="favoriteError" class="mobile-form-error" role="alert">{{ favoriteError }}</p>
     </MobileBottomSheet>
   </div>
 </template>

@@ -4,13 +4,13 @@ import { useI18n } from 'vue-i18n'
 import type { Task } from '../types/domain'
 import { taskApi } from '../services/api/task'
 import { assigneeDisplayLabel } from '../utils/taskAssigneeDisplay'
-import { formatBeijingDate } from '../utils/beijingTime'
 import { getStatusLabel } from '../utils/enumLabels'
 import { renderBody } from '../utils/blockNoteHtml'
 import { renderMarkdown } from '../utils/markdown'
 import TaskStatusIcon from './TaskStatusIcon.vue'
+import TaskCardDate from './TaskCardDate.vue'
 
-const props = defineProps<{ task: Task }>()
+const props = defineProps<{ task: Task; today: Date }>()
 const { t } = useI18n()
 const trigger = ref<HTMLElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
@@ -120,8 +120,14 @@ onBeforeUnmount(close)
           <span><span class="preview-label">{{ t('fieldLabel.progressPercent') }}</span> {{ detail.progressPercent }}%</span>
         </div>
         <div v-if="detail.plannedStartDate != null || detail.dueDate != null" class="preview-field-row">
-          <span v-if="detail.plannedStartDate != null"><span class="preview-label">{{ t('common.plannedStartDate') }}</span> {{ formatBeijingDate(detail.plannedStartDate) }}</span>
-          <span v-if="detail.dueDate != null"><span class="preview-label">{{ t('common.dueDate') }}</span> {{ formatBeijingDate(detail.dueDate) }}</span>
+          <span v-if="detail.plannedStartDate != null">
+            <span class="preview-label">{{ t('common.plannedStartDate') }}</span>
+            <TaskCardDate :value="detail.plannedStartDate" :today="today" />
+          </span>
+          <span v-if="detail.dueDate != null">
+            <span class="preview-label">{{ t('common.dueDate') }}</span>
+            <TaskCardDate :value="detail.dueDate" :due-status="detail.status" :today="today" />
+          </span>
         </div>
       </div>
       <div v-if="description" class="preview-description" v-html="description" />
@@ -153,6 +159,7 @@ onBeforeUnmount(close)
 .preview-fields { display: grid; gap: 4px; margin-top: 8px; font-size: var(--font-size-caption); }
 .preview-field-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .preview-label { color: var(--color-text-muted); }
+.preview-label + time { margin-inline-start: 4px; }
 .preview-status { display: inline-flex; align-items: center; gap: 5px; }
 .preview-description {
   max-block-size: min(150px, 28vh);

@@ -43,7 +43,7 @@ export const PriorityHighIcon = defineComponent({
         fill: 'currentColor',
         'aria-hidden': 'true',
         role: 'img',
-        class: 'priority-icon',
+        class: 'priority-icon priority-icon--high',
         xmlns: 'http://www.w3.org/2000/svg'
       }, [
         h('rect', { x: 1.5, y: 8, width: 3, height: 6, rx: 1 }),

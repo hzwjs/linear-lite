@@ -107,6 +107,21 @@ const isEditorOpen = computed(() => routeTaskId.value != null)
 const editorMode = computed<'create' | 'edit'>(() => (routeTaskId.value ? 'edit' : 'create'))
 
 const viewType = computed(() => viewModeStore.viewType)
+const workspaceToday = ref(new Date())
+watch(viewType, (layout, _, onCleanup) => {
+  if (layout !== 'board' && layout !== 'gantt') return
+  // 看板和甘特图按本地零点更新截止日期提示。
+  let timer: ReturnType<typeof setTimeout>
+  function refreshDay() {
+    const now = new Date()
+    workspaceToday.value = now
+    const midnight = new Date(now).setHours(24, 0, 0, 0)
+    timer = setTimeout(refreshDay, midnight - now.getTime())
+  }
+  refreshDay()
+  onCleanup(() => clearTimeout(timer))
+}, { immediate: true })
+
 const taskGroups = computed(() =>
   buildTaskGroups(store.filteredTasks, viewModeStore.effectiveViewConfig, props.users, {
     searchActive: store.searchQuery.trim().length > 0,
@@ -546,9 +561,11 @@ onUnmounted(() => {
                 v-for="task in group.tasks"
                 :key="task.id"
                 :task="task"
+                :today="workspaceToday"
               >
                 <TaskCard
                   :task="task"
+                  :today="workspaceToday"
                   :visible-properties="viewModeStore.visibleProperties"
                   :selected="issuePanelStore.selectedTaskId === task.id"
                   :opening="openingTaskId === task.id"
@@ -580,7 +597,7 @@ onUnmounted(() => {
           />
         </div>
         <div v-else-if="viewType === 'gantt'" class="gantt-wrap">
-          <GanttChart />
+          <GanttChart :today="workspaceToday" />
         </div>
       </section>
     </div>

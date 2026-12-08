@@ -155,7 +155,6 @@ onBeforeUnmount(() => {
     <div class="document-history__preview">
       <header class="document-history__preview-header">
         <div>
-          <span class="document-history__eyebrow">{{ selectedRevision ? t('documents.history') : t('documents.currentVersion') }}</span>
           <h1>{{ selectedTitle }}</h1>
           <p>{{ t('documents.historySavedBy', { editor: selectedEditor, time: formatDate(selectedTime) }) }}</p>
         </div>
@@ -178,7 +177,7 @@ onBeforeUnmount(() => {
       </div>
       <ol v-else class="document-history__list">
         <li>
-          <button type="button" class="document-history__item" :class="{ selected: selectedRevisionId == null }" @click="selectRevision(null)">
+          <button type="button" class="document-history__item" :class="{ selected: selectedRevisionId == null }" :aria-current="selectedRevisionId == null ? true : undefined" @click="selectRevision(null)">
             <strong>{{ t('documents.currentVersion') }}</strong>
             <span>{{ document.title }}</span>
             <time :datetime="document.updatedAt">{{ formatDate(document.updatedAt) }}</time>
@@ -188,7 +187,7 @@ onBeforeUnmount(() => {
           <h2>{{ groupLabel(group.key) }}</h2>
           <ol>
             <li v-for="revision in group.items" :key="revision.revisionId">
-              <button type="button" class="document-history__item" :class="{ selected: selectedRevisionId === revision.revisionId }" @click="selectRevision(revision.revisionId)">
+              <button type="button" class="document-history__item" :class="{ selected: selectedRevisionId === revision.revisionId }" :aria-current="selectedRevisionId === revision.revisionId ? true : undefined" @click="selectRevision(revision.revisionId)">
                 <strong>{{ revision.editorName ?? t('documents.historyDeletedUser') }}</strong>
                 <span>{{ revision.title }}</span>
                 <time :datetime="revision.createdAt">{{ formatDate(revision.createdAt) }}</time>
@@ -214,9 +213,8 @@ onBeforeUnmount(() => {
 .document-history { display: flex; min-width: 0; min-height: 0; flex: 1; background: var(--color-bg-base); }
 .document-history__preview { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
 .document-history__preview-header { display: flex; align-items: flex-start; gap: 24px; padding: 20px clamp(24px, 5vw, 72px) 18px; border-bottom: 1px solid var(--color-border-subtle); }
-.document-history__preview-header h1 { margin: 4px 0 0; font-size: clamp(20px, 2vw, 28px); font-weight: var(--font-weight-semibold); }
+.document-history__preview-header h1 { margin: 0; font-size: clamp(20px, 2vw, 28px); font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
 .document-history__preview-header p { margin: 6px 0 0; color: var(--color-text-secondary); font-size: var(--font-size-caption); }
-.document-history__eyebrow { color: var(--color-accent); font-size: var(--font-size-caption); font-weight: var(--font-weight-semibold); }
 .document-history__preview > .structured-document-editor { min-height: 0; flex: 1; overflow-y: auto; padding: 28px clamp(24px, 5vw, 72px); }
 .document-history__rail { display: flex; width: 320px; min-width: 280px; min-height: 0; flex-direction: column; border-left: 1px solid var(--color-border); background: var(--color-bg-subtle); }
 .document-history__rail-header { display: flex; min-height: 52px; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--color-border-subtle); }

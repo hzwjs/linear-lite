@@ -114,7 +114,7 @@ function dueDate(value: string | null): string {
 .task-title { overflow: hidden; color: var(--color-text-primary); font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .status-label { display: inline-flex; align-items: center; gap: 6px; min-height: 21px; color: var(--color-text-secondary); white-space: nowrap; }
 .date-cell { color: var(--color-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.date-cell--overdue { color: var(--analytics-critical); font-weight: 600; }
+.task-table .date-cell--overdue { color: var(--color-danger); font-weight: 600; }
 .table-body--loading { opacity: 0.38; }
 .table-loading { position: absolute; inset: 34px 0 0; display: grid; place-items: center; background: rgba(255, 255, 255, 0.62); color: var(--color-text-muted); font-size: 12px; }
 .ledger-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 150px; color: var(--color-text-muted); font-size: var(--font-size-caption); }

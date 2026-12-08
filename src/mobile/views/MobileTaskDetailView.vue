@@ -18,6 +18,7 @@ import type { Priority, Status, Task } from '../../types/domain'
 import type { CommentDto } from '../../types/comment'
 import { getInitials, getAvatarColorByUsername } from '../../utils/avatar'
 import { assigneeDisplayLabel } from '../../utils/taskAssigneeDisplay'
+import { getTaskDueState, getTaskDueTone } from '../../utils/taskDueState'
 import { renderBody } from '../../utils/blockNoteHtml'
 import { formatBeijingDate, BEIJING_TIME_ZONE } from '../../utils/beijingTime'
 import { renderMarkdown } from '../../utils/markdown'
@@ -27,7 +28,7 @@ import MobileStatusGlyph from '../components/MobileStatusGlyph.vue'
 import MobileTaskRow from '../components/MobileTaskRow.vue'
 
 const props = defineProps<{ taskId: string }>()
-const emit = defineEmits<{ back: []; 'open-task': [task: Task] }>()
+const emit = defineEmits<{ back: []; 'open-task': [task: Task]; 'more-task': [task: Task] }>()
 const taskStore = useTaskStore()
 const favoriteStore = useFavoriteStore()
 const projectStore = useProjectStore()
@@ -50,6 +51,10 @@ const descriptionExpanded = ref(false)
 const propertiesOpen = ref(false)
 
 const task = computed(() => taskStore.tasks.find((item) => item.id === props.taskId) || taskStore.taskByKeyCache[props.taskId] || null)
+const dueTone = computed(() => task.value
+  ? getTaskDueTone(task.value.status, getTaskDueState(task.value.dueDate))
+  : 'neutral'
+)
 const priorityIcons = { urgent: PriorityUrgentIcon, high: PriorityHighIcon, medium: PriorityMediumIcon, low: PriorityLowIcon } satisfies Record<Priority, typeof PriorityUrgentIcon>
 const statusLabels: Record<Status, string> = { backlog: '待规划', todo: '待处理', in_progress: '进行中', in_review: '待评审', done: '已完成', canceled: '已取消', duplicate: '重复' }
 const priorityLabels: Record<Priority, string> = { urgent: '紧急', high: '高', medium: '中', low: '低' }
@@ -248,7 +253,7 @@ onMounted(loadTask)
       </template>
       <template v-else>
         <section class="mobile-detail-hero">
-          <div class="mobile-detail-state-line"><span class="mobile-detail-project-name">{{ projectName }}</span><i aria-hidden="true" /><MobileStatusGlyph :status="task.status" :size="18" /><span>{{ statusLabels[task.status] }}</span><i aria-hidden="true" /><component :is="priorityIcons[task.priority]" :size="16" class="mobile-priority-icon" /><span>{{ priorityLabels[task.priority] }}优先级</span></div>
+          <div class="mobile-detail-state-line"><span class="mobile-detail-project-name">{{ projectName }}</span></div>
           <div class="mobile-detail-title-line"><h1>{{ title }}</h1><button type="button" class="mobile-icon-button mobile-detail-edit-button" aria-label="编辑任务内容" @click="startContentEdit"><Pencil :size="19" /></button></div>
           <div v-if="description" class="mobile-detail-description-copy markdown-body" :class="{ 'is-collapsed': hasLongDescription && !descriptionExpanded }" v-html="descriptionHtml" />
           <button v-if="hasLongDescription" type="button" class="mobile-detail-expand" @click="descriptionExpanded = !descriptionExpanded">{{ descriptionExpanded ? '收起描述' : '展开描述' }}</button>
@@ -257,11 +262,11 @@ onMounted(loadTask)
         </section>
 
         <section class="mobile-detail-info-section" aria-label="任务信息">
-          <button type="button" class="mobile-task-facts" :aria-label="`编辑任务信息：${statusLabels[task.status]}，${priorityLabels[task.priority]}优先级，负责人${assigneeName}，截止${localizedDate(task.dueDate)}`" @click="propertiesOpen = true">
+          <button type="button" class="mobile-task-facts" aria-haspopup="dialog" :aria-expanded="propertiesOpen" :aria-label="`编辑任务信息：${statusLabels[task.status]}，${priorityLabels[task.priority]}优先级，负责人${assigneeName}，截止${localizedDate(task.dueDate)}`" @click="propertiesOpen = true">
             <span><MobileStatusGlyph :status="task.status" :size="18" /><strong>{{ statusLabels[task.status] }}</strong></span>
             <span><component :is="priorityIcons[task.priority]" :size="17" class="mobile-priority-icon" /><strong>{{ priorityLabels[task.priority] }}</strong></span>
             <span><UserRound :size="18" /><strong>{{ assigneeName }}</strong></span>
-            <span><CalendarDays :size="18" /><strong>{{ localizedShortDate(task.dueDate) }}</strong></span>
+            <span class="mobile-task-fact-due" :class="`is-${dueTone}`"><CalendarDays :size="18" /><strong>{{ localizedShortDate(task.dueDate) }}</strong></span>
             <ChevronRight class="mobile-task-facts-chevron" :size="18" aria-hidden="true" />
           </button>
         </section>
@@ -269,7 +274,7 @@ onMounted(loadTask)
 
       <section class="mobile-detail-section mobile-detail-work-section">
         <h2>子任务 <span>{{ subtasks.length }}</span></h2>
-        <div v-if="subtasks.length" class="mobile-subtask-list"><MobileTaskRow v-for="subtask in subtasks" :key="subtask.id" :task="subtask" @open="emit('open-task', $event)" /></div>
+        <div v-if="subtasks.length" class="mobile-subtask-list"><MobileTaskRow v-for="subtask in subtasks" :key="subtask.id" :task="subtask" @open="emit('open-task', $event)" @more="emit('more-task', $event)" /></div>
         <p v-else class="mobile-section-empty">暂无子任务</p>
       </section>
 
@@ -302,7 +307,7 @@ onMounted(loadTask)
         <label><span><MobileStatusGlyph :status="task?.status || 'todo'" :size="19" />状态</span><select :value="task?.status" @change="updateField({ status: ($event.target as HTMLSelectElement).value as Status })"><option value="backlog">待规划</option><option value="todo">待处理</option><option value="in_progress">进行中</option><option value="in_review">待评审</option><option value="done">已完成</option><option value="canceled">已取消</option><option value="duplicate">重复</option></select></label>
         <label><span><component :is="priorityIcons[task?.priority || 'medium']" :size="17" class="mobile-priority-icon" />优先级</span><select :value="task?.priority" @change="updateField({ priority: ($event.target as HTMLSelectElement).value as Priority })"><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="urgent">紧急</option></select></label>
         <label><span><UserRound :size="18" />负责人</span><select :value="task?.assigneeKey ?? ''" @change="($event.target as HTMLSelectElement).value ? updateField({ assigneeKey: ($event.target as HTMLSelectElement).value }) : updateField({ clearAssignee: true })"><option value="">未分配</option><option v-for="assignee in assignees" :key="assignee.key" :value="assignee.key">{{ assignee.name }}{{ assignee.principalType === 'external' ? ' · 外部' : '' }}</option></select></label>
-        <label><span><CalendarDays :size="18" />截止日期</span><span class="mobile-date-control"><span>{{ localizedDate(task?.dueDate) }}</span><input type="date" lang="zh-CN" aria-label="选择截止日期" :value="toDateInput(task?.dueDate)" @change="($event.target as HTMLInputElement).value ? updateField({ dueDate: new Date(`${($event.target as HTMLInputElement).value}T23:59:59`).getTime() }) : updateField({ clearDueDate: true })"></span></label>
+        <label><span><CalendarDays :size="18" />截止日期</span><span class="mobile-date-control" :class="`is-${dueTone}`"><span>{{ localizedDate(task?.dueDate) }}</span><input type="date" lang="zh-CN" aria-label="选择截止日期" :value="toDateInput(task?.dueDate)" @change="($event.target as HTMLInputElement).value ? updateField({ dueDate: new Date(`${($event.target as HTMLInputElement).value}T23:59:59`).getTime() }) : updateField({ clearDueDate: true })"></span></label>
       </div>
     </MobileBottomSheet>
   </main>

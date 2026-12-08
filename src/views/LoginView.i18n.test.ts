@@ -30,7 +30,7 @@ describe('LoginView i18n', () => {
 
   it('switches preset strings when locale changes', () => {
     i18n.global.locale.value = 'zh-CN'
-    expect(i18n.global.t('auth.subtitle.login')).toBe('登录以继续')
+    expect(i18n.global.t('auth.action.resetPassword')).toBe('重置密码')
     expect(i18n.global.t('auth.action.signUp')).toBe('创建账号')
   })
 

@@ -435,9 +435,11 @@ onUnmounted(() => {
 .custom-select-option .option-label {
   flex: 1;
 }
-.custom-select-option:hover,
-.custom-select-option.highlighted {
+.custom-select-option:hover {
   background: var(--color-hover);
+}
+.custom-select-option.highlighted {
+  background: var(--color-accent-muted);
 }
 .custom-select-option.selected {
   background: var(--color-accent-muted);

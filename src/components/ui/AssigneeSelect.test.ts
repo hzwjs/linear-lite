@@ -30,7 +30,7 @@ async function mountSelect(
     messages: {
       'zh-CN': {
         common: { assignee: '负责人', unassigned: '未分配' },
-        assigneeSelect: { searchPlaceholder: '搜索负责人…', noResults: '没有匹配的成员', external: '外部' }
+        assigneeSelect: { searchPlaceholder: '搜索负责人…', noResults: '没有匹配的成员', external: '外部', clearSearch: '清除搜索' }
       }
     }
   }))
@@ -135,6 +135,34 @@ describe('AssigneeSelect', () => {
       { key: 'external:other', name: '其他负责人' }
     ], { key: 'external:missing', name: 'DTO 负责人' })
     expect(view.host.querySelector('.assignee-trigger-label')?.textContent).toBe('')
+    view.app.unmount()
+  })
+
+  it('renders placeholder avatar for unassigned, initials for members, divider, and clear search action', async () => {
+    const view = await mountSelect()
+    view.host.querySelector<HTMLButtonElement>('.assignee-trigger')!.click()
+    await nextTick()
+
+    const options = [...document.querySelectorAll<HTMLButtonElement>('.assignee-option')]
+    expect(options[0]!.querySelector('.assignee-avatar--placeholder')).not.toBeNull()
+    expect(options[2]!.querySelector('.assignee-avatar')?.textContent?.trim()).toBe('志文')
+    expect(document.querySelector('.assignee-divider')).not.toBeNull()
+
+    const search = document.querySelector<HTMLInputElement>('.assignee-search-input')!
+    search.value = '志文'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+
+    expect(document.querySelector('.assignee-divider')).toBeNull()
+    const clearBtn = document.querySelector<HTMLButtonElement>('.assignee-search-clear')!
+    expect(clearBtn).not.toBeNull()
+    clearBtn.click()
+    await nextTick()
+
+    expect(search.value).toBe('')
+    expect(document.querySelector('.assignee-search-clear')).toBeNull()
+    expect(document.querySelectorAll('.assignee-option')).toHaveLength(4)
+    expect(document.activeElement).toBe(search)
     view.app.unmount()
   })
 

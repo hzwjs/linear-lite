@@ -9,6 +9,7 @@ export interface CommandItem {
   label: string
   keywords: string[]
   icon?: unknown
+  iconProps?: Record<string, unknown>
   run: () => void
   /** 为 true 时执行后不关闭面板（用于进入二级列表） */
   keepOpen?: boolean
@@ -219,6 +220,7 @@ onUnmounted(() => {
             <component
               v-if="cmd.icon"
               :is="cmd.icon"
+              v-bind="cmd.iconProps"
               class="command-palette-icon"
               :aria-hidden="true"
             />
@@ -348,6 +350,8 @@ onUnmounted(() => {
   flex-shrink: 0;
   width: 18px;
   height: 18px;
+}
+.command-palette-icon:where(:not(.task-status-icon, .priority-icon--high, .priority-icon--urgent)) {
   color: var(--color-text-secondary);
 }
 .command-palette-label {

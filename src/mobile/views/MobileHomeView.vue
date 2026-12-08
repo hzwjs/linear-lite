@@ -17,6 +17,7 @@ const emit = defineEmits<{
   'open-task': [task: Task]
   'open-projects': []
   'open-account': []
+  'more-task': [task: Task]
   create: []
 }>()
 
@@ -130,7 +131,6 @@ watch(() => props.focusSearchToken, async () => {
     <MobileEmptyState
       v-else-if="visibleTasks.length === 0"
       :title="query || selectedStatuses.length ? '没有符合条件的任务' : scope === 'mine' ? '当前项目没有分配给你的任务' : '当前项目还没有任务'"
-      :description="query || selectedStatuses.length ? '调整搜索或筛选条件后再试。' : scope === 'mine' ? '可以切换到全部任务，或创建一个新任务。' : '创建任务后，它会出现在这里。'"
       :action="query || selectedStatuses.length ? '清除筛选' : '新建任务'"
       @action="query || selectedStatuses.length ? clearSearchAndFilters() : emit('create')"
     />
@@ -155,6 +155,7 @@ watch(() => props.focusSearchToken, async () => {
             :key="task.id"
             :task="task"
             @open="emit('open-task', $event)"
+            @more="emit('more-task', $event)"
           />
         </div>
       </article>

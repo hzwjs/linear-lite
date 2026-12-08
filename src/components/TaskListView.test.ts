@@ -6,6 +6,9 @@ import type { Task } from '../types/domain'
 import type { TaskGroup } from '../utils/taskView'
 import { useTaskStore } from '../store/taskStore'
 import TaskListView from './TaskListView.vue'
+import { copyTextToClipboard } from '../utils/clipboard'
+
+vi.mock('../utils/clipboard', () => ({ copyTextToClipboard: vi.fn(async () => true) }))
 
 vi.mock('./TaskRowStatusPicker.vue', async () => {
   const { defineComponent, h } = await import('vue')
@@ -109,6 +112,46 @@ describe('TaskListView active-list interactions', () => {
         .toEqual(['ENG-1', 'ENG-2'])
       expect(view.host.querySelectorAll('.task-meta-status')).toHaveLength(0)
       expect(view.host.querySelectorAll('[data-status-picker]')).toHaveLength(2)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('reports copy success for the activated row action', async () => {
+    const view = await mountList([makeGroup('todo', [makeTask('ENG-1')])], false)
+    try {
+      const idButton = view.host.querySelector<HTMLButtonElement>('.task-row-copy-key')!
+      const titleButton = view.host.querySelector<HTMLButtonElement>('.task-row-copy-title')!
+      idButton.click()
+      await vi.waitFor(() => expect(idButton.getAttribute('aria-label')).toBe('任务编号已复制'))
+      expect(titleButton.getAttribute('aria-label')).toBe('复制标题')
+      expect(copyTextToClipboard).toHaveBeenLastCalledWith('ENG-1')
+
+      titleButton.click()
+      await vi.waitFor(() => expect(titleButton.getAttribute('aria-label')).toBe('已复制'))
+      expect(idButton.getAttribute('aria-label')).toBe('复制任务编号')
+      expect(copyTextToClipboard).toHaveBeenLastCalledWith('Task ENG-1')
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('keeps batch selection distinct from status in the task rows and action menu', async () => {
+    const view = await mountList([makeGroup('all', [makeTask('ENG-1'), makeTask('ENG-2', 'done')])], false)
+    try {
+      const row = view.host.querySelector<HTMLElement>('[data-task-id="ENG-2"]')!
+      row.querySelector<HTMLInputElement>('.task-row-checkbox')!.click()
+      await nextTick()
+      expect(row.classList.contains('selected')).toBe(true)
+      expect(view.host.querySelector('[data-task-id="ENG-1"]')?.classList.contains('selected')).toBe(false)
+
+      document.querySelector<HTMLButtonElement>('.bulk-action-btn')!.click()
+      await nextTick()
+      document.querySelector<HTMLElement>('#cmd-change-status')!.click()
+      await nextTick()
+      for (const status of ['backlog', 'todo', 'in_progress', 'in_review', 'done', 'canceled', 'duplicate']) {
+        expect(document.querySelector(`#cmd-bulk-status-${status} .task-status-icon--${status}`)).not.toBeNull()
+      }
     } finally {
       view.unmount()
     }

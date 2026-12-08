@@ -98,6 +98,7 @@ describe('active list status updates', () => {
     if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView
     else delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView
     vi.unstubAllGlobals()
+    vi.useRealTimers()
   })
 
   it('keeps backlog rows headerless and records backlog as their detail source', async () => {
@@ -110,6 +111,56 @@ describe('active list status updates', () => {
     row.click()
     await flush()
     expect(view.panel.workspaceSourceLabel).toBe('待规划')
+  })
+
+  it('uses the list status icons on board cards and status columns, including the selected card', async () => {
+    const statuses = ['backlog', 'todo', 'in_progress', 'in_review', 'done', 'canceled', 'duplicate'] as const
+    const { host, panel } = await mountWorkspace(statuses.map(status => task(status, { status })))
+    const mode = useViewModeStore()
+    mode.setScope('all')
+    mode.setView('board')
+    panel.setSelectedTask('done')
+    await nextTick()
+    for (const status of statuses) {
+      const card = host.querySelector(`.task-card[data-task-id="${status}"]`)!
+      const icon = `.task-status-icon--${status}`
+      expect(card.querySelector(icon)).toBeTruthy()
+      expect(card.closest('.column')?.querySelector(`.column-header ${icon}`)).toBeTruthy()
+      expect(card.classList.contains('selected')).toBe(status === 'done')
+    }
+    mode.setGroupBy('priority')
+    await nextTick()
+    expect(host.querySelector('.column-header .task-status-icon')).toBeNull()
+    expect(host.querySelectorAll('.task-card .task-status-icon')).toHaveLength(statuses.length)
+  })
+
+  it('advances active due dates at local midnight and leaves planned dates and closed tasks neutral', async () => {
+    const dueDate = new Date(2026, 10, 30).getTime()
+    const plannedStartDate = new Date(2026, 10, 29).getTime()
+    const { host } = await mountWorkspace([
+      task('active', { dueDate, plannedStartDate }),
+      task('closed', { dueDate, status: 'done' })
+    ])
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 10, 30, 23, 59, 59))
+    const mode = useViewModeStore()
+    mode.setScope('all')
+    mode.setView('board')
+    await nextTick()
+    const active = host.querySelector('[data-task-id="active"]')!
+    const closed = host.querySelector('[data-task-id="closed"]')!
+    const due = active.querySelector('time[data-tone]')!
+    expect(due.getAttribute('data-tone')).toBe('attention')
+    expect(due.getAttribute('datetime')).toBe('2026-11-30')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(due.getAttribute('data-tone')).toBe('danger')
+    expect(due.getAttribute('title')).toContain('已逾期 1 天')
+    expect(closed.querySelector('time')?.getAttribute('data-tone')).toBe('neutral')
+    mode.toggleVisibleProperty('dueDate')
+    await nextTick()
+    expect(active.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-29')
+    expect(active.querySelector('[data-tone]')).toBeNull()
+    expect(closed.querySelector('time')).toBeNull()
   })
 
   it('highlights a valid board drop target and saves through the task status lane', async () => {

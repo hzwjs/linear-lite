@@ -52,9 +52,10 @@ import { saveTaskEditDraft, clearTaskEditDraft, readTaskEditDraft } from '../uti
 import { blockNoteDocHasPersistableContent, parseBlockNoteStoredBlocks } from '../utils/blockNoteDescription'
 import { buildInitialAgentPrompt } from '../utils/agentPrompt'
 import { getPriorityLabel, getStatusLabel } from '../utils/enumLabels'
-import { getTaskDueState } from '../utils/taskDueState'
+import { getTaskDueState, getTaskDueTone } from '../utils/taskDueState'
 import { captureTaskLoadContext, isTaskLoadStale } from '../utils/taskLoadContext'
 import { readTaskDetailSnapshot } from '../utils/taskDetailPreload'
+import TaskTitleField from './TaskTitleField.vue'
 import BlockNoteEditorWrapper from './BlockNoteEditorWrapper.vue'
 import CommentThreadList from './comments/CommentThreadList.vue'
 import CustomSelect from './ui/CustomSelect.vue'
@@ -224,7 +225,10 @@ const shouldShowAgentPanel = computed(() =>
 )
 
 const activityDisplayItems = computed(() =>
-  groupTaskActivitiesForDisplay(activities.value.filter(isTaskActivityTimelineEvent))
+  groupTaskActivitiesForDisplay(activities.value.filter(isTaskActivityTimelineEvent)).map((item) => {
+    const status = activityDisplayStatus(item)
+    return { item, status, icon: status ? null : activityDisplayIcon(item) }
+  })
 )
 
 function activityDisplayRowKey(item: TaskActivityDisplayItem): string {
@@ -244,6 +248,13 @@ function activityDisplaySource(item: TaskActivityDisplayItem): TaskActivity {
 
 function activityDisplayActor(item: TaskActivityDisplayItem): string {
   return item.actorName
+}
+
+function activityDisplayStatus(item: TaskActivityDisplayItem): Status | null {
+  const activity = activityDisplaySource(item)
+  if (activity.actionType !== 'changed' || activity.fieldName !== 'status') return null
+  const option = statusOptions.value.find((candidate) => candidate.value === activity.newValue)
+  return option ? option.value as Status : null
 }
 
 function activityDisplayIcon(item: TaskActivityDisplayItem): Component | null {
@@ -355,10 +366,9 @@ const workspaceSourceLabel = computed(() => {
 })
 const taskDueState = computed(() => getTaskDueState(parseDateInputValue(formDueDate.value), new Date(dueStateNow.value)))
 const taskDueDateToneClass = computed(() => {
-  if (formStatus.value === 'done') return ''
-  const state = taskDueState.value
-  if (state.kind === 'today') return 'prop-trigger--due-today'
-  if (state.kind === 'overdue') return 'prop-trigger--due-overdue'
+  const tone = getTaskDueTone(formStatus.value, taskDueState.value)
+  if (tone === 'attention') return 'prop-trigger--due-today'
+  if (tone === 'danger') return 'prop-trigger--due-overdue'
   return ''
 })
 const showAttachmentBody = computed(
@@ -1769,13 +1779,11 @@ async function toggleDescriptionFullscreen() {
       <div class="editor-content">
         <div class="editor-content-scroll">
         <section class="content-section content-section--title">
-          <input
+          <TaskTitleField
             v-model="formTitle"
-            type="text"
-            class="title-input"
+            input-class="title-input"
             :placeholder="t('taskEditor.issueTitlePlaceholder')"
-            autofocus
-            @keydown.enter.exact.prevent="focusDescription"
+            @enter="focusDescription"
           />
         </section>
 
@@ -2238,16 +2246,17 @@ async function toggleDescriptionFullscreen() {
             <div v-else class="activity-list-wrap">
               <template v-if="activityDisplayItems.length">
                 <div
-                  v-for="item in activityDisplayItems"
+                  v-for="{ item, status, icon } in activityDisplayItems"
                   :key="activityDisplayRowKey(item)"
                   class="activity-item"
                 >
                   <span
-                    v-if="activityDisplayIcon(item)"
+                    v-if="status || icon"
                     class="activity-event-icon"
                     aria-hidden="true"
                   >
-                    <component :is="activityDisplayIcon(item)" :size="16" />
+                    <TaskStatusIcon v-if="status" :status="status" :size="16" />
+                    <component :is="icon" v-else :size="16" />
                   </span>
                   <span
                     v-else
@@ -2619,7 +2628,7 @@ async function toggleDescriptionFullscreen() {
   background: var(--color-bg-hover);
 }
 .task-key-copy-feedback {
-  color: var(--color-success, #16a34a);
+  color: var(--color-success);
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
 }
@@ -3134,16 +3143,11 @@ async function toggleDescriptionFullscreen() {
   flex-shrink: 0;
 }
 
-.content-section--title .title-input {
+.content-section--title .task-title-field {
   font-size: var(--task-editor-issue-title-size);
   font-weight: 700;
   line-height: 1.18;
   letter-spacing: -0.035em;
-  caret-color: var(--color-accent);
-}
-
-.content-section--title .title-input:focus-visible {
-  outline: none;
 }
 
 .content-section.description-section {
@@ -3550,7 +3554,7 @@ async function toggleDescriptionFullscreen() {
   transition: width 0.15s ease-out;
 }
 .linear-placeholder--error {
-  color: var(--color-text-error, #c00);
+  color: var(--color-danger);
 }
 .linear-create-btn {
   display: flex;

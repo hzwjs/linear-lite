@@ -4,14 +4,14 @@ import { useI18n } from 'vue-i18n'
 import { Calendar, CalendarClock } from 'lucide-vue-next'
 import CustomDatePicker from './ui/CustomDatePicker.vue'
 import { formatDateInputValue, parseDateInputValue } from '../utils/taskDate'
+import type { TaskDueTone } from '../utils/taskDueState'
 
 const props = defineProps<{
   taskId: string
   /** 毫秒时间戳，空为未设置 */
   dateMs: number | null | undefined
   variant: 'planned' | 'due'
-  /** 仅 variant=due 时用于逾期样式 */
-  overdue?: boolean
+  dueTone?: TaskDueTone
 }>()
 
 const emit = defineEmits<{
@@ -74,7 +74,7 @@ function onClear() {
         <button
           type="button"
           class="task-row-inline-date-trigger"
-          :class="{ overdue: variant === 'due' && overdue }"
+          :data-tone="dueTone"
           :title="columnTitle"
           :aria-label="columnTitle"
           :aria-expanded="isOpen"
@@ -124,14 +124,9 @@ function onClear() {
 .task-row-inline-date-trigger:hover {
   color: var(--color-text-primary);
 }
-.task-row-inline-date-trigger.overdue {
-  color: var(--color-status-warning);
-  font-weight: var(--font-weight-medium);
-}
-.task-row-inline-date-trigger.overdue .task-meta-date-icon {
-  color: var(--color-status-warning);
-  opacity: 1;
-}
+.task-row-inline-date-trigger[aria-expanded='true'] { background: var(--color-accent-muted); }
+.task-row-inline-date-trigger[data-tone='attention'] { color: var(--color-attention); }
+.task-row-inline-date-trigger[data-tone='danger'] { color: var(--color-danger); font-weight: var(--font-weight-medium); }
 .task-row-inline-date-trigger:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
@@ -140,7 +135,7 @@ function onClear() {
   flex-shrink: 0;
   width: 14px;
   height: 14px;
-  color: var(--color-text-secondary);
+  color: inherit;
 }
 .task-row-date-clear-btn {
   width: 100%;

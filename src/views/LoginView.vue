@@ -173,10 +173,7 @@ async function onSubmit() {
 <template>
   <div class="login-view">
     <div class="login-card">
-      <h1 class="login-title">{{ t('app.name') }}</h1>
-      <p class="login-subtitle">
-        {{ isLoginMode ? t('auth.subtitle.login') : isRegisterMode ? t('auth.subtitle.register') : t('auth.subtitle.reset') }}
-      </p>
+      <h1 class="login-title">{{ isResetMode ? t('auth.action.resetPassword') : t('app.name') }}</h1>
       <div v-if="!isResetMode" class="login-tabs">
         <button
           type="button"
@@ -315,15 +312,10 @@ async function onSubmit() {
   border-radius: var(--border-radius-lg);
 }
 .login-title {
-  margin: 0 0 4px;
+  margin: 0 0 24px;
   font-size: 20px;
   font-weight: 600;
   color: var(--color-text-primary);
-}
-.login-subtitle {
-  margin: 0 0 24px;
-  font-size: 13px;
-  color: var(--color-text-secondary);
 }
 .login-form {
   display: flex;
@@ -344,8 +336,9 @@ async function onSubmit() {
   color: var(--color-text-secondary);
 }
 .login-tab.active {
-  border-color: var(--color-accent);
-  color: var(--color-text-primary);
+  border-color: var(--color-accent-muted-border);
+  background: var(--color-accent-muted);
+  color: var(--color-accent-text);
 }
 .login-input {
   width: 100%;
@@ -407,7 +400,7 @@ async function onSubmit() {
   color: var(--color-text-on-accent);
   border-radius: var(--radius-md);
   font-size: 14px;
-  font-weight: 500;
+  font-weight: var(--font-weight-semibold);
   transition: background var(--transition-fast);
 }
 .login-submit:hover:not(:disabled) {

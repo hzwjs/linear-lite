@@ -1,8 +1,11 @@
-import { createApp, nextTick } from 'vue'
+import { createApp, h, nextTick, ref } from 'vue'
+import type { FrappeGanttTask } from 'frappe-gantt'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { i18n } from '../i18n'
 import { useTaskStore } from '../store/taskStore'
+import { useIssuePanelStore } from '../store/issuePanelStore'
+import { useViewModeStore } from '../store/viewModeStore'
 import { parseDateInputValue } from '../utils/taskDate'
 import GanttChart from './GanttChart.vue'
 
@@ -23,8 +26,24 @@ vi.mock('frappe-gantt', () => ({
     selector: string
     tasks: unknown[]
     options: Record<string, (...args: unknown[]) => unknown>
-    refresh = vi.fn((tasks: unknown[]) => {
+    refresh = vi.fn((tasks: FrappeGanttTask[]) => {
       this.tasks = tasks
+      const host = document.querySelector(this.selector)!
+      host.querySelector('svg')?.remove()
+      const ns = 'http://www.w3.org/2000/svg'
+      const svg = document.createElementNS(ns, 'svg')
+      for (const task of tasks) {
+        const group = document.createElementNS(ns, 'g')
+        group.classList.add('bar-wrapper')
+        group.dataset.id = task.id
+        const label = document.createElementNS(ns, 'text')
+        label.classList.add('bar-label')
+        label.innerHTML = task.name
+        group.append(label)
+        svg.append(group)
+      }
+      host.append(svg)
+      this.options.on_view_change?.()
     })
     clear = vi.fn()
     scroll_current = vi.fn()
@@ -51,12 +70,12 @@ vi.mock('frappe-gantt', () => ({
   }
 }))
 
-async function mountChart(pinia: Pinia) {
+async function mountChart(pinia: Pinia, today = ref(new Date(2026, 0, 1))) {
   const container = document.createElement('div')
   document.body.appendChild(container)
 
   setActivePinia(pinia)
-  const app = createApp(GanttChart)
+  const app = createApp({ render: () => h(GanttChart, { today: today.value }) })
   app.use(pinia)
   app.use(i18n)
   app.mount(container)
@@ -153,6 +172,57 @@ describe('GanttChart', () => {
       const instance = ganttInstances[0]
       view.unmount()
       expect(instance?.clear).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('preserves selection and distinguishes real deadlines from layout dates after a day change', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useTaskStore()
+    const panel = useIssuePanelStore()
+    useViewModeStore().setScope('all')
+    const today = ref(new Date(2026, 3, 5))
+    const yesterday = new Date(2026, 3, 4).getTime()
+    const task = { title: 'Pay <fees> & file', status: 'todo', priority: 'medium', createdAt: yesterday, updatedAt: yesterday } as const
+    store.tasks = [
+      { ...task, id: 'ENG 1', dueDate: today.value.getTime() },
+      { ...task, id: 'closed', status: 'done', dueDate: yesterday },
+      { ...task, id: 'planned', plannedStartDate: yesterday },
+      { ...task, id: 'undated' }
+    ]
+    panel.setSelectedTask('ENG 1')
+    const view = await mountChart(pinia, today)
+    const bar = (id: string) => view.container.querySelector<SVGGElement>(`.bar-wrapper[data-id="${id}"]`)!
+    try {
+      expect(bar('ENG_1').dataset.taskStatus).toBe('todo')
+      expect(bar('ENG_1').getAttribute('aria-pressed')).toBe('true')
+      expect(bar('ENG_1').querySelector('.bar-label')?.textContent).toBe('Pay <fees> & file · Due today')
+      expect(bar('ENG_1').querySelector('[data-tone="attention"]')).toBeTruthy()
+      for (const id of ['closed', 'planned', 'undated']) expect(bar(id).querySelector('[data-tone]')).toBeNull()
+
+      const instance = ganttInstances[0]!
+      instance.refresh.mockClear()
+      bar('closed').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await nextTick()
+      expect(panel.selectedTaskId).toBe('closed')
+      expect(bar('closed').getAttribute('aria-pressed')).toBe('true')
+      expect(bar('ENG_1').getAttribute('aria-pressed')).toBe('false')
+      bar('ENG_1').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
+      await nextTick()
+      expect(panel.selectedTaskId).toBe('ENG 1')
+      expect(instance.refresh).not.toHaveBeenCalled()
+
+      today.value = new Date(2026, 3, 6)
+      await nextTick()
+      expect(bar('ENG_1').querySelector('[data-tone="danger"]')?.textContent).toContain('Overdue by 1 day')
+      expect(bar('ENG_1').getAttribute('aria-pressed')).toBe('true')
+      expect(bar('closed').querySelector('[data-tone]')).toBeNull()
+      store.tasks[0]!.status = 'canceled'
+      await nextTick()
+      expect(bar('ENG_1').dataset.taskStatus).toBe('canceled')
+      expect(bar('ENG_1').querySelector('[data-tone]')).toBeNull()
+    } finally {
+      view.unmount()
     }
   })
 

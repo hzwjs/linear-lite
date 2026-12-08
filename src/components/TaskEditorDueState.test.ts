@@ -283,10 +283,10 @@ describe('TaskEditor due state', () => {
     }
   })
 
-  it('does not mark the due date for completed tasks', async () => {
+  it.each(['done', 'canceled', 'duplicate'] as const)('does not mark the due date for %s tasks', async (status) => {
     const view = await mountEditor(
       createTask({
-        status: 'done',
+        status,
         completedAt: localDate(2026, 4, 10).getTime(),
         dueDate: localDate(2026, 4, 7).getTime()
       })
@@ -295,6 +295,26 @@ describe('TaskEditor due state', () => {
     try {
       expect(view.container.querySelector('.prop-trigger--due-today')).toBeNull()
       expect(view.container.querySelector('.prop-trigger--due-overdue')).toBeNull()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('uses the shared status glyph in status-change activity', async () => {
+    vi.mocked(activityApi.list).mockResolvedValue([{
+      id: 1,
+      actionType: 'changed',
+      fieldName: 'status',
+      oldValue: 'todo',
+      newValue: 'done',
+      actorName: '测试用户',
+      createdAt: Date.now()
+    }])
+    const view = await mountEditor(createTask())
+
+    try {
+      await nextTick()
+      expect(view.container.querySelector('.activity-event-icon .task-status-icon--done')).not.toBeNull()
     } finally {
       view.unmount()
     }

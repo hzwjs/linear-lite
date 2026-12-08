@@ -68,7 +68,7 @@ function completionWidth(item: AssigneeCount): string {
 .assignee-name { overflow: hidden; color: var(--color-text-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .assignee-numbers { color: var(--color-text-muted); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .throughput-track { height: 3px; overflow: hidden; border-radius: var(--radius-xs); background: var(--color-bg-hover); }
-.throughput-fill { display: block; height: 100%; border-radius: inherit; background: var(--analytics-positive); }
+.throughput-fill { display: block; height: 100%; border-radius: inherit; background: var(--color-success); }
 .in-progress { color: var(--color-text-muted); font-size: var(--font-size-caption); white-space: nowrap; }
 .panel-empty { padding: 32px 0; color: var(--color-text-muted); font-size: 12px; }
 

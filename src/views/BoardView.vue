@@ -1326,11 +1326,16 @@ function onClickOutsideDisplay(event: MouseEvent) {
 .popover-display-option {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 0;
+  gap: 8px;
+  padding: 5px 4px;
+  border-radius: var(--radius-xs);
   font-size: var(--font-size-caption);
   color: var(--color-text-primary);
   cursor: pointer;
+  transition: background var(--transition-fast);
+}
+.popover-display-option:hover {
+  background: var(--color-bg-hover);
 }
 .popover-display-option input[type="checkbox"],
 .filter-check input[type="checkbox"] {
@@ -1340,18 +1345,38 @@ function onClickOutsideDisplay(event: MouseEvent) {
   width: 15px;
   height: 15px;
   margin: 0;
+  flex-shrink: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-base);
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.popover-display-option input[type="checkbox"]:checked,
+.filter-check input[type="checkbox"]:checked {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+.popover-display-option input[type="checkbox"]:checked::after,
+.filter-check input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--color-text-on-accent);
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
 }
 .filter-check {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   padding: 0 2px;
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
   cursor: pointer;
-}
-.filter-check input {
-  margin: 0;
 }
 
 /* Suspense fallback 与内容区占位 */

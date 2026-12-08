@@ -18,6 +18,7 @@ const strokeWidth = 3
   <svg
     v-if="status === 'in_progress' || status === 'done'"
     class="task-status-icon"
+    :data-task-status="status"
     :class="`task-status-icon--${status}`"
     :width="size"
     :height="size"
@@ -38,6 +39,7 @@ const strokeWidth = 3
     :is="outlineIcons[status]"
     v-else
     class="task-status-icon"
+    :data-task-status="status"
     :class="`task-status-icon--${status}`"
     :size="size"
     :stroke-width="strokeWidth"
@@ -46,13 +48,6 @@ const strokeWidth = 3
 </template>
 
 <style scoped>
-.task-status-icon { flex-shrink: 0; vertical-align: middle; }
-.task-status-icon--todo { color: var(--color-status-todo); }
-.task-status-icon--in_progress { color: var(--color-status-in-progress); }
-.task-status-icon--in_review { color: var(--color-status-in-review); }
-.task-status-icon--done { color: var(--color-success); }
-.task-status-icon--backlog,
-.task-status-icon--canceled { color: var(--color-text-muted); }
-.task-status-icon--duplicate { color: var(--color-status-duplicate); }
+.task-status-icon { flex-shrink: 0; vertical-align: middle; color: var(--task-status-color); }
 .task-status-icon-check { stroke: var(--color-text-on-accent); }
 </style>

@@ -1,19 +1,26 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import Gantt from 'frappe-gantt'
+import Gantt, { type FrappeGanttTask } from 'frappe-gantt'
 import '../styles/frappe-gantt.css'
 import { useTaskStore } from '../store/taskStore'
 import { useViewModeStore } from '../store/viewModeStore'
+import { useIssuePanelStore } from '../store/issuePanelStore'
 import { dateRangeToTaskPatch, getGanttRows } from '../utils/ganttChart'
+import { frappeGanttTaskId } from '../utils/ganttTaskMap'
+import { getTaskDueState, getTaskDueTone } from '../utils/taskDueState'
+import { getStatusLabel, getTaskDueHint } from '../utils/enumLabels'
 import { formatDateInputValue, parseDateInputValue, todayDateInputValue } from '../utils/taskDate'
 
 const UPDATE_DEBOUNCE_MS = 320
+const SVG_NS = 'http://www.w3.org/2000/svg'
 
 let nextChartId = 0
 
+const props = defineProps<{ today: Date }>()
 const store = useTaskStore()
 const viewModeStore = useViewModeStore()
+const issuePanel = useIssuePanelStore()
 const { t, locale } = useI18n()
 const chartHostRef = ref<HTMLElement | null>(null)
 const chartId = `gantt-chart-${++nextChartId}`
@@ -27,9 +34,25 @@ const ganttFlatRoots = computed(
     store.filterLabelIds.length > 0
 )
 
-const rows = computed(() =>
-  getGanttRows(store.filteredTasks, viewModeStore.viewConfig, ganttFlatRoots.value)
-)
+const tasksByBarId = computed(() => new Map(store.filteredTasks.map(task => [frappeGanttTaskId(task.id), task])))
+const rows = computed(() => {
+  const layout = getGanttRows(store.filteredTasks, viewModeStore.viewConfig, ganttFlatRoots.value)
+  // Frappe 将 name 插入 SVG innerHTML，并据此测量条内外文字。用文本节点保留标题原文。
+  const label = document.createElementNS(SVG_NS, 'text')
+  return layout.map(row => {
+    const task = tasksByBarId.value.get(row.id)!
+    const due = getTaskDueState(task.dueDate, props.today)
+    const tone = getTaskDueTone(task.status, due)
+    label.textContent = row.name
+    if (tone !== 'neutral') {
+      const hint = document.createElementNS(SVG_NS, 'tspan')
+      hint.dataset.tone = tone
+      hint.textContent = ` · ${getTaskDueHint(tone, due.dayCount)}`
+      label.append(hint)
+    }
+    return { ...row, name: label.innerHTML }
+  })
+})
 const hasRows = computed(() => rows.value.length > 0)
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null
@@ -40,7 +63,7 @@ let pendingDateUpdate:
     }
   | null = null
 
-const displayRows = shallowRef<any[]>([])
+const displayRows = shallowRef<FrappeGanttTask[]>([])
 let frozenIds: string[] | null = null
 const TODAY_ANCHOR_ID = '__gantt_today_anchor__'
 const GANTT_DAY_PADDING_MS = 7 * 24 * 60 * 60 * 1000
@@ -64,6 +87,41 @@ watch(
 function refreshChart(nextRows = displayRows.value) {
   if (!ganttRef.value) return
   ganttRef.value.refresh(nextRows)
+}
+
+const barsByTaskId = new Map<string, SVGGElement>()
+function prepareBars() {
+  barsByTaskId.clear()
+  for (const bar of chartHostRef.value?.querySelectorAll<SVGGElement>('.bar-wrapper[data-id]') ?? []) {
+    const task = tasksByBarId.value.get(bar.dataset.id!)
+    if (!task) continue // 用于定位今天的锚点不是任务。
+    barsByTaskId.set(task.id, bar)
+    bar.dataset.taskStatus = task.status
+    bar.setAttribute('role', 'button')
+    bar.setAttribute('tabindex', '0')
+    bar.setAttribute('aria-pressed', String(issuePanel.selectedTaskId === task.id))
+    const title = document.createElementNS(SVG_NS, 'title')
+    const parts = [task.title, getStatusLabel(task.status)]
+    if (task.dueDate != null) parts.push(`${t('common.dueDate')} ${formatDateInputValue(task.dueDate)}`)
+    const hint = bar.querySelector('tspan[data-tone]')?.textContent
+    title.textContent = parts.join(' · ') + (hint ?? '')
+    bar.prepend(title)
+    bar.setAttribute('aria-label', title.textContent)
+  }
+}
+
+watch(() => issuePanel.selectedTaskId, (selected, previous) => {
+  if (previous != null) barsByTaskId.get(previous)?.setAttribute('aria-pressed', 'false')
+  if (selected != null) barsByTaskId.get(selected)?.setAttribute('aria-pressed', 'true')
+})
+
+function selectBar(event: Event) {
+  const bar = event.target instanceof Element ? event.target.closest<SVGGElement>('.bar-wrapper[data-task-status]') : null
+  if (!bar) return
+  const task = tasksByBarId.value.get(bar.dataset.id!)
+  if (!task) return
+  if (event instanceof KeyboardEvent) event.preventDefault()
+  issuePanel.setSelectedTask(task.id)
 }
 
 function scrollToToday() {
@@ -151,13 +209,15 @@ onMounted(() => {
     today_button: false,
     readonly_progress: true,
     popup: false,
+    on_view_change: prepareBars,
     on_date_change(task, start, end) {
-      if (!task?.id) return
+      const source = tasksByBarId.value.get(task.id)
+      if (!source) return
       // Freeze the sorting order so the adjusted task doesn't visually jump to a new row
       if (!frozenIds && displayRows.value.length > 0) {
         frozenIds = displayRows.value.map(r => r.id)
       }
-      scheduleDateUpdate(String(task.id), start, end)
+      scheduleDateUpdate(source.id, start, end)
     }
   })
   // 任务常在 fetch 完成后才写入 store，首帧可能为空，需与当前 rows 对齐
@@ -179,10 +239,11 @@ watch(
     let finalRows = nextRows
     if (frozenIds) {
       const rowMap = new Map(nextRows.map(r => [r.id, r]))
-      const preserved: any[] = []
+      const preserved: typeof nextRows = []
       for (const id of frozenIds) {
-        if (rowMap.has(id)) {
-          preserved.push(rowMap.get(id))
+        const row = rowMap.get(id)
+        if (row) {
+          preserved.push(row)
           rowMap.delete(id)
         }
       }
@@ -224,7 +285,8 @@ onUnmounted(() => {
     <div v-if="!hasRows" class="gantt-chart__empty">
       {{ t('boardView.ganttEmpty') }}
     </div>
-    <div :id="chartId" ref="chartHostRef" class="gantt-chart__canvas" />
+    <div :id="chartId" ref="chartHostRef" class="gantt-chart__canvas"
+      @click="selectBar" @keydown.enter="selectBar" @keydown.space="selectBar" />
   </div>
 </template>
 
@@ -313,12 +375,29 @@ onUnmounted(() => {
 
 .gantt-chart :deep(.gantt .bar-label) {
   font-family: inherit;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 
+.gantt-chart :deep(.bar-wrapper[data-task-status]) {
+  --g-bar-color: color-mix(in srgb, var(--task-status-color) 9%, var(--color-bg-base));
+  --g-bar-border: var(--task-status-color);
+  --g-progress-color: color-mix(in srgb, var(--task-status-color) 22%, var(--color-bg-base));
+}
+.gantt-chart :deep(.bar-wrapper[aria-pressed='true']) {
+  --g-bar-color: var(--color-accent-muted);
+  --g-bar-border: var(--color-accent);
+  --gantt-bar-stroke-width: 3px;
+}
+.gantt-chart :deep(.bar-wrapper:focus-visible) {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+.gantt-chart :deep(.bar-label [data-tone='attention']) { fill: var(--color-attention); }
+.gantt-chart :deep(.bar-label [data-tone='danger']) { fill: var(--color-danger); }
 .gantt-chart :deep(.gantt .bar-wrapper .bar) {
-  stroke-width: 1px !important;
-  stroke: var(--g-bar-border) !important;
+  stroke-width: var(--gantt-bar-stroke-width, 1px);
+  stroke: var(--g-bar-border);
+  outline: none;
   rx: 4px;
   ry: 4px;
 }

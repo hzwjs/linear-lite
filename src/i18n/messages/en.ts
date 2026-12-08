@@ -5,11 +5,6 @@ const en = {
   auth: {
     signIn: 'Log in',
     signUp: 'Sign up',
-    subtitle: {
-      login: 'Sign in to continue',
-      register: 'Create your account with email verification',
-      reset: 'Set a new password with email verification'
-    },
     tabs: {
       login: 'Log in',
       register: 'Sign up'
@@ -222,7 +217,6 @@ const en = {
     saved: 'Project details saved.',
     membersNav: 'Members',
     integrationsNav: 'Integrations',
-    integrationsDescription: 'Connect code repositories and sync commit activity to matching issues.',
     inviteTitle: 'Invite by email',
     inviteDescription: 'Members can access this project after signing in.',
     inviteButton: 'Invite',
@@ -574,7 +568,8 @@ const en = {
   assigneeSelect: {
     external: 'External',
     searchPlaceholder: 'Search assignees…',
-    noResults: 'No matching members'
+    noResults: 'No matching members',
+    clearSearch: 'Clear search'
   },
   datePicker: {
     placeholder: 'Select date',
@@ -627,7 +622,6 @@ const en = {
   taskImportModal: {
     ariaLabel: 'Import tasks',
     title: 'Task import',
-    subtitle: 'Import issues from CSV or Excel',
     steps: {
       upload: 'Upload',
       mapping: 'Mapping',
@@ -636,8 +630,8 @@ const en = {
     },
     downloadTemplate: 'Download template',
     dropzone: {
-      title: 'Choose a `.csv` or `.xlsx` file',
-      copy: 'Required template columns: `title`, `importId`. Optional: `parentImportId`, `description`, `status`, `priority`, `assignee`, `plannedStartDate`, `dueDate`, `progressPercent`.'
+      title: 'Choose a .csv or .xlsx file',
+      copy: 'Required template columns: title, importId. Optional: parentImportId, description, status, priority, assignee, plannedStartDate, dueDate, progressPercent.'
     },
     fileMeta: {
       file: 'File',
@@ -872,7 +866,6 @@ const en = {
   },
   analytics: {
     title: 'Project Analytics',
-    purpose: 'Assess project health, locate risk, and open the work that needs attention',
     filterLabel: 'Analytics range',
     granularityLabel: 'Review period',
     previousPeriod: 'Previous period',
@@ -919,9 +912,7 @@ const en = {
     },
     netFlowValue: 'Net intake {value}',
     deliveryRhythm: 'Delivery rhythm',
-    deliveryRhythmDescription: 'Compare task intake, completion, and due dates to spot backlog changes.',
     riskLocation: 'Risk location',
-    riskLocationDescription: 'Review current workflow backlog and team delivery during this period.',
     workflowSnapshot: 'Current workflow',
     workflowSnapshotDescription: 'All project tasks, independent of the selected period',
     activeTasks: 'Open',
@@ -931,7 +922,6 @@ const en = {
     assigneeResult: '{completed}/{total} completed',
     inProgressCount: '{count} in progress',
     actionQueue: 'Action queue',
-    actionQueueDescription: 'Metrics and task details share one definition. Open a task to take action.',
     metric: {
       created: 'Created in period',
       completed: 'Completed in period',

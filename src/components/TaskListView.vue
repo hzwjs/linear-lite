@@ -10,11 +10,7 @@ import {
 import {
   Check,
   Circle,
-  CheckCircle,
   Copy,
-  CircleDashed,
-  CircleX,
-  Eye,
   Loader2,
   User as UserIcon,
   UserPlus,
@@ -38,6 +34,7 @@ import { projectApi } from '../services/api/project'
 import { getStatusLabel, getPriorityLabel } from '../utils/enumLabels'
 import { parseDateInputValue, formatDateInputValue, todayDateInputValue } from '../utils/taskDate'
 import { formatBeijingDate } from '../utils/beijingTime'
+import { getTaskDueState, getTaskDueTone } from '../utils/taskDueState'
 import { labelListDotColor, sortedTaskLabelsForList } from '../utils/taskLabelListDisplay'
 import { filterVisibleTaskRows, type TaskGroup, type TaskRow } from '../utils/taskView'
 import type { VisibleProperty } from '../utils/viewPreference'
@@ -46,6 +43,7 @@ import { assigneeDisplayLabel } from '../utils/taskAssigneeDisplay'
 import { userAssigneeKey } from '../utils/assigneeKey'
 import { copyTextToClipboard } from '../utils/clipboard'
 import TaskRowStatusPicker from './TaskRowStatusPicker.vue'
+import TaskStatusIcon from './TaskStatusIcon.vue'
 import TaskRowAssigneePicker from './TaskRowAssigneePicker.vue'
 import TaskRowInlineDateCell from './TaskRowInlineDateCell.vue'
 import TaskRowProgressCell from './TaskRowProgressCell.vue'
@@ -102,10 +100,15 @@ function trackInteractionRow(event: Event) {
 }
 const rowHoveredId = ref<string | null>(null)
 /** 复制成功后的短暂反馈（图标与提示文案） */
+type CopiedTaskField = 'title' | 'taskKey'
 const copyFeedbackTaskId = ref<string | null>(null)
-const copyFeedbackKind = ref<'title' | 'taskKey' | null>(null)
+const copyFeedbackKind = ref<CopiedTaskField | null>(null)
 let copyFeedbackClearTimer: ReturnType<typeof setTimeout> | null = null
 const COPY_FEEDBACK_MS = 1800
+
+function hasCopyFeedback(taskId: string, kind: CopiedTaskField) {
+  return copyFeedbackTaskId.value === taskId && copyFeedbackKind.value === kind
+}
 
 const selectedTaskIds = ref<Set<string>>(new Set())
 watch(() => props.projectId, () => { selectedTaskIds.value = new Set() })
@@ -115,16 +118,6 @@ type BulkSubmenu = 'none' | 'assign' | 'status' | 'priority' | 'labels' | 'dueDa
 const bulkSubmenu = ref<BulkSubmenu>('none')
 const bulkLabelsList = ref<{ id: number; name: string }[]>([])
 const bulkLabelsLoading = ref(false)
-
-const bulkStatusIcons: Record<Status, typeof Circle> = {
-  backlog: CircleDashed,
-  todo: Circle,
-  in_progress: Loader2,
-  in_review: Eye,
-  done: CheckCircle,
-  canceled: CircleX,
-  duplicate: Copy
-}
 
 const ALL_STATUSES: Status[] = [
   'backlog',
@@ -310,7 +303,8 @@ const bulkPaletteCommands = computed<CommandItem[]>(() => {
       id: `bulk-status-${s}`,
       label: getStatusLabel(s),
       keywords: [getStatusLabel(s).toLowerCase(), s],
-      icon: bulkStatusIcons[s],
+      icon: TaskStatusIcon,
+      iconProps: { status: s },
       run: () => {
         void applyBulkStatus(s)
       }
@@ -622,12 +616,6 @@ function projectDisplayLabel(task: Task): string | null {
   return p?.identifier ?? p?.name ?? `P-${task.projectId}`
 }
 
-const TERMINAL_STATUSES: Status[] = ['done', 'canceled', 'duplicate']
-function isOverdue(task: Task): boolean {
-  if (task.dueDate == null || TERMINAL_STATUSES.includes(task.status)) return false
-  return task.dueDate < Date.now()
-}
-
 async function onStatusPicked(task: Task, next: Status) {
   try {
     await store.transitionTask(task.id, next)
@@ -769,29 +757,11 @@ function onAddSubIssue(e: MouseEvent, task: Task) {
   emit('addSubIssue', task)
 }
 
-async function copyTaskTitle(e: MouseEvent, taskId: string, title: string) {
-  e.stopPropagation()
-  // 非安全上下文（http 非 localhost）下 Clipboard API 不可用，copyTextToClipboard 内部降级为 execCommand
-  await copyTextToClipboard(title)
-  if (copyFeedbackClearTimer != null) {
-    clearTimeout(copyFeedbackClearTimer)
-  }
-  copyFeedbackTaskId.value = taskId
-  copyFeedbackKind.value = 'title'
-  copyFeedbackClearTimer = setTimeout(() => {
-    copyFeedbackTaskId.value = null
-    copyFeedbackKind.value = null
-    copyFeedbackClearTimer = null
-  }, COPY_FEEDBACK_MS)
-}
-
-async function copyTaskKey(e: MouseEvent, taskId: string) {
-  e.stopPropagation()
-  // 非安全上下文（http 非 localhost）下 Clipboard API 不可用，copyTextToClipboard 内部降级为 execCommand
-  await copyTextToClipboard(taskId)
+async function copyTaskValue(taskId: string, kind: CopiedTaskField, value: string) {
+  if (!(await copyTextToClipboard(value))) return
   if (copyFeedbackClearTimer != null) clearTimeout(copyFeedbackClearTimer)
   copyFeedbackTaskId.value = taskId
-  copyFeedbackKind.value = 'taskKey'
+  copyFeedbackKind.value = kind
   copyFeedbackClearTimer = setTimeout(() => {
     copyFeedbackTaskId.value = null
     copyFeedbackKind.value = null
@@ -843,8 +813,7 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
             :data-task-id="row.task.id"
             class="task-row"
             :class="{
-              overdue: isOverdue(row.task),
-              selected: props.selectedTaskId === row.task.id,
+              selected: props.selectedTaskId === row.task.id || selectedTaskIds.has(row.task.id),
               'task-row--opening': props.openingTaskId === row.task.id
             }"
             :aria-busy="props.openingTaskId === row.task.id"
@@ -911,12 +880,12 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
               <button
                 type="button"
                 class="task-row-copy-key"
-                :class="{ visible: rowHoveredId === row.task.id || (copyFeedbackTaskId === row.task.id && copyFeedbackKind === 'taskKey'), success: copyFeedbackTaskId === row.task.id && copyFeedbackKind === 'taskKey' }"
-                :aria-label="copyFeedbackTaskId === row.task.id && copyFeedbackKind === 'taskKey' ? t('taskList.taskKeyCopied') : t('taskList.copyTaskKey')"
-                :title="copyFeedbackTaskId === row.task.id && copyFeedbackKind === 'taskKey' ? t('taskList.taskKeyCopied') : t('taskList.copyTaskKey')"
-                @click.stop="copyTaskKey($event, row.task.id)"
+                :class="{ success: hasCopyFeedback(row.task.id, 'taskKey') }"
+                :aria-label="hasCopyFeedback(row.task.id, 'taskKey') ? t('taskList.taskKeyCopied') : t('taskList.copyTaskKey')"
+                :title="hasCopyFeedback(row.task.id, 'taskKey') ? t('taskList.taskKeyCopied') : t('taskList.copyTaskKey')"
+                @click.stop="copyTaskValue(row.task.id, 'taskKey', row.task.id)"
               >
-                <Check v-if="copyFeedbackTaskId === row.task.id && copyFeedbackKind === 'taskKey'" class="task-row-copy-key-icon" stroke-width="2.5" aria-hidden="true" />
+                <Check v-if="hasCopyFeedback(row.task.id, 'taskKey')" class="task-row-copy-key-icon" stroke-width="2" aria-hidden="true" />
                 <Copy v-else class="task-row-copy-key-icon" stroke-width="2" aria-hidden="true" />
               </button>
             </span>
@@ -932,22 +901,15 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
                 <button
                   type="button"
                   class="task-row-copy-title"
-                  :class="{
-                    visible: rowHoveredId === row.task.id || copyFeedbackTaskId === row.task.id,
-                    success: copyFeedbackTaskId === row.task.id
-                  }"
-                  :aria-label="
-                    copyFeedbackTaskId === row.task.id ? t('taskList.titleCopied') : t('taskList.copyTitle')
-                  "
-                  :title="
-                    copyFeedbackTaskId === row.task.id ? t('taskList.titleCopied') : t('taskList.copyTitle')
-                  "
-                  @click.stop="copyTaskTitle($event, row.task.id, rowTitle(row))"
+                  :class="{ success: hasCopyFeedback(row.task.id, 'title') }"
+                  :aria-label="hasCopyFeedback(row.task.id, 'title') ? t('taskList.titleCopied') : t('taskList.copyTitle')"
+                  :title="hasCopyFeedback(row.task.id, 'title') ? t('taskList.titleCopied') : t('taskList.copyTitle')"
+                  @click.stop="copyTaskValue(row.task.id, 'title', rowTitle(row))"
                 >
                   <Check
-                    v-if="copyFeedbackTaskId === row.task.id"
+                    v-if="hasCopyFeedback(row.task.id, 'title')"
                     class="task-row-copy-title-icon"
-                    stroke-width="2.5"
+                    stroke-width="2"
                     aria-hidden="true"
                   />
                   <Copy v-else class="task-row-copy-title-icon" stroke-width="2" aria-hidden="true" />
@@ -1033,7 +995,7 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
                     :task-id="row.task.id"
                     :date-ms="row.task.dueDate"
                     variant="due"
-                    :overdue="isOverdue(row.task)"
+                    :due-tone="getTaskDueTone(row.task.status, getTaskDueState(row.task.dueDate))"
                     @commit="(v) => onInlineDueCommit(row.task, v)"
                   />
                 </span>
@@ -1310,6 +1272,7 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
 }
 
 .task-row-leading {
+  color: var(--color-text-muted);
   flex: 0 0 18px;
   display: flex;
   align-items: center;
@@ -1386,16 +1349,19 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   background: transparent;
   cursor: pointer;
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--transition-fast), color var(--transition-fast), background var(--transition-fast);
 }
-.task-row-copy-key.visible,
-.task-row:focus-within .task-row-copy-key,
-.task-row-key-wrap:hover .task-row-copy-key,
-.task-row-copy-key:focus-visible { opacity: 1; }
+.task-row-copy-key.success,
+.task-row:hover .task-row-copy-key,
+.task-row:focus-within .task-row-copy-key {
+  opacity: 1;
+  pointer-events: auto;
+}
 .task-row-copy-key:hover,
 .task-row-copy-key:focus-visible { color: var(--color-text-primary); background: var(--color-bg-hover); }
-.task-row-copy-key.success { color: var(--color-success, #16a34a); }
-.task-row-copy-key-icon { width: 13px; height: 13px; }
+.task-row-copy-key.success { color: var(--color-success); }
+.task-row-copy-key-icon { width: 14px; height: 14px; }
 
 .task-row-content {
   flex: 1 1 auto;
@@ -1437,15 +1403,17 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   color: var(--color-text-muted);
   cursor: pointer;
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
 }
-.task-row-copy-title.visible,
+.task-row-copy-title.success,
+.task-row:hover .task-row-copy-title,
 .task-row:focus-within .task-row-copy-title {
   opacity: 1;
+  pointer-events: auto;
 }
 .task-row-copy-title.success {
-  color: var(--color-status-done);
-  pointer-events: none;
+  color: var(--color-success);
 }
 .task-row-copy-title:hover:not(.success) {
   background: var(--color-bg-muted);
@@ -1466,16 +1434,15 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   padding: 0 7px 0 6px;
   font-size: 10px;
   line-height: 1;
-  color: #5f6675;
-  background: #fbfcff;
-  border: 1px solid #d8deef;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
   border-radius: 999px;
   box-sizing: border-box;
 }
 .task-row-sub-count.completed {
-  color: #59636f;
-  background: #fbfcfd;
-  border-color: #dce3ea;
+  color: var(--color-status-done);
+  background: var(--color-success-bg);
 }
 .task-row-sub-count-ring {
   width: 12px;
@@ -1489,18 +1456,15 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   stroke-width: 2;
 }
 .task-row-sub-count-track {
-  stroke: #dbe1f2;
+  stroke: var(--color-border-strong);
 }
 .task-row-sub-count-progress {
-  stroke: #5f6eea;
+  stroke: var(--color-status-in-progress);
   stroke-linecap: round;
   transition: stroke-dashoffset var(--transition-fast), stroke var(--transition-fast);
 }
-.task-row-sub-count.completed .task-row-sub-count-track {
-  stroke: #dce3ea;
-}
 .task-row-sub-count.completed .task-row-sub-count-progress {
-  stroke: #5f6eea;
+  stroke: currentColor;
 }
 .task-row-sub-count-text {
   font-size: 11px;
@@ -1624,49 +1588,8 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   }
 }
 
-.task-meta-with-icon {
-  justify-content: flex-end;
-}
-
-.task-meta-date-icon {
-  width: 13px;
-  height: 13px;
-  flex-shrink: 0;
-  opacity: 0.7;
-  color: var(--color-text-muted);
-}
-
-.task-meta.overdue .task-meta-date-icon {
-  color: var(--color-status-warning);
-  opacity: 1;
-}
-
 .task-meta-progress-cell {
   gap: 8px;
-}
-
-.task-progress-track {
-  width: 52px;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--color-bg-muted);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-
-.task-progress-fill {
-  display: block;
-  height: 100%;
-  min-width: 0;
-  border-radius: 999px;
-  background: var(--color-accent, #5f6eea);
-  transition: width var(--transition-fast);
-}
-
-.task-progress-pct {
-  font-variant-numeric: tabular-nums;
-  min-width: 2.25rem;
-  text-align: right;
 }
 
 .task-meta {
@@ -1679,9 +1602,8 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   white-space: nowrap;
   min-width: 0;
 }
-.task-meta.overdue {
-  color: var(--color-status-warning);
-  font-weight: var(--font-weight-medium);
+.task-row:is(.selected, .task-row--opening, :hover) :is(.task-meta, .task-row-inline-date-wrap) {
+  color: var(--color-text-secondary);
 }
 .task-meta-id {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -1802,11 +1724,13 @@ async function copyTaskKey(e: MouseEvent, taskId: string) {
   font-size: var(--font-size-caption);
   cursor: pointer;
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
 }
 .task-row-add.visible,
 .task-row:focus-within .task-row-add {
   opacity: 1;
+  pointer-events: auto;
 }
 .task-row-add:hover {
   background: var(--color-bg-hover);

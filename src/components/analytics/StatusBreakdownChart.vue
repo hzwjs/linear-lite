@@ -60,7 +60,7 @@ function width(count: number): string {
 .workflow-signals { display: flex; gap: 28px; padding-bottom: 18px; border-bottom: 1px solid var(--color-border-subtle); }
 .workflow-signals span { display: flex; align-items: baseline; gap: 7px; color: var(--color-text-muted); font-size: var(--font-size-caption); }
 .workflow-signals strong { color: var(--color-text-primary); font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.workflow-signals .signal--risk strong { color: var(--analytics-critical); }
+.workflow-signals .signal--risk strong { color: var(--color-danger); }
 .status-list { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
 .status-copy { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
 .status-name { color: var(--color-text-secondary); font-size: 12px; }

@@ -18,6 +18,7 @@ declare module 'frappe-gantt' {
     today_button?: boolean
     readonly_progress?: boolean
     popup?: false | ((...args: unknown[]) => string | false | void)
+    on_view_change?: () => void
     on_date_change?: (task: FrappeGanttTask, start: Date, end: Date) => void
   }
 

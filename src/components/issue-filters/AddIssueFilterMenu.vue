@@ -6,9 +6,12 @@ import {
   Check,
   ChevronRight,
   CircleDashed,
+  Search,
   Tag,
   Type as TypeIcon,
-  User as UserIcon
+  User as UserIcon,
+  UserRound,
+  X
 } from 'lucide-vue-next'
 import type { AssigneeOption, Status, Priority } from '../../types/domain'
 import { useTaskStore } from '../../store/taskStore'
@@ -42,6 +45,9 @@ const menuRef = ref<HTMLElement | null>(null)
 const submenuRef = ref<HTMLElement | null>(null)
 const itemRefs = ref<Map<SubKey, HTMLElement>>(new Map())
 let leaveTimer: ReturnType<typeof setTimeout> | null = null
+let openTimer: ReturnType<typeof setTimeout> | null = null
+let hoveredRow: SubKey | null = null
+let safeTriangle: { x: number; y: number; edgeX: number; top: number; bottom: number } | null = null
 
 function setItemRef(el: HTMLElement | null, key: SubKey) {
   if (el) itemRefs.value.set(key, el)
@@ -55,11 +61,15 @@ const subMenuStyle = computed(() => {
   if (!itemEl || !menuEl) return { display: 'none' }
   const menuRect = menuEl.getBoundingClientRect()
   const itemRect = itemEl.getBoundingClientRect()
-  const subWidth = activeSub.value === 'assignee' || activeSub.value === 'title' ? 268 : 180
-  let left = menuRect.left - subWidth - 4
-  if (left < 8) left = menuRect.right + 4
+  const subWidth = activeSub.value === 'assignee' || activeSub.value === 'title' ? 252 : 188
+  const gap = 8
+  const estimatedMaxHeight = activeSub.value === 'title' ? 116 : 336
+  let left = menuRect.left - subWidth - gap
+  if (left < 8) left = menuRect.right + gap
+  const maxTop = Math.max(8, window.innerHeight - estimatedMaxHeight - 12)
+  const top = Math.min(Math.max(8, itemRect.top - 6), maxTop)
   return {
-    top: `${Math.max(8, itemRect.top - 4)}px`,
+    top: `${top}px`,
     left: `${left}px`,
     width: `${subWidth}px`
   }
@@ -72,32 +82,103 @@ function cancelLeaveTimer() {
   }
 }
 
+function cancelOpenTimer() {
+  if (openTimer != null) {
+    clearTimeout(openTimer)
+    openTimer = null
+  }
+}
+
+function stopTrackingPointer() {
+  safeTriangle = null
+  document.removeEventListener('mousemove', onPointerMove)
+}
+
+function isInSafeTriangle(event: MouseEvent) {
+  if (!safeTriangle) return false
+  const { x, y, edgeX, top, bottom } = safeTriangle
+  const progress = (event.clientX - x) / (edgeX - x)
+  if (progress < 0 || progress > 1) return false
+  const topAtPointer = y + (top - y) * progress
+  const bottomAtPointer = y + (bottom - y) * progress
+  return event.clientY >= topAtPointer && event.clientY <= bottomAtPointer
+}
+
+function scheduleOpenSub(key: SubKey) {
+  cancelOpenTimer()
+  openTimer = setTimeout(() => {
+    openTimer = null
+    activeSub.value = key
+  }, 160)
+}
+
 function scheduleCloseSub() {
   cancelLeaveTimer()
   leaveTimer = setTimeout(() => {
-    if (!submenuRef.value?.contains(document.activeElement)) activeSub.value = null
-  }, 150)
+    leaveTimer = null
+    if (!submenuRef.value?.contains(document.activeElement)) {
+      activeSub.value = null
+      stopTrackingPointer()
+    }
+  }, 200)
 }
 
 function onRowEnter(key: SubKey) {
+  hoveredRow = key
   cancelLeaveTimer()
-  activeSub.value = key
+  if (key === activeSub.value) {
+    cancelOpenTimer()
+    stopTrackingPointer()
+  } else if (!safeTriangle) {
+    scheduleOpenSub(key)
+  }
 }
 
-function onRowLeave() {
-  scheduleCloseSub()
+function onRowLeave(key: SubKey, event: MouseEvent) {
+  hoveredRow = null
+  cancelOpenTimer()
+  if (key === activeSub.value && submenuRef.value) {
+    const rect = submenuRef.value.getBoundingClientRect()
+    const edgeX = rect.right < event.clientX ? rect.right : rect.left
+    if (edgeX !== event.clientX) {
+      safeTriangle = { x: event.clientX, y: event.clientY, edgeX, top: rect.top, bottom: rect.bottom }
+      document.addEventListener('mousemove', onPointerMove)
+      scheduleCloseSub()
+      return
+    }
+  }
+  if (!safeTriangle) scheduleCloseSub()
+}
+
+function onPointerMove(event: MouseEvent) {
+  if (isInSafeTriangle(event)) {
+    cancelLeaveTimer()
+    return
+  }
+  stopTrackingPointer()
+  if (hoveredRow && hoveredRow !== activeSub.value) {
+    scheduleOpenSub(hoveredRow)
+  } else if (!hoveredRow) {
+    scheduleCloseSub()
+  }
 }
 
 function onSubEnter() {
   cancelLeaveTimer()
+  cancelOpenTimer()
+  stopTrackingPointer()
 }
 
 function onSubLeave() {
+  stopTrackingPointer()
   scheduleCloseSub()
 }
 
 async function focusSubmenu(key: SubKey) {
-  onRowEnter(key)
+  cancelLeaveTimer()
+  cancelOpenTimer()
+  stopTrackingPointer()
+  activeSub.value = key
   await nextTick()
   const panel = submenuRef.value
   if (!panel) return
@@ -108,6 +189,8 @@ async function focusSubmenu(key: SubKey) {
 function closeSubmenu(): boolean {
   const key = activeSub.value
   cancelLeaveTimer()
+  cancelOpenTimer()
+  stopTrackingPointer()
   if (!key) return false
   activeSub.value = null
   itemRefs.value.get(key)?.focus()
@@ -171,8 +254,20 @@ function isAssigneeChecked(val: string | 'unassigned'): boolean {
   return store.filterAssigneeList.includes(val)
 }
 
-/** 与 TaskRowAssigneePicker 一致：搜索成员 + 彩色 initials 头像 */
+/** 与 AssigneeSelect 一致：搜索成员 + 冰雾色阶 initials 头像 */
 const assigneeSearch = ref('')
+const assigneeSearchInputRef = ref<HTMLInputElement | null>(null)
+
+function assigneeAvatarStyle(assignee: AssigneeOption): { background: string; color: string } | undefined {
+  return assignee.principalType !== 'external'
+    ? getAvatarColorByUsername(assignee.name)
+    : undefined
+}
+
+function clearAssigneeSearch() {
+  assigneeSearch.value = ''
+  nextTick(() => assigneeSearchInputRef.value?.focus())
+}
 
 const sortedAssignees = computed(() => {
   const list = [...props.assignees]
@@ -191,6 +286,10 @@ const showAssigneeUnassignedRow = computed(() => {
   if (!q) return true
   return t('common.unassigned').toLowerCase().includes(q)
 })
+
+const showAssigneeDivider = computed(
+  () => !assigneeSearch.value.trim() && showAssigneeUnassignedRow.value && filteredAssignees.value.length > 0
+)
 
 const labelsSearch = ref('')
 const labelsLoading = ref(false)
@@ -262,6 +361,8 @@ watch(
 
 onUnmounted(() => {
   cancelLeaveTimer()
+  cancelOpenTimer()
+  stopTrackingPointer()
   if (labelsSearchTimer != null) clearTimeout(labelsSearchTimer)
 })
 
@@ -305,7 +406,7 @@ defineExpose({
         v-for="dim in visibleDimensions"
         :key="dim.key"
         @mouseenter="onRowEnter(dim.key)"
-        @mouseleave="onRowLeave"
+        @mouseleave="onRowLeave(dim.key, $event)"
       >
         <button
           :ref="(el) => setItemRef(el as HTMLElement, dim.key)"
@@ -381,8 +482,10 @@ defineExpose({
 
         <template v-else-if="activeSub === 'assignee'">
           <div class="filter-assignee-wrap">
-            <div class="filter-assignee-search">
+            <label class="filter-assignee-search">
+              <Search class="filter-assignee-search-icon" :size="14" aria-hidden="true" />
               <input
+                ref="assigneeSearchInputRef"
                 v-model="assigneeSearch"
                 type="search"
                 class="filter-assignee-search-input"
@@ -391,47 +494,74 @@ defineExpose({
                 autocomplete="off"
                 @click.stop
               />
-            </div>
+              <button
+                v-if="assigneeSearch"
+                type="button"
+                class="filter-assignee-search-clear no-tight"
+                :aria-label="t('assigneeSelect.clearSearch')"
+                @click.stop="clearAssigneeSearch"
+              >
+                <X :size="12" aria-hidden="true" />
+              </button>
+            </label>
             <ul class="filter-assignee-list">
               <li v-if="showAssigneeUnassignedRow">
-                <button type="button"
-                class="filter-assignee-row"
-                :class="{ selected: isAssigneeChecked('unassigned') }"
-                :aria-pressed="isAssigneeChecked('unassigned')"
-                @click="selectAssignee('unassigned')"
-              >
-                <span class="filter-assignee-row-inner">
-                  <UserIcon class="filter-assignee-icon" :size="18" aria-hidden="true" />
-                  <span class="filter-assignee-label">{{ t('common.unassigned') }}</span>
-                </span>
-                <Check v-if="isAssigneeChecked('unassigned')" class="filter-assignee-check" :size="16" />
+                <button
+                  type="button"
+                  class="filter-assignee-row"
+                  :class="{ selected: isAssigneeChecked('unassigned') }"
+                  :aria-pressed="isAssigneeChecked('unassigned')"
+                  @click="selectAssignee('unassigned')"
+                >
+                  <span class="filter-assignee-row-inner">
+                    <span class="filter-assignee-avatar filter-assignee-avatar--placeholder" aria-hidden="true">
+                      <UserRound :size="12" />
+                    </span>
+                    <span class="filter-assignee-label">{{ t('common.unassigned') }}</span>
+                  </span>
+                  <Check v-if="isAssigneeChecked('unassigned')" class="filter-assignee-check" :size="14" :stroke-width="2.25" />
                 </button>
               </li>
+              <li v-if="showAssigneeDivider" class="filter-assignee-divider" role="separator" />
               <li v-for="assignee in filteredAssignees" :key="assignee.key">
-                <button type="button"
-                class="filter-assignee-row"
-                :class="{ selected: isAssigneeChecked(assignee.key) }"
-                :aria-pressed="isAssigneeChecked(assignee.key)"
-                @click="selectAssignee(assignee.key)"
-              >
-                <span class="filter-assignee-row-inner">
-                  <img
-                    v-if="assignee.avatarUrl"
-                    :src="assignee.avatarUrl"
-                    :alt="assignee.name"
-                    class="filter-assignee-avatar-img"
-                  />
-                  <span
-                    v-else
-                    class="filter-assignee-avatar fallback"
-                    :style="getAvatarColorByUsername(assignee.name)"
-                    >{{ getInitials(assignee.name) }}</span
-                  >
-                  <span class="filter-assignee-label">{{ assignee.name }}</span>
-                  <span v-if="assignee.principalType === 'external'" class="filter-assignee-type">{{ t('assigneeSelect.external') }}</span>
-                </span>
-                <Check v-if="isAssigneeChecked(assignee.key)" class="filter-assignee-check" :size="16" />
+                <button
+                  type="button"
+                  class="filter-assignee-row"
+                  :class="{ selected: isAssigneeChecked(assignee.key) }"
+                  :aria-pressed="isAssigneeChecked(assignee.key)"
+                  @click="selectAssignee(assignee.key)"
+                >
+                  <span class="filter-assignee-row-inner">
+                    <span
+                      v-if="assignee.avatarUrl"
+                      class="filter-assignee-avatar filter-assignee-avatar--photo"
+                      aria-hidden="true"
+                    >
+                      <img
+                        :src="assignee.avatarUrl"
+                        :alt="assignee.name"
+                        class="filter-assignee-avatar-img"
+                      />
+                    </span>
+                    <span
+                      v-else
+                      class="filter-assignee-avatar fallback"
+                      :style="assigneeAvatarStyle(assignee)"
+                      aria-hidden="true"
+                      >{{ getInitials(assignee.name) }}</span
+                    >
+                    <span class="filter-assignee-label">{{ assignee.name }}</span>
+                    <span v-if="assignee.principalType === 'external'" class="filter-assignee-type">{{ t('assigneeSelect.external') }}</span>
+                  </span>
+                  <Check v-if="isAssigneeChecked(assignee.key)" class="filter-assignee-check" :size="14" :stroke-width="2.25" />
                 </button>
+              </li>
+              <li
+                v-if="!showAssigneeUnassignedRow && filteredAssignees.length === 0"
+                class="filter-submenu-empty"
+                role="status"
+              >
+                {{ t('assigneeSelect.noResults') }}
               </li>
             </ul>
           </div>
@@ -470,23 +600,27 @@ defineExpose({
 
 <style scoped>
 .filter-menu {
-  width: 190px;
+  width: 100%;
+  min-width: 196px;
 }
 
 .filter-menu-search-wrap {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  min-height: 38px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .filter-menu-search {
   flex: 1;
   min-width: 0;
+  min-height: 34px;
+  padding: 4px 0;
   border: none;
   background: transparent;
-  font-size: 13px;
+  font-size: var(--font-size-body);
   color: var(--color-text-primary);
   outline: none;
 }
@@ -496,18 +630,23 @@ defineExpose({
 }
 
 .filter-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   list-style: none;
   margin: 0;
-  padding: 4px 0;
+  padding: 6px;
 }
 
 .filter-menu-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 5px 12px;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background 0.08s;
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 
 .filter-menu-item,
@@ -525,15 +664,22 @@ defineExpose({
 }
 
 .filter-menu-item:hover {
-  background: var(--color-bg-hover);
+  background: var(--sidebar-item-hover);
 }
 
 .filter-menu-item.active {
-  background: var(--color-accent-muted);
+  background: var(--color-bg-active);
 }
 
 .filter-menu-item.active .filter-menu-label {
-  color: var(--color-accent-text);
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.filter-menu-item.active .filter-menu-icon,
+.filter-menu-item.active .filter-menu-arrow {
+  color: var(--color-text-primary);
+  opacity: 0.85;
 }
 
 .filter-menu-icon {
@@ -541,11 +687,12 @@ defineExpose({
   height: 15px;
   color: var(--color-text-muted);
   flex-shrink: 0;
+  transition: color var(--transition-fast);
 }
 
 .filter-menu-label {
   flex: 1;
-  font-size: 13px;
+  font-size: var(--font-size-body);
   color: var(--color-text-primary);
 }
 
@@ -553,19 +700,48 @@ defineExpose({
   width: 14px;
   height: 14px;
   color: var(--color-text-muted);
-  opacity: 0.5;
+  opacity: 0.55;
+  transition: color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
+}
+
+.filter-menu-item.active .filter-menu-arrow {
+  transform: translateX(1px);
 }
 
 .filter-submenu {
   position: fixed;
   box-sizing: border-box;
-  max-height: 320px;
+  max-height: 336px;
   overflow-y: auto;
-  background: var(--color-bg-base);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 8px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover), inset 0 1px 0 var(--color-border-specular);
   z-index: 9999;
+  animation: filter-submenu-in 150ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  transform-origin: top right;
+}
+
+@keyframes filter-submenu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes filter-check-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .filter-submenu--assignee-panel {
@@ -576,7 +752,7 @@ defineExpose({
 }
 
 .filter-submenu--title-panel {
-  padding: 10px;
+  padding: 10px 12px 12px;
 }
 
 .filter-title-wrap {
@@ -586,80 +762,144 @@ defineExpose({
 
 .filter-title-label {
   color: var(--color-text-secondary);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
 }
 
 .filter-title-input {
   width: 100%;
   box-sizing: border-box;
-  padding: 7px 8px;
+  padding: 6px 10px;
   color: var(--color-text-primary);
   background: var(--color-bg-base);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
   outline: none;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--font-size-body);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
 }
 
 .filter-title-input:focus {
   border-color: var(--color-focus-ring);
+  background: var(--color-bg-elevated);
 }
 
 .filter-assignee-wrap {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  max-height: 320px;
+  max-height: 336px;
 }
 
 .filter-assignee-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-shrink: 0;
-  padding: 6px 10px 8px;
+  min-height: 38px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-base);
+  background: var(--color-bg-elevated);
+  cursor: text;
+}
+
+.filter-assignee-search-icon {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+  transition: color var(--transition-fast);
+}
+
+.filter-assignee-search:focus-within .filter-assignee-search-icon {
+  color: var(--color-text-primary);
 }
 
 .filter-assignee-search-input {
+  flex: 1;
   width: 100%;
-  box-sizing: border-box;
-  padding: 6px 8px;
-  font-size: 13px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 0;
+  font-size: var(--font-size-body);
   color: var(--color-text-primary);
-  background: var(--color-bg-base);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 6px;
+  background: transparent;
+  border: none;
   outline: none;
 }
 
-.filter-assignee-search-input:focus {
-  border-color: var(--color-focus-ring);
+.filter-assignee-search-input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.filter-assignee-search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.filter-assignee-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  flex: 0 0 18px;
+  border-radius: var(--radius-full);
+  color: var(--color-text-muted);
+  background: transparent;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.filter-assignee-search-clear:hover {
+  background: var(--sidebar-item-hover);
+  color: var(--color-text-primary);
 }
 
 .filter-assignee-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   list-style: none;
   margin: 0;
-  padding: 4px 0;
+  padding: 6px;
   overflow-y: auto;
   min-height: 0;
   flex: 1;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
+.filter-assignee-divider {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--color-border-subtle);
+  flex-shrink: 0;
 }
 
 .filter-assignee-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  min-height: 34px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background 0.08s;
+  transition: background var(--transition-fast), color var(--transition-fast), transform 80ms ease;
 }
 
 .filter-assignee-row:hover {
-  background: var(--color-bg-hover);
+  background: var(--sidebar-item-hover);
 }
+
+.filter-assignee-row:active {
+  transform: scale(0.99);
+}
+
 .filter-assignee-row.selected {
-  background: var(--color-accent-muted);
+  background: var(--color-bg-active);
+}
+
+.filter-assignee-row.selected:hover {
+  background: var(--sidebar-item-hover-strong);
 }
 
 .filter-assignee-row-inner {
@@ -670,33 +910,46 @@ defineExpose({
   min-width: 0;
 }
 
-.filter-assignee-icon {
-  flex-shrink: 0;
+.filter-assignee-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  box-sizing: border-box;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-avatar-border);
+  box-shadow: var(--shadow-subtle);
+  background: var(--color-avatar-bg);
+  color: var(--color-avatar-text);
+  font-size: 10px;
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  overflow: hidden;
+}
+
+.filter-assignee-avatar--photo {
+  padding: 0;
+}
+
+.filter-assignee-avatar--placeholder {
+  background: var(--color-bg-base);
+  border: 1px dashed var(--color-border-strong);
+  box-shadow: none;
   color: var(--color-text-muted);
 }
 
 .filter-assignee-avatar-img {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  flex-shrink: 0;
-}
-
-.filter-assignee-avatar.fallback {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10px;
-  font-weight: 600;
-  flex-shrink: 0;
+  display: block;
 }
 
 .filter-assignee-label {
-  font-size: 13px;
+  font-size: var(--font-size-body);
   color: var(--color-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -704,60 +957,67 @@ defineExpose({
 }
 
 .filter-assignee-type {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-base);
+  border: 1px solid var(--color-border-subtle);
   color: var(--color-text-muted);
   font-size: 10px;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.4;
 }
 
 .filter-assignee-check {
   flex-shrink: 0;
-  color: var(--color-text-primary);
+  color: var(--color-accent);
+  animation: filter-check-pop 150ms cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
 .filter-assignee-row.selected .filter-assignee-label {
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 
 .filter-submenu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   list-style: none;
   margin: 0;
-  padding: 4px 0;
+  padding: 6px;
 }
 
 .filter-submenu-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 12px;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background 0.08s;
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 
 .filter-submenu-item:hover {
-  background: var(--color-bg-hover);
+  background: var(--sidebar-item-hover);
 }
 
 .filter-submenu-item.selected {
-  background: var(--color-accent-muted);
+  background: var(--color-bg-active);
+}
+
+.filter-submenu-item.selected:hover {
+  background: var(--sidebar-item-hover-strong);
+}
+
+.filter-submenu-item.selected .filter-submenu-label {
+  font-weight: var(--font-weight-medium);
 }
 
 .filter-submenu-icon {
   width: 15px;
   height: 15px;
   color: var(--color-text-muted);
-  flex-shrink: 0;
-}
-
-.filter-submenu-avatar {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   flex-shrink: 0;
 }
 
@@ -770,7 +1030,7 @@ defineExpose({
 
 .filter-submenu-label {
   flex: 1;
-  font-size: 13px;
+  font-size: var(--font-size-body);
   color: var(--color-text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -782,17 +1042,30 @@ defineExpose({
   height: 14px;
   color: var(--color-accent);
   flex-shrink: 0;
+  animation: filter-check-pop 150ms cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
 .filter-submenu-empty,
 .filter-submenu-error {
-  padding: 16px 12px;
-  font-size: 12px;
+  padding: 20px 12px;
+  font-size: var(--font-size-caption);
   color: var(--color-text-muted);
   text-align: center;
 }
 
 .filter-submenu-error {
   color: var(--color-danger, #dc2626);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filter-submenu,
+  .filter-assignee-check,
+  .filter-submenu-check {
+    animation: none;
+  }
+  .filter-assignee-row:active,
+  .filter-menu-item.active .filter-menu-arrow {
+    transform: none;
+  }
 }
 </style>

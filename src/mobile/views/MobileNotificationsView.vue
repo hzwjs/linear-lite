@@ -26,14 +26,14 @@ onMounted(() => store.fetchList())
 <template>
   <main class="mobile-notifications">
     <header class="mobile-screen-header">
-      <div><span class="mobile-screen-kicker">收件箱</span><h1>通知</h1></div>
+      <h1>通知</h1>
       <button v-if="store.items.some((item) => !item.readAt)" type="button" class="mobile-header-action" @click="store.markAllRead()">
         <CheckCheck :size="18" />全部已读
       </button>
     </header>
 
     <div v-if="store.loading" class="mobile-loading-list"><div v-for="n in 4" :key="n" class="mobile-loading-row" /></div>
-    <MobileEmptyState v-else-if="store.items.length === 0" title="没有新通知" description="任务评论和提及会出现在这里。" />
+    <MobileEmptyState v-else-if="store.items.length === 0" title="没有新通知" />
     <section v-else class="mobile-notification-list">
       <button
         v-for="item in store.items"

@@ -90,6 +90,7 @@ const { t } = useI18n()
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }
+.status-navigation-item[aria-pressed='true'] .status-navigation-count { color: inherit; }
 .status-navigation-divider {
   align-self: center;
   flex: 0 0 1px;

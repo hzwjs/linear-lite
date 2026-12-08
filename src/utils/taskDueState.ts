@@ -1,3 +1,5 @@
+import type { Status } from '../types/domain'
+
 export type TaskDueStateKind = 'no_due_date' | 'overdue' | 'today' | 'upcoming'
 
 export type TaskDueState = {
@@ -10,6 +12,15 @@ export type TaskDueState = {
 }
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000
+
+export type TaskDueTone = 'neutral' | 'attention' | 'danger'
+
+export function getTaskDueTone(status: Status, state: TaskDueState): TaskDueTone {
+  if (status === 'done' || status === 'canceled' || status === 'duplicate') return 'neutral'
+  if (state.isOverdue) return 'danger'
+  if (state.isToday) return 'attention'
+  return 'neutral'
+}
 
 function localDayIndex(date: Date): number {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / MS_PER_DAY

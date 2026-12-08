@@ -143,7 +143,7 @@ onUnmounted(() => {
   height: 100%;
   min-width: 0;
   border-radius: 999px;
-  background: var(--color-accent, #5f6eea);
+  background: var(--color-status-in-progress);
   transition: width var(--transition-fast);
 }
 .task-progress-pct {

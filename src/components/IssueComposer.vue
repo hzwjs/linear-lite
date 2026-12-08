@@ -12,6 +12,7 @@ import { attachmentsApi } from '../services/api/attachments'
 import { toApiError } from '../services/api/index'
 import { getPriorityLabel, getStatusLabel } from '../utils/enumLabels'
 import { blockNoteDocHasPersistableContent, parseBlockNoteStoredBlocks } from '../utils/blockNoteDescription'
+import TaskTitleField from './TaskTitleField.vue'
 import BlockNoteEditorWrapper from './BlockNoteEditorWrapper.vue'
 import CustomSelect from './ui/CustomSelect.vue'
 import CustomDatePicker from './ui/CustomDatePicker.vue'
@@ -322,13 +323,11 @@ async function handleCreate() {
 
         <div class="composer-body">
           <section class="content-section content-section--title">
-            <input
+            <TaskTitleField
               v-model="title"
-              type="text"
-              class="composer-title-input"
+              input-class="composer-title-input"
               :placeholder="t('issueComposer.issueTitlePlaceholder')"
-              autofocus
-              @keydown.enter.exact.prevent="focusDescription"
+              @enter="focusDescription"
             />
           </section>
           <section class="content-section description-section">
@@ -579,7 +578,7 @@ async function handleCreate() {
   margin-bottom: 0;
   padding-bottom: 2px;
 }
-.content-section--title .composer-title-input {
+.content-section--title .task-title-field {
   font-size: 24px;
   font-weight: 600;
   line-height: 1.25;
@@ -589,26 +588,6 @@ async function handleCreate() {
   margin-top: 6px;
   padding-top: 0;
   min-height: 0;
-}
-
-.composer-title-input {
-  width: 100%;
-  border: none;
-  padding: 0;
-  background: transparent;
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-  line-height: 1.25;
-  letter-spacing: -0.025em;
-}
-.composer-title-input::placeholder {
-  color: var(--color-text-muted);
-}
-.composer-title-input:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: 3px;
-  border-radius: var(--radius-sm);
 }
 
 .description-section {
@@ -800,7 +779,42 @@ async function handleCreate() {
   align-items: center;
   gap: 8px;
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: var(--font-size-body);
+  cursor: pointer;
+  user-select: none;
+}
+
+/* 与看板筛选弹层复选框保持同一套控件样式，避免回落到浏览器原生蓝色复选框 */
+.composer-more input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex-shrink: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-base);
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.composer-more input[type="checkbox"]:checked {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+
+.composer-more input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--color-text-on-accent);
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
 }
 
 .composer-submit {
@@ -851,7 +865,7 @@ async function handleCreate() {
     width: 100%;
   }
 
-  .content-section--title .composer-title-input {
+  .content-section--title .task-title-field {
     font-size: 1.25rem;
   }
 }

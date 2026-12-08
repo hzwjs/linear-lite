@@ -356,7 +356,7 @@ defineExpose({ removeFromSuggestions })
           v-for="(suggestion, index) in visibleSuggestions"
           :key="suggestion.id ?? `temporary-${suggestion.name}`"
           class="label-option"
-          :class="{ 'label-option--active': activeIndex === index }"
+          :class="{ 'label-option--active': activeIndex === index, 'label-option--selected': isSelected(suggestion) }"
         >
           <button
             type="button"
@@ -584,9 +584,12 @@ defineExpose({ removeFromSuggestions })
   border-radius: var(--radius-sm);
 }
 
-.label-option:hover,
-.label-option--active {
+.label-option:hover {
   background: var(--color-bg-hover);
+}
+.label-option--active,
+.label-option--selected {
+  background: var(--color-accent-muted);
 }
 
 .label-option-main {
@@ -643,7 +646,7 @@ defineExpose({ removeFromSuggestions })
 }
 
 .label-definition-delete:hover {
-  background: var(--color-bg-active);
+  background: var(--color-danger-bg);
   color: var(--color-danger);
 }
 

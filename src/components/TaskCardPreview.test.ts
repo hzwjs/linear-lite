@@ -6,6 +6,7 @@ import { taskApi } from '../services/api/task'
 import TaskCardPreview from './TaskCardPreview.vue'
 
 const task: Task = { id: 'ENG-1', title: '任务标题', status: 'in_progress', priority: 'high', progressPercent: 36, description: '**详情内容**', createdAt: 0, updatedAt: 0 }
+const today = new Date(2026, 10, 30)
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -24,7 +25,7 @@ describe('TaskCardPreview', () => {
     vi.spyOn(taskApi, 'get').mockResolvedValue({ ...task, description })
     const host = document.createElement('div')
     document.body.append(host)
-    const app = createApp({ render: () => h(TaskCardPreview, { task }, () => h('div', '卡片')) })
+    const app = createApp({ render: () => h(TaskCardPreview, { task, today }, () => h('div', '卡片')) })
     app.use(i18n).mount(host)
     host.firstElementChild!.dispatchEvent(new MouseEvent('mouseenter'))
     await vi.advanceTimersByTimeAsync(400)
@@ -41,7 +42,7 @@ describe('TaskCardPreview', () => {
     vi.spyOn(taskApi, 'get').mockResolvedValue({ ...task, description })
     const host = document.createElement('div')
     document.body.append(host)
-    const app = createApp({ render: () => h(TaskCardPreview, { task }, () => h('div', '卡片')) })
+    const app = createApp({ render: () => h(TaskCardPreview, { task, today }, () => h('div', '卡片')) })
     app.use(i18n).mount(host)
     host.firstElementChild!.dispatchEvent(new MouseEvent('mouseenter'))
     await vi.advanceTimersByTimeAsync(400)
@@ -51,10 +52,10 @@ describe('TaskCardPreview', () => {
 
   it('等待 400 毫秒后读取详情，预览内可滚动，滚动看板时关闭', async () => {
     vi.useFakeTimers()
-    const get = vi.spyOn(taskApi, 'get').mockResolvedValue(task)
+    const get = vi.spyOn(taskApi, 'get').mockResolvedValue({ ...task, dueDate: today.getTime() })
     const host = document.createElement('div')
     document.body.append(host)
-    const app = createApp({ render: () => h(TaskCardPreview, { task }, () => h('div', '卡片')) })
+    const app = createApp({ render: () => h(TaskCardPreview, { task, today }, () => h('div', '卡片')) })
     app.use(i18n).mount(host)
     const trigger = host.firstElementChild!
     trigger.dispatchEvent(new MouseEvent('mouseenter'))
@@ -64,6 +65,7 @@ describe('TaskCardPreview', () => {
     await nextTick()
     expect(get).toHaveBeenCalledWith('ENG-1')
     expect(document.querySelector('.task-preview')?.textContent).toContain('详情内容')
+    expect(document.querySelector('.task-preview time[data-tone="attention"]')?.getAttribute('title')).toContain('今天截止')
     document.querySelector('.preview-description')!.dispatchEvent(new Event('scroll'))
     await nextTick()
     expect(document.querySelector('.task-preview')).not.toBeNull()
@@ -79,7 +81,7 @@ describe('TaskCardPreview', () => {
     vi.spyOn(taskApi, 'get').mockReturnValue(new Promise((done) => { resolve = done }))
     const host = document.createElement('div')
     document.body.append(host)
-    const app = createApp({ render: () => h(TaskCardPreview, { task }, () => h('div', '卡片')) })
+    const app = createApp({ render: () => h(TaskCardPreview, { task, today }, () => h('div', '卡片')) })
     app.use(i18n).mount(host)
     const trigger = host.firstElementChild!
     trigger.dispatchEvent(new MouseEvent('mouseenter'))
@@ -99,8 +101,8 @@ describe('TaskCardPreview', () => {
     const host = document.createElement('div')
     document.body.append(host)
     const app = createApp({ render: () => h('div', [
-      h(TaskCardPreview, { task }, () => h('div', '第一张')),
-      h(TaskCardPreview, { task: { ...task, id: 'ENG-2' } }, () => h('div', '第二张'))
+      h(TaskCardPreview, { task, today }, () => h('div', '第一张')),
+      h(TaskCardPreview, { task: { ...task, id: 'ENG-2' }, today }, () => h('div', '第二张'))
     ]) })
     app.use(i18n).mount(host)
     const [first, second] = Array.from(host.firstElementChild!.children)

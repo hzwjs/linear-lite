@@ -214,7 +214,6 @@ watch(() => projectStore.activeProjectId, fetchAll)
           <h1 class="analytics-title">{{ t('analytics.title') }}</h1>
           <span v-if="activeProject" class="project-context">{{ activeProject.name }}</span>
         </div>
-        <p class="analytics-purpose">{{ t('analytics.purpose') }}</p>
       </div>
       <AnalyticsFilters
         :granularity="analyticsStore.granularity"
@@ -267,7 +266,7 @@ watch(() => projectStore.activeProjectId, fetchAll)
             :key="metric.key"
             type="button"
             class="metric-row"
-            :class="[`metric-row--${metric.tone}`, { 'metric-row--active': activeMetric === metric.key }]"
+            :class="{ 'metric-row--active': activeMetric === metric.key }"
             :aria-pressed="activeMetric === metric.key"
             @click="selectMetric(metric.key)"
           >
@@ -275,7 +274,7 @@ watch(() => projectStore.activeProjectId, fetchAll)
               <span class="metric-label">{{ metric.label }}</span>
               <span class="metric-context">{{ metric.context }}</span>
             </span>
-            <span class="metric-value">{{ metric.value }}</span>
+            <span class="metric-value" :class="metric.value > 0 && `metric-value--${metric.tone}`">{{ metric.value }}</span>
           </button>
         </div>
       </section>
@@ -284,15 +283,14 @@ watch(() => projectStore.activeProjectId, fetchAll)
         <div class="section-heading">
           <div>
             <h2 id="delivery-heading">{{ t('analytics.deliveryRhythm') }}</h2>
-            <p>{{ t('analytics.deliveryRhythmDescription') }}</p>
           </div>
           <span class="section-range">{{ rangeLabel }}</span>
         </div>
         <TrendChart v-if="analyticsStore.showTrend" :trend="analyticsStore.summary.trend" />
         <div v-else class="day-balance">
-          <span>{{ t('analytics.created') }} <strong>{{ periodTotals.created }}</strong></span>
-          <span>{{ t('analytics.completed') }} <strong>{{ periodTotals.completed }}</strong></span>
-          <span>{{ t('analytics.due') }} <strong>{{ periodTotals.due }}</strong></span>
+          <span>{{ t('analytics.created') }} <strong class="metric-value">{{ periodTotals.created }}</strong></span>
+          <span>{{ t('analytics.completed') }} <strong class="metric-value" :class="{ 'metric-value--positive': periodTotals.completed > 0 }">{{ periodTotals.completed }}</strong></span>
+          <span>{{ t('analytics.due') }} <strong class="metric-value" :class="{ 'metric-value--warning': periodTotals.due > 0 }">{{ periodTotals.due }}</strong></span>
         </div>
       </section>
 
@@ -300,7 +298,6 @@ watch(() => projectStore.activeProjectId, fetchAll)
         <div class="section-heading">
           <div>
             <h2 id="risk-heading">{{ t('analytics.riskLocation') }}</h2>
-            <p>{{ t('analytics.riskLocationDescription') }}</p>
           </div>
         </div>
         <div class="risk-grid">
@@ -317,7 +314,6 @@ watch(() => projectStore.activeProjectId, fetchAll)
         <div class="section-heading section-heading--action">
           <div>
             <h2 id="action-heading">{{ t('analytics.actionQueue') }}</h2>
-            <p>{{ t('analytics.actionQueueDescription') }}</p>
           </div>
           <span class="active-filter">{{ t(`analytics.metric.${activeMetric}`) }}</span>
         </div>
@@ -344,13 +340,6 @@ watch(() => projectStore.activeProjectId, fetchAll)
 
 <style scoped>
 .analytics-view {
-  --analytics-critical: #b42318;
-  --analytics-critical-soft: #fff4f2;
-  --analytics-critical-border: #f2c6c2;
-  --analytics-warning: #9a6700;
-  --analytics-warning-soft: #fff8e6;
-  --analytics-positive: #277a4b;
-  --analytics-positive-soft: #effaf3;
   flex: 1;
   min-width: 0;
   overflow-y: auto;
@@ -380,7 +369,6 @@ watch(() => projectStore.activeProjectId, fetchAll)
   color: var(--color-text-muted);
   font-size: 12px;
 }
-.analytics-purpose { margin: 5px 0 0; color: var(--color-text-muted); font-size: 12px; }
 
 .health-ledger,
 .analysis-section,
@@ -408,9 +396,9 @@ watch(() => projectStore.activeProjectId, fetchAll)
   border-right: 1px solid var(--color-border);
 }
 .health-kicker { display: flex; align-items: center; gap: 7px; color: var(--color-text-muted); font-size: 12px; }
-.health-icon { display: inline-flex; color: var(--analytics-positive); }
-.health-ledger[data-tone='attention'] .health-icon { color: var(--analytics-warning); }
-.health-ledger[data-tone='critical'] .health-icon { color: var(--analytics-critical); }
+.health-icon { display: inline-flex; color: var(--color-success); }
+.health-ledger[data-tone='attention'] .health-icon { color: var(--color-attention); }
+.health-ledger[data-tone='critical'] .health-icon { color: var(--color-danger); }
 .health-title { max-width: 19ch; margin: 16px 0 8px; font-size: 28px; line-height: 1.12; letter-spacing: -0.04em; }
 .health-detail { max-width: 52ch; margin: 0; color: var(--color-text-secondary); font-size: 14px; line-height: 1.55; }
 .health-meta { display: flex; gap: 18px; margin-top: 24px; color: var(--color-text-muted); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
@@ -436,28 +424,30 @@ watch(() => projectStore.activeProjectId, fetchAll)
 .metric-label-group { display: flex; flex-direction: column; gap: 5px; }
 .metric-label { color: var(--color-text-secondary); font-size: 13px; font-weight: 600; }
 .metric-context { color: var(--color-text-muted); font-size: var(--font-size-caption); }
+.metric-row:is(:hover, .metric-row--active) .metric-context { color: var(--color-text-secondary); }
 .metric-value { color: var(--color-text-primary); font-size: 28px; font-weight: 650; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
-.metric-row--critical .metric-value { color: var(--analytics-critical); }
+.metric-value--positive { color: var(--color-success); }
+.metric-value--warning { color: var(--color-attention); }
+.metric-value--critical { color: var(--color-danger); }
 
 .analysis-section,
 .risk-section { margin-bottom: 36px; }
 .section-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 14px; }
 .section-heading h2 { margin: 0; font-size: 14px; font-weight: 650; }
-.section-heading p { margin: 4px 0 0; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
 .section-range,
 .active-filter { color: var(--color-text-muted); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
 .active-filter { padding: 4px 8px; border: 1px solid var(--color-accent-muted-border); border-radius: var(--radius-sm); color: var(--color-accent); background: var(--color-accent-muted); }
 .day-balance { display: grid; grid-template-columns: repeat(3, 1fr); border-block: 1px solid var(--color-border); }
 .day-balance span { padding: 18px 20px; color: var(--color-text-muted); font-size: 12px; }
 .day-balance span + span { border-left: 1px solid var(--color-border); }
-.day-balance strong { float: right; color: var(--color-text-primary); font-size: 18px; font-variant-numeric: tabular-nums; }
+.day-balance strong { float: right; font-size: 18px; }
 .risk-grid { display: grid; grid-template-columns: minmax(300px, 0.8fr) minmax(460px, 1.2fr); border-block: 1px solid var(--color-border); }
 .risk-grid > :first-child { border-right: 1px solid var(--color-border); }
 
 .analytics-loading { display: flex; flex-direction: column; gap: 12px; padding: 32px 0; }
 .loading-line { width: 42%; height: 12px; border-radius: var(--radius-sm); background: var(--color-bg-muted); animation: loading-pulse 1.2s ease-in-out infinite alternate; }
 .loading-line--wide { width: 72%; height: 28px; }
-.analytics-error { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px; border: 1px solid var(--analytics-critical-border); background: var(--analytics-critical-soft); color: var(--analytics-critical); }
+.analytics-error { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px; border: 1px solid var(--color-danger-border); background: var(--color-danger-bg); color: var(--color-danger); }
 .analytics-error strong { font-size: 13px; }
 .analytics-error p { margin: 3px 0 0; font-size: 12px; }
 .analytics-error--inline { margin-bottom: 10px; }

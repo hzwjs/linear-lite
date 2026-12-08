@@ -5,8 +5,10 @@ import type { Task, Status, Priority } from '../types/domain'
 import type { VisibleProperty } from '../utils/viewPreference'
 import { getInitials, getAvatarColorByUsername } from '../utils/avatar'
 import { assigneeDisplayLabel } from '../utils/taskAssigneeDisplay'
-import { formatBeijingDate, formatBeijingShortDate } from '../utils/beijingTime'
-import { getPriorityLabel } from '../utils/enumLabels'
+import { formatBeijingShortDate } from '../utils/beijingTime'
+import { getPriorityLabel, getStatusLabel } from '../utils/enumLabels'
+import TaskCardDate from './TaskCardDate.vue'
+import TaskStatusIcon from './TaskStatusIcon.vue'
 import {
   PriorityUrgentIcon,
   PriorityHighIcon,
@@ -17,6 +19,7 @@ import UnassignedAvatarIcon from './icons/UnassignedAvatarIcon.vue'
 
 const props = defineProps<{
   task: Task
+  today: Date
   visibleProperties?: VisibleProperty[]
   selected?: boolean
   opening?: boolean
@@ -34,6 +37,7 @@ const priorityIcons: Record<Priority, typeof PriorityUrgentIcon> = {
   low: PriorityLowIcon
 }
 const priorityLabel = computed(() => getPriorityLabel(props.task.priority))
+const statusLabel = computed(() => getStatusLabel(props.task.status))
 
 const assigneeDisplay = computed(() =>
   assigneeDisplayLabel(props.task, 'Unassigned')
@@ -47,20 +51,10 @@ const assigneeAvatarStyle = computed(() => props.task.assigneeKey?.startsWith('u
 
 const show = (property: VisibleProperty) => props.visibleProperties?.includes(property) ?? false
 
-const startText = computed(() =>
-  show('plannedStart') && props.task.plannedStartDate != null
-    ? formatBeijingShortDate(props.task.plannedStartDate)
-    : null
-)
-const dueText = computed(() =>
-  show('dueDate') && props.task.dueDate != null ? formatBeijingShortDate(props.task.dueDate) : null
-)
-const dateTitle = computed(() => [
-  props.task.plannedStartDate != null ? `开始 ${formatBeijingDate(props.task.plannedStartDate)}` : null,
-  props.task.dueDate != null ? `截止 ${formatBeijingDate(props.task.dueDate)}` : null
-].filter(Boolean).join(' · '))
+const startDate = computed(() => show('plannedStart') ? props.task.plannedStartDate : null)
+const dueDate = computed(() => show('dueDate') ? props.task.dueDate : null)
 const updatedText = computed(() =>
-  !startText.value && !dueText.value && show('updatedAt') ? formatBeijingShortDate(props.task.updatedAt) : null
+  startDate.value == null && dueDate.value == null && show('updatedAt') ? formatBeijingShortDate(props.task.updatedAt) : null
 )
 
 const visibleLabels = computed(() => (show('labels') ? props.task.labels ?? [] : []))
@@ -77,13 +71,8 @@ const showProgress = computed(() =>
   show('progress') && progressPercentClamped.value > 0 && !isTerminal.value
 )
 
-const isOverdue = computed(() => {
-  if (props.task.dueDate == null || isTerminal.value) return false
-  return props.task.dueDate < Date.now()
-})
-
 const hasMeta = computed(() =>
-  Boolean(startText.value || dueText.value || updatedText.value || visibleLabels.value.length > 0)
+  startDate.value != null || dueDate.value != null || updatedText.value != null || visibleLabels.value.length > 0
 )
 
 const getNextStatus = (current: Status): Status | null => {
@@ -138,7 +127,13 @@ const handleTransition = (e: Event) => {
         <UnassignedAvatarIcon v-else />
       </span>
     </div>
-    <div class="card-title">{{ task.title }}</div>
+    <div class="card-title-row">
+      <span class="card-status" role="img" :aria-label="statusLabel" :title="statusLabel">
+        <TaskStatusIcon :status="task.status" :size="14" />
+        <span v-if="show('status')">{{ statusLabel }}</span>
+      </span>
+      <div class="card-title" :title="task.title">{{ task.title }}</div>
+    </div>
     <div v-if="showProgress" class="card-progress" :title="`${progressPercentClamped}%`">
       <span class="card-progress-track" aria-hidden="true">
         <span class="card-progress-fill" :style="{ width: `${progressPercentClamped}%` }" />
@@ -146,15 +141,11 @@ const handleTransition = (e: Event) => {
       <span class="card-progress-pct">{{ progressPercentClamped }}%</span>
     </div>
     <div v-if="hasMeta" class="card-meta">
-      <span
-        v-if="startText || dueText"
-        class="meta-date"
-        :class="{ 'meta-date--overdue': isOverdue }"
-        :title="dateTitle"
-      >
+      <span v-if="startDate != null || dueDate != null" class="meta-date">
         <Calendar class="meta-icon" stroke-width="2" aria-hidden="true" />
-        <template v-if="startText && dueText">{{ startText }} → {{ dueText }}</template>
-        <template v-else>{{ dueText ?? startText }}</template>
+        <TaskCardDate v-if="startDate != null" :value="startDate" :today="today" compact />
+        <span v-if="startDate != null && dueDate != null" aria-hidden="true">→</span>
+        <TaskCardDate v-if="dueDate != null" :value="dueDate" :due-status="task.status" :today="today" compact />
       </span>
       <span v-else-if="updatedText" class="meta-date">{{ updatedText }}</span>
       <span v-for="label in visibleLabels" :key="label.id" class="meta-label" :title="label.name">
@@ -352,10 +343,6 @@ const handleTransition = (e: Event) => {
   width: 12px;
   height: 12px;
   flex-shrink: 0;
-}
-.meta-date--overdue {
-  color: var(--color-status-warning);
-  font-weight: var(--font-weight-medium);
 }
 .meta-label {
   max-width: 120px;

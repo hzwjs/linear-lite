@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { Check, Search, UserRound } from 'lucide-vue-next'
+import { Check, Search, UserRound, X } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import type { AssigneeOption } from '../../types/domain'
 import { getAvatarColorByUsername, getInitials } from '../../utils/avatar'
@@ -40,6 +40,7 @@ const { t } = useI18n()
 const rootRef = ref<HTMLElement | null>(null)
 const triggerRef = ref<HTMLButtonElement | null>(null)
 const popoverRef = ref<HTMLElement | null>(null)
+const optionsRef = ref<HTMLElement | null>(null)
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const isOpen = ref(false)
 const query = ref('')
@@ -70,18 +71,33 @@ const visibleOptions = computed(() => {
   return allOptions.value.filter((option) => option.name.toLocaleLowerCase().includes(keyword))
 })
 
+const showUnassignedDivider = computed(() => !query.value.trim() && visibleOptions.value.length > 1)
+
 function optionIsSelected(option: AssigneeOption): boolean {
   return option.key === (props.modelValue ?? '')
 }
 
 function avatarStyle(assignee?: AssigneeOption): { background: string; color: string } | undefined {
-  return assignee && assignee.principalType !== 'external'
+  return assignee && assignee.key !== '' && assignee.principalType !== 'external'
     ? getAvatarColorByUsername(assignee.name)
     : undefined
 }
 
 function avatarInitial(label: string): string {
   return getInitials(label)
+}
+
+function clearQuery() {
+  query.value = ''
+  nextTick(() => searchInputRef.value?.focus())
+}
+
+function scrollHighlightedIntoView() {
+  const optionButtons = optionsRef.value?.querySelectorAll<HTMLButtonElement>('.assignee-option')
+  const activeButton = optionButtons?.[highlightedIndex.value]
+  if (activeButton && typeof activeButton.scrollIntoView === 'function') {
+    activeButton.scrollIntoView({ block: 'nearest' })
+  }
 }
 
 function syncHighlight() {
@@ -96,9 +112,9 @@ function updatePopoverPosition() {
   const viewportWidth = window.innerWidth
   const viewportHeight = window.innerHeight
   const inset = 8
-  const gap = 4
-  const width = popoverRect.width || 260
-  const height = popoverRect.height || 280
+  const gap = 6
+  const width = popoverRect.width || 252
+  const height = popoverRect.height || 296
   let left = triggerRect.left
   let top = triggerRect.bottom + gap
 
@@ -121,6 +137,7 @@ async function open() {
   nextTick(() => {
     syncHighlight()
     updatePopoverPosition()
+    scrollHighlightedIntoView()
     searchInputRef.value?.focus()
   })
 }
@@ -142,6 +159,7 @@ function moveHighlight(delta: number) {
   const lastIndex = visibleOptions.value.length - 1
   if (lastIndex < 0) return
   highlightedIndex.value = Math.min(Math.max(highlightedIndex.value + delta, 0), lastIndex)
+  nextTick(scrollHighlightedIntoView)
 }
 
 function onTriggerKeydown(event: KeyboardEvent) {
@@ -231,7 +249,8 @@ onBeforeUnmount(() => {
       <span
         v-if="selectedAssignee"
         class="assignee-avatar"
-        :style="avatarStyle(selectedAssignee)"
+        :class="{ 'assignee-avatar--photo': Boolean(selectedAssignee.avatarUrl) }"
+        :style="selectedAssignee.avatarUrl ? undefined : avatarStyle(selectedAssignee)"
         aria-hidden="true"
       >
         <img
@@ -269,38 +288,64 @@ onBeforeUnmount(() => {
           autocomplete="off"
           @keydown="onSearchKeydown"
         />
+        <button
+          v-if="query"
+          type="button"
+          class="assignee-search-clear no-tight"
+          :aria-label="t('assigneeSelect.clearSearch')"
+          @click.stop="clearQuery"
+        >
+          <X :size="12" aria-hidden="true" />
+        </button>
       </label>
 
-      <div :id="listboxId" class="assignee-options" role="listbox" :aria-label="t('common.assignee')">
-        <button
-          v-for="(option, index) in visibleOptions"
-          :key="option.key"
-          type="button"
-          class="assignee-option"
-          :class="{
-            'assignee-option--highlighted': index === highlightedIndex,
-            'assignee-option--selected': optionIsSelected(option)
-          }"
-          role="option"
-          :aria-selected="optionIsSelected(option)"
-          @mouseenter="highlightedIndex = index"
-          @click="selectOption(option)"
-        >
-          <span
-            v-if="option.avatarUrl"
-            class="assignee-avatar"
-            :style="{ backgroundImage: `url(${option.avatarUrl})` }"
-            aria-hidden="true"
+      <div
+        :id="listboxId"
+        ref="optionsRef"
+        class="assignee-options"
+        role="listbox"
+        :aria-label="t('common.assignee')"
+      >
+        <template v-for="(option, index) in visibleOptions" :key="option.key">
+          <button
+            type="button"
+            class="assignee-option"
+            :class="{
+              'assignee-option--highlighted': index === highlightedIndex,
+              'assignee-option--selected': optionIsSelected(option)
+            }"
+            role="option"
+            :aria-selected="optionIsSelected(option)"
+            @mouseenter="highlightedIndex = index"
+            @click="selectOption(option)"
           >
-            <img :src="option.avatarUrl" alt="" class="assignee-avatar-image" />
-          </span>
-          <span v-else class="assignee-avatar" :style="avatarStyle(option)" aria-hidden="true">
-            <UserRound />
-          </span>
-          <span class="assignee-option-label">{{ option.name }}</span>
-          <span v-if="option.principalType === 'external'" class="assignee-option-type">{{ t('assigneeSelect.external') }}</span>
-          <Check v-if="optionIsSelected(option)" class="assignee-option-check" aria-hidden="true" />
-        </button>
+            <span
+              v-if="option.key === ''"
+              class="assignee-avatar assignee-avatar--placeholder"
+              aria-hidden="true"
+            >
+              <UserRound :size="12" />
+            </span>
+            <span
+              v-else-if="option.avatarUrl"
+              class="assignee-avatar assignee-avatar--photo"
+              aria-hidden="true"
+            >
+              <img :src="option.avatarUrl" alt="" class="assignee-avatar-image" />
+            </span>
+            <span v-else class="assignee-avatar" :style="avatarStyle(option)" aria-hidden="true">
+              <span>{{ avatarInitial(option.name) }}</span>
+            </span>
+            <span class="assignee-option-label">{{ option.name }}</span>
+            <span v-if="option.principalType === 'external'" class="assignee-option-type">{{ t('assigneeSelect.external') }}</span>
+            <Check v-if="optionIsSelected(option)" class="assignee-option-check" :stroke-width="2.25" aria-hidden="true" />
+          </button>
+          <div
+            v-if="option.key === '' && showUnassignedDivider"
+            class="assignee-divider"
+            role="separator"
+          />
+        </template>
         <p v-if="visibleOptions.length === 0" class="assignee-empty" role="status">
           {{ t('assigneeSelect.noResults') }}
         </p>
@@ -336,7 +381,7 @@ onBeforeUnmount(() => {
 .assignee-trigger:focus-visible,
 .assignee-select--open .assignee-trigger {
   border-color: var(--color-border);
-  background: var(--color-bg-hover);
+  background: var(--sidebar-item-hover);
   color: var(--color-text-primary);
 }
 .assignee-trigger:focus-visible {
@@ -372,9 +417,9 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 10%, transparent);
 }
 .assignee-trigger-icon {
-  width: 13px;
-  height: 13px;
-  flex: 0 0 13px;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
 }
 .assignee-trigger-label,
 .assignee-option-label {
@@ -395,7 +440,6 @@ onBeforeUnmount(() => {
   height: 24px;
   flex: 0 0 24px;
   box-sizing: border-box;
-  padding: 1px;
   border-radius: var(--radius-full);
   border: 1px solid var(--color-avatar-border);
   box-shadow: var(--shadow-subtle);
@@ -405,58 +449,92 @@ onBeforeUnmount(() => {
   font-weight: var(--font-weight-medium);
   line-height: 1;
   letter-spacing: -0.02em;
+  overflow: hidden;
+}
+.assignee-avatar--photo {
+  padding: 0;
 }
 .assignee-avatar--placeholder {
-  background: var(--color-bg-hover);
+  background: var(--color-bg-base);
   border: 1px dashed var(--color-border-strong);
   box-shadow: none;
   color: var(--color-text-muted);
-}
-.assignee-avatar > svg {
-  width: 14px;
-  height: 14px;
 }
 .assignee-avatar-image {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
 }
-.assignee-avatar--neutral { background: var(--color-bg-muted); color: var(--color-text-muted); }
+.assignee-avatar--neutral {
+  background: var(--color-bg-muted);
+  color: var(--color-text-muted);
+}
 .assignee-popover {
   position: fixed;
   z-index: 1200;
-  width: 260px;
-  max-height: min(320px, calc(100vh - 16px));
+  width: 252px;
+  max-height: min(336px, calc(100vh - 16px));
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-base);
-  box-shadow: var(--shadow-popover);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-popover), inset 0 1px 0 var(--color-border-specular);
+  animation: assignee-popover-in 150ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  transform-origin: top left;
+}
+@keyframes assignee-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes assignee-check-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 .assignee-search {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 36px;
-  padding: 4px 9px;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-elevated);
+  cursor: text;
 }
 .assignee-search-icon {
   width: 14px;
   height: 14px;
   flex: 0 0 14px;
   color: var(--color-text-muted);
+  transition: color var(--transition-fast);
+}
+.assignee-search:focus-within .assignee-search-icon {
+  color: var(--color-text-primary);
 }
 .assignee-search-input {
+  flex: 1;
   width: 100%;
   min-width: 0;
+  min-height: 34px;
   padding: 4px 0;
   border: none;
   outline: none;
   background: transparent;
   color: var(--color-text-primary);
   font: inherit;
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-body);
 }
 .assignee-search-input::placeholder {
   color: var(--color-text-muted);
@@ -464,10 +542,38 @@ onBeforeUnmount(() => {
 .assignee-search-input::-webkit-search-cancel-button {
   display: none;
 }
+.assignee-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  flex: 0 0 18px;
+  border-radius: var(--radius-full);
+  color: var(--color-text-muted);
+  background: transparent;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.assignee-search-clear:hover {
+  background: var(--sidebar-item-hover);
+  color: var(--color-text-primary);
+}
 .assignee-options {
-  max-height: 276px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 288px;
   overflow-y: auto;
-  padding: 4px;
+  padding: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+.assignee-divider {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--color-border-subtle);
+  flex-shrink: 0;
 }
 .assignee-option {
   display: flex;
@@ -475,24 +581,33 @@ onBeforeUnmount(() => {
   gap: 8px;
   width: 100%;
   min-height: 34px;
-  padding: 5px 7px;
+  padding: 5px 8px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
   font: inherit;
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-body);
   text-align: left;
   cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), transform 80ms ease;
 }
-.assignee-option--highlighted,
-.assignee-option:hover {
-  background: var(--color-bg-hover);
+.assignee-option:active {
+  transform: scale(0.99);
+}
+.assignee-option:hover,
+.assignee-option--highlighted {
+  background: var(--sidebar-item-hover);
   color: var(--color-text-primary);
 }
 .assignee-option--selected {
-  background: var(--color-accent-muted);
-  color: var(--color-accent-text);
+  background: var(--color-bg-active);
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-medium);
+}
+.assignee-option--selected:hover,
+.assignee-option--selected.assignee-option--highlighted {
+  background: var(--sidebar-item-hover-strong);
 }
 .assignee-option:focus-visible {
   outline: 2px solid var(--color-focus-ring);
@@ -503,20 +618,36 @@ onBeforeUnmount(() => {
 }
 .assignee-option-type {
   flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-base);
+  border: 1px solid var(--color-border-subtle);
   color: var(--color-text-muted);
   font-size: 10px;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.4;
 }
 .assignee-option-check {
-  width: 15px;
-  height: 15px;
-  flex: 0 0 15px;
-  color: var(--color-accent-text);
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  color: var(--color-accent);
+  animation: assignee-check-pop 150ms cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 .assignee-empty {
   margin: 0;
-  padding: 18px 10px;
+  padding: 20px 12px;
   color: var(--color-text-muted);
   font-size: var(--font-size-caption);
   text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .assignee-popover,
+  .assignee-option-check {
+    animation: none;
+  }
+  .assignee-option:active {
+    transform: none;
+  }
 }
 </style>

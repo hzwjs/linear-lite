@@ -358,14 +358,17 @@ onUnmounted(() => {
   background: var(--color-hover);
 }
 .custom-select-option.selected {
+  color: var(--color-accent-text);
+  background: var(--color-accent-muted);
   font-weight: 500;
 }
+.custom-select-option.highlighted { box-shadow: inset 2px 0 var(--color-accent); }
 .option-icon {
   display: inline-flex;
 }
 .option-check {
   display: inline-flex;
-  color: var(--color-text-primary);
+  color: var(--color-accent);
   margin-left: auto;
 }
 .option-shortcut {

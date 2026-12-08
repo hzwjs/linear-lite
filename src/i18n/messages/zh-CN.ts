@@ -5,11 +5,6 @@ const zhCN = {
   auth: {
     signIn: '登录',
     signUp: '注册',
-    subtitle: {
-      login: '登录以继续',
-      register: '通过邮箱验证码创建账号',
-      reset: '通过邮箱验证码设置新密码'
-    },
     tabs: {
       login: '登录',
       register: '注册'
@@ -222,7 +217,6 @@ const zhCN = {
     saved: '项目基本信息已保存。',
     membersNav: '成员',
     integrationsNav: '集成',
-    integrationsDescription: '连接代码仓库，把提交活动同步到对应任务。',
     inviteTitle: '通过邮箱邀请',
     inviteDescription: '成员登录后即可访问此项目。',
     inviteButton: '邀请',
@@ -574,7 +568,8 @@ const zhCN = {
   assigneeSelect: {
     external: '外部',
     searchPlaceholder: '搜索负责人…',
-    noResults: '没有匹配的成员'
+    noResults: '没有匹配的成员',
+    clearSearch: '清除搜索'
   },
   datePicker: {
     placeholder: '选择日期',
@@ -627,7 +622,6 @@ const zhCN = {
   taskImportModal: {
     ariaLabel: '导入任务',
     title: '任务导入',
-    subtitle: '从 CSV 或 Excel 导入任务',
     steps: {
       upload: '上传',
       mapping: '映射',
@@ -636,8 +630,8 @@ const zhCN = {
     },
     downloadTemplate: '下载模板',
     dropzone: {
-      title: '选择 `.csv` 或 `.xlsx` 文件',
-      copy: '必填模板列：`title`、`importId`。可选：`parentImportId`、`description`、`status`、`priority`、`assignee`、`plannedStartDate`、`dueDate`、`progressPercent`。'
+      title: '选择 .csv 或 .xlsx 文件',
+      copy: '必填模板列：title、importId。可选：parentImportId、description、status、priority、assignee、plannedStartDate、dueDate、progressPercent。'
     },
     fileMeta: {
       file: '文件',
@@ -872,7 +866,6 @@ const zhCN = {
   },
   analytics: {
     title: '项目统计',
-    purpose: '判断项目健康度，定位风险并进入具体任务',
     filterLabel: '统计范围',
     granularityLabel: '复盘周期',
     previousPeriod: '上一个周期',
@@ -919,9 +912,7 @@ const zhCN = {
     },
     netFlowValue: '净流入 {value}',
     deliveryRhythm: '交付节奏',
-    deliveryRhythmDescription: '对比任务进入、完成和到期节奏，识别积压变化。',
     riskLocation: '风险定位',
-    riskLocationDescription: '查看当前工作流积压，以及本周期团队交付情况。',
     workflowSnapshot: '当前工作流',
     workflowSnapshotDescription: '全项目任务状态，不受所选周期影响',
     activeTasks: '未结束',
@@ -931,7 +922,6 @@ const zhCN = {
     assigneeResult: '{completed}/{total} 完成',
     inProgressCount: '{count} 进行中',
     actionQueue: '行动队列',
-    actionQueueDescription: '关键指标与任务明细保持同一口径，点击任务进入处理。',
     metric: {
       created: '周期内新建',
       completed: '周期内完成',

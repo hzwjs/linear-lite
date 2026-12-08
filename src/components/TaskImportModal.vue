@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { AlertCircle, CheckCircle2, FileSpreadsheet, Upload } from 'lucide-vue-next'
+import { AlertCircle, CheckCircle2, FileSpreadsheet, Upload, X } from 'lucide-vue-next'
 import { taskApi } from '../services/api/task'
 import type { TaskImportResponse } from '../services/api/types'
 import type { User } from '../types/domain'
 import { useI18n } from 'vue-i18n'
+import { getPriorityLabel, getStatusLabel } from '../utils/enumLabels'
+import TaskStatusIcon from './TaskStatusIcon.vue'
 import {
   autoMapTaskImportColumns,
   buildTaskImportPreview,
@@ -32,7 +34,8 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-type Step = 'upload' | 'mapping' | 'preview' | 'result'
+const steps = ['upload', 'mapping', 'preview', 'result'] as const
+type Step = typeof steps[number]
 
 const step = ref<Step>('upload')
 const selectedFileName = ref('')
@@ -192,34 +195,22 @@ async function submitImport() {
     >
       <div class="import-panel">
         <div class="import-header">
-          <div>
-          <div class="import-eyebrow">{{ t('taskImportModal.title') }}</div>
-          <h2>{{ t('taskImportModal.subtitle') }}</h2>
-          </div>
+          <h2>{{ t('taskImportModal.title') }}</h2>
           <button
             type="button"
             class="import-close"
             :aria-label="t('common.close')"
             @click="emit('close')"
           >
-            ×
+            <X :size="16" aria-hidden="true" />
           </button>
         </div>
 
-        <div class="import-steps">
-          <span class="import-step" :class="{ active: step === 'upload' }">
-            1. {{ t('taskImportModal.steps.upload') }}
-          </span>
-          <span class="import-step" :class="{ active: step === 'mapping' }">
-            2. {{ t('taskImportModal.steps.mapping') }}
-          </span>
-          <span class="import-step" :class="{ active: step === 'preview' }">
-            3. {{ t('taskImportModal.steps.preview') }}
-          </span>
-          <span class="import-step" :class="{ active: step === 'result' }">
-            4. {{ t('taskImportModal.steps.result') }}
-          </span>
-        </div>
+        <ol class="import-steps">
+          <li v-for="phase in steps" :key="phase" class="import-step" :aria-current="step === phase ? 'step' : undefined">
+            {{ t(`taskImportModal.steps.${phase}`) }}
+          </li>
+        </ol>
 
         <div v-if="step === 'upload'" class="import-body">
           <div class="import-upload-toolbar">
@@ -282,15 +273,15 @@ async function submitImport() {
 
         <div v-else-if="step === 'preview' && preview" class="import-body">
           <div class="import-summary">
-            <div class="summary-card">
+            <div class="summary-item">
               <span>{{ t('taskImportModal.preview.summary.total') }}</span>
               <strong>{{ preview.summary.totalCount }}</strong>
             </div>
-            <div class="summary-card">
+            <div class="summary-item">
               <span>{{ t('taskImportModal.preview.summary.parents') }}</span>
               <strong>{{ preview.summary.parentCount }}</strong>
             </div>
-            <div class="summary-card">
+            <div class="summary-item">
               <span>{{ t('taskImportModal.preview.summary.subtasks') }}</span>
               <strong>{{ preview.summary.subtaskCount }}</strong>
             </div>
@@ -335,8 +326,8 @@ async function submitImport() {
               <tbody>
                 <tr v-for="row in preview.rows.slice(0, 12)" :key="row.importId">
                   <td>{{ row.title }}</td>
-                  <td>{{ row.status }}</td>
-                  <td>{{ row.priority }}</td>
+                  <td><span class="preview-status"><TaskStatusIcon :status="row.status" />{{ getStatusLabel(row.status) }}</span></td>
+                  <td>{{ getPriorityLabel(row.priority) }}</td>
                   <td>{{ previewAssigneeLabel(row) }}</td>
                   <td>{{ row.plannedStartDate ? row.plannedStartDate.slice(0, 10) : '—' }}</td>
                   <td>{{ row.progressPercent }}%</td>
@@ -358,15 +349,15 @@ async function submitImport() {
             <span>{{ t('taskImportModal.result.success', { count: result.createdCount }) }}</span>
           </p>
           <div class="import-summary">
-            <div class="summary-card">
+            <div class="summary-item">
               <span>{{ t('taskImportModal.result.summary.parents') }}</span>
               <strong>{{ result.parentCount }}</strong>
             </div>
-            <div class="summary-card">
+            <div class="summary-item">
               <span>{{ t('taskImportModal.result.summary.subtasks') }}</span>
               <strong>{{ result.subtaskCount }}</strong>
             </div>
-            <div class="summary-card">
+            <div class="summary-item">
               <span>{{ t('taskImportModal.result.summary.created') }}</span>
               <strong>{{ result.createdCount }}</strong>
             </div>
@@ -457,37 +448,36 @@ async function submitImport() {
   padding: 20px 24px 12px;
 }
 .import-header h2 {
-  margin: 4px 0 0;
-  font-size: 24px;
-}
-.import-eyebrow {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  margin: 0;
+  font-size: 20px;
+  font-weight: var(--font-weight-semibold);
 }
 .import-close {
   width: 32px;
   height: 32px;
-  border-radius: 999px;
-  background: var(--color-bg-muted);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+}
+.import-close:hover {
+  background: var(--color-bg-hover);
 }
 .import-steps {
   display: flex;
-  gap: 10px;
+  gap: 8px 24px;
   flex-wrap: wrap;
-  padding: 0 24px 16px;
+  margin: 0 24px 16px;
+  padding-left: 16px;
 }
 .import-step {
-  padding: 6px 10px;
-  border-radius: 999px;
-  background: var(--color-bg-muted);
   color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-caption);
 }
-.import-step.active {
-  background: var(--color-accent-muted);
-  color: var(--color-accent);
+.import-step[aria-current="step"] {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
 }
 .import-body {
   padding: 0 24px 20px;
@@ -511,7 +501,7 @@ async function submitImport() {
   min-height: 220px;
   border-radius: 16px;
   border: 1px dashed var(--color-border);
-  background: linear-gradient(135deg, var(--color-bg-subtle), var(--color-bg-base));
+  background: var(--color-bg-subtle);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -520,6 +510,10 @@ async function submitImport() {
   padding: 24px;
   text-align: center;
   cursor: pointer;
+}
+.import-dropzone:focus-within {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }
 .import-dropzone-title {
   font-size: 18px;
@@ -544,12 +538,12 @@ async function submitImport() {
   background: var(--color-bg-muted);
 }
 .import-message--error {
-  background: rgba(220, 38, 38, 0.08);
-  color: #b91c1c;
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 .import-message--success {
-  background: rgba(22, 163, 74, 0.12);
-  color: #15803d;
+  background: var(--color-success-bg);
+  color: var(--color-success);
 }
 .import-meta {
   display: flex;
@@ -593,19 +587,16 @@ async function submitImport() {
   gap: 12px;
   margin-bottom: 16px;
 }
-.summary-card {
-  padding: 14px;
-  border-radius: 14px;
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
+.summary-item {
+  min-width: 0;
 }
-.summary-card span {
+.summary-item span {
   display: block;
   margin-bottom: 6px;
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
 }
-.summary-card strong {
+.summary-item strong {
   font-size: 22px;
 }
 .preview-errors {
@@ -617,6 +608,12 @@ async function submitImport() {
   overflow: auto;
   border: 1px solid var(--color-border-subtle);
   border-radius: 14px;
+}
+.preview-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 .preview-table {
   width: 100%;
