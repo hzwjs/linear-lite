@@ -5,7 +5,7 @@ import { useDocumentCollaboration, type CollaborationSaveState } from '../../com
 import type { DocumentCollaborationSession } from '../../services/api/documentCollaboration'
 import CollaborativeHtmlSource from './CollaborativeHtmlSource.vue'
 
-const props = defineProps<{ documentId: number; visible: boolean; ariaLabel: string; placeholder: string; initialSession?: Promise<DocumentCollaborationSession> }>()
+const props = defineProps<{ verifyAccess: (id: number) => Promise<boolean>; documentId: number; visible: boolean; ariaLabel: string; placeholder: string; initialSession?: Promise<DocumentCollaborationSession> }>()
 const emit = defineEmits<{
   content: [content: string]
   draftsChanged: []
@@ -56,10 +56,12 @@ function onTextChange() {
 }
 
 watch(() => collaboration.ydoc.value, observeText)
-watch(collaboration.epochChanged, (changed) => {
+watch([collaboration.epochChanged, collaboration.authFailed], async ([changed, denied]) => {
+  if ((!changed && !denied) || !(await props.verifyAccess(props.documentId))) return
   if (changed) {
     liveReady.value = false
-    void collaboration.restartForEpoch().then(() => emit('draftsChanged'))
+    await collaboration.restartForEpoch()
+    emit('draftsChanged')
   }
 })
 watch(

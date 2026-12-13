@@ -12,7 +12,7 @@ vi.mock('../../store/taskStore', () => ({
   useTaskStore: () => ({
     isLoading: false,
     error: '',
-    tasks: [{ id: 'PROJ-1', title: '项目任务', status: 'todo', priority: 'medium', assigneeKey: 'user:1' }]
+    tasks: [{ id: 'PROJ-1', title: '项目任务', status: 'todo', priority: 'medium', assignees: [{ key: 'user:2', name: '同事' }, { key: 'user:1', name: '用户' }] }]
   })
 }))
 

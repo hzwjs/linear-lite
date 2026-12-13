@@ -28,6 +28,14 @@ vi.mock('../utils/mermaidHydrate', () => ({
   runMermaidIn: vi.fn().mockResolvedValue(undefined)
 }))
 
+vi.mock('../services/api/auth', () => ({
+  authApi: { startDocumentAssetSession: vi.fn().mockResolvedValue(undefined) }
+}))
+
+vi.mock('../services/api/documents', () => ({
+  documentApi: { listTree: vi.fn().mockResolvedValue([]) }
+}))
+
 vi.mock('./BlockNoteEditorWrapper.vue', () => ({
   default: defineComponent({
     name: 'BlockNoteEditorStub',
@@ -82,11 +90,11 @@ vi.mock('./ui/AssigneeSelect.vue', () => ({
   default: defineComponent({
     name: 'AssigneeSelectStub',
     props: {
-      modelValue: { type: [String, Number], default: '' }
+      modelValue: { type: Array, default: () => [] }
     },
     emits: ['update:modelValue'],
     template:
-      '<button type="button" class="assignee-select-stub" @click="$emit(\'update:modelValue\', \'user:42\')">{{ modelValue }}</button>'
+      '<button type="button" class="assignee-select-stub" @click="$emit(\'update:modelValue\', modelValue.length ? [] : [{ key: \'user:11\', name: \'Second\' }, { key: \'user:42\', name: \'Owner\' }])">{{ modelValue }}</button>'
   })
 }))
 
@@ -180,6 +188,7 @@ function createTask(overrides: Partial<Task> = {}): Task {
     title: 'Task',
     status: 'todo',
     priority: 'medium',
+    assignees: [],
     projectId: 10,
     createdAt: 1,
     updatedAt: 1,
@@ -387,7 +396,7 @@ describe('TaskEditor comments adapter', () => {
         updatedAt: '2026-08-12T00:01:00.000Z',
         hasSubmittedTurn: false
       })
-    const view = await mountEditor(createTask({ assigneeKey: "user:42", assigneeName: "Owner" }))
+    const view = await mountEditor(createTask({ assignees: [{ key: 'user:11', name: 'Second' }, { key: 'user:42', name: 'Owner' }] }))
     try {
       const editor = view.host.querySelector('.comment-compose [data-testid="tiptap-editor-stub"]') as HTMLTextAreaElement
       editor.value = '@Pi 查询南京明天的天气'
@@ -476,7 +485,7 @@ describe('TaskEditor comments adapter', () => {
       return { close } as unknown as EventSource
     })
 
-    const view = await mountEditor(createTask({ assigneeKey: "user:42", assigneeName: "Owner" }), 42)
+    const view = await mountEditor(createTask({ assignees: [{ key: 'user:11', name: 'Second' }, { key: 'user:42', name: 'Owner' }] }), 42)
     try {
       view.host.querySelector<HTMLButtonElement>('.agent-launch-button')?.click()
       await nextTick()
@@ -613,7 +622,7 @@ describe('TaskEditor comments adapter', () => {
       executionCredential: 'execution-credential'
     })
 
-    const view = await mountEditor(createTask({ assigneeKey: "user:42", assigneeName: "Owner" }), 42)
+    const view = await mountEditor(createTask({ assignees: [{ key: 'user:11', name: 'Second' }, { key: 'user:42', name: 'Owner' }] }), 42)
     try {
       view.host.querySelector<HTMLButtonElement>('.agent-launch-button')?.click()
       await nextTick()
@@ -650,7 +659,7 @@ describe('TaskEditor comments adapter', () => {
       return { close: vi.fn() } as unknown as EventSource
     })
 
-    const view = await mountEditor(createTask({ assigneeKey: "user:42", assigneeName: "Owner" }), 42)
+    const view = await mountEditor(createTask({ assignees: [{ key: 'user:11', name: 'Second' }, { key: 'user:42', name: 'Owner' }] }), 42)
     try {
       view.host.querySelector<HTMLButtonElement>('.agent-launch-button')?.click()
       await nextTick()
@@ -697,7 +706,7 @@ describe('TaskEditor comments adapter', () => {
       return { close: vi.fn() } as unknown as EventSource
     })
 
-    const view = await mountEditor(createTask({ assigneeKey: "user:42", assigneeName: "Owner" }), 42)
+    const view = await mountEditor(createTask({ assignees: [{ key: 'user:11', name: 'Second' }, { key: 'user:42', name: 'Owner' }] }), 42)
     try {
       view.host.querySelector<HTMLButtonElement>('.agent-launch-button')?.click()
       await nextTick()
@@ -754,7 +763,7 @@ describe('TaskEditor comments adapter', () => {
     })
     vi.mocked(agentApi.openSessionStream).mockReturnValue({ close: vi.fn() } as unknown as EventSource)
 
-    const view = await mountEditor(createTask({ assigneeKey: "user:42", assigneeName: "Owner" }), 42)
+    const view = await mountEditor(createTask({ assignees: [{ key: 'user:11', name: 'Second' }, { key: 'user:42', name: 'Owner' }] }), 42)
     try {
       view.host.querySelector<HTMLButtonElement>('.agent-launch-button')?.click()
       await nextTick()
@@ -787,7 +796,7 @@ describe('TaskEditor comments adapter', () => {
       response: { data: { message: '执行上下文已结束' } }
     })
 
-    const view = await mountEditor(createTask({ assigneeKey: "user:42", assigneeName: "Owner", status: 'done' }), 42)
+    const view = await mountEditor(createTask({ assignees: [{ key: 'user:11', name: 'Second' }, { key: 'user:42', name: 'Owner' }], status: 'done' }), 42)
     try {
       view.host.querySelector<HTMLButtonElement>('.agent-launch-button')?.click()
       await nextTick()
@@ -827,7 +836,7 @@ describe('TaskEditor comments adapter', () => {
 
   it('does not expose local Pi execution to a non-owner after assignee changes', async () => {
     vi.mocked(taskApi.update).mockResolvedValue({
-      task: createTask({ assigneeKey: "user:42", assigneeName: "Owner" }),
+      task: createTask({ assignees: [{ key: 'user:11', name: 'Second' }, { key: 'user:42', name: 'Owner' }] }),
       autoCompletedAncestors: []
     })
     vi.mocked(agentApi.getTaskStatus)
@@ -860,8 +869,38 @@ describe('TaskEditor comments adapter', () => {
       await flushPromises()
 
       expect(taskApi.update).toHaveBeenCalled()
-      expect(agentApi.getTaskStatus).toHaveBeenCalledTimes(2)
+      expect(agentApi.getTaskStatus).toHaveBeenCalledTimes(1)
+      expect(taskApi.update).toHaveBeenCalledWith('ENG-1', expect.objectContaining({ assigneeKeys: ['user:11', 'user:42'] }))
       expect(document.body.querySelector('.pi-conversation-panel')).toBeNull()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('saves a cleared assignee list selected before the previous request returned', async () => {
+    const initialTask = createTask()
+    const assignedTask = createTask({ assignees: [{ key: 'user:11', name: 'Second' }, { key: 'user:42', name: 'Owner' }] })
+    let finishFirstSave!: (value: { task: Task; autoCompletedAncestors: [] }) => void
+    vi.mocked(taskApi.update)
+      .mockReturnValueOnce(new Promise((resolve) => { finishFirstSave = resolve }))
+      .mockResolvedValueOnce({ task: initialTask, autoCompletedAncestors: [] })
+    const view = await mountEditorHost(initialTask)
+    try {
+      const selector = view.host.querySelector<HTMLButtonElement>('.assignee-select-stub')!
+      selector.click()
+      await vi.waitFor(() => expect(taskApi.update).toHaveBeenCalledWith(
+        'ENG-1', expect.objectContaining({ assigneeKeys: ['user:11', 'user:42'] })
+      ), { timeout: 1_500 })
+      selector.click()
+      await nextTick()
+      view.vm.currentTask = assignedTask
+      finishFirstSave({ task: assignedTask, autoCompletedAncestors: [] })
+
+      await vi.waitFor(() => expect(taskApi.update).toHaveBeenCalledWith(
+        'ENG-1', expect.objectContaining({ assigneeKeys: [] })
+      ), { timeout: 1_500 })
+      view.vm.currentTask = initialTask
+      await nextTick()
     } finally {
       view.unmount()
     }

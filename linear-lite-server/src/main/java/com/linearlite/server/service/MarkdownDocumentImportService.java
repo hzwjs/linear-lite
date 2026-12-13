@@ -41,7 +41,7 @@ public class MarkdownDocumentImportService {
     private record ImageResource(String fileName, String contentType, byte[] bytes, String sourceId) {}
 
     public Preview inspect(Long projectId, MultipartFile file, Long userId) {
-        accessGuard.requireMember(projectId, userId);
+        accessGuard.requireActiveMember(projectId, userId);
         return inspectMarkdown(readMarkdown(file));
     }
 
@@ -56,7 +56,7 @@ public class MarkdownDocumentImportService {
 
     public ProjectDocumentResponse importFile(Long projectId, Long parentDocumentId,
             MultipartFile file, List<String> imagePaths, List<MultipartFile> images, Long userId) {
-        accessGuard.requireMember(projectId, userId);
+        accessGuard.requireActiveMember(projectId, userId);
         String markdown = readMarkdown(file);
         Preview preview = inspectMarkdown(markdown);
         Map<String, MultipartFile> files = new LinkedHashMap<>();

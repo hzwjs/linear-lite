@@ -1,16 +1,31 @@
 package com.linearlite.server.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.linearlite.server.service.AssigneeService;
+
+import java.util.List;
+
 /**
  * 任务明细快照项。
  */
-public class TaskSnapshotItem {
+public class TaskSnapshotItem implements AssigneeService.AssigneeTask {
+
+    private Long id;
+
+    @JsonIgnore
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
 
     private String taskKey;
     private String title;
     private String status;
     private String priority;
-    private String assigneeKey;
-    private String assigneeName;
+    private List<TaskAssignee> assignees = List.of();
     private String createdAt;
     private String completedAt;
     private String dueDate;
@@ -47,20 +62,12 @@ public class TaskSnapshotItem {
         this.priority = priority;
     }
 
-    public String getAssigneeKey() {
-        return assigneeKey;
+    public List<TaskAssignee> getAssignees() {
+        return assignees;
     }
 
-    public void setAssigneeKey(String assigneeKey) {
-        this.assigneeKey = assigneeKey;
-    }
-
-    public String getAssigneeName() {
-        return assigneeName;
-    }
-
-    public void setAssigneeName(String assigneeName) {
-        this.assigneeName = assigneeName;
+    public void setAssignees(List<TaskAssignee> assignees) {
+        this.assignees = assignees;
     }
 
     public String getCreatedAt() {

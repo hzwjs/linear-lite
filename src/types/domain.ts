@@ -23,9 +23,12 @@ export interface Task {
   status: Status
   priority: Priority
   projectId?: number
+  projectKind?: Project['kind']
+  projectName?: string
+  projectIdentifier?: string
+  parentTaskKey?: string | null
   creatorId?: number
-  assigneeKey?: string | null
-  assigneeName?: string | null
+  assignees: { key: string; name: string }[]
   dueDate?: number | null // 截止日期，毫秒时间戳
   /** 计划开始日期，毫秒时间戳 */
   plannedStartDate?: number | null
@@ -64,6 +67,9 @@ export interface TaskActivity {
 }
 
 export interface Project {
+  kind: 'STANDARD' | 'PERSONAL'
+  archivedAt: string | null
+  pinned: boolean
   id: number
   name: string
   identifier: string

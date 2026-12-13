@@ -96,6 +96,11 @@ public class GitLabProjectRepositoryService {
         return repository;
     }
 
+    boolean lockForWebhook(ProjectGitLabRepository repository) {
+        return projectAccessGuard.lockStandardOwner(repository.getProjectId(), repository.getCreatedBy())
+                .getArchivedAt() == null;
+    }
+
     private ProjectGitLabRepository requireOwnedRepository(Long projectId, Long repositoryId, Long userId) {
         projectAccessGuard.requireOwner(projectId, userId);
         ProjectGitLabRepository repository = repositoryMapper.selectById(repositoryId);

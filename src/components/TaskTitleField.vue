@@ -2,6 +2,7 @@
 const title = defineModel<string>({ required: true })
 
 defineProps<{
+  readonly?: boolean
   inputClass: string
   placeholder: string
 }>()
@@ -31,7 +32,8 @@ function normalizeLineBreaks(event: Event) {
       :aria-label="placeholder"
       :placeholder="placeholder"
       rows="1"
-      autofocus
+      :readonly="readonly"
+      :autofocus="!readonly"
       @input.capture="normalizeLineBreaks"
       @keydown.enter.exact="onEnter"
     />

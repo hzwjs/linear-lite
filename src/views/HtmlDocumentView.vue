@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import * as Y from 'yjs'
+import { isAxiosError } from 'axios'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, Code2, Download, Eye, History, Loader2, Play, RefreshCw, Save, Trash2, Upload } from 'lucide-vue-next'
+import { ArrowLeft, Code2, Download, Eye, FolderInput, History, Loader2, Play, RefreshCw, Save, Trash2, Upload } from 'lucide-vue-next'
 import HtmlDocumentPreview from '../components/documents/HtmlDocumentPreview.vue'
 import HtmlDocumentCollaboration from '../components/documents/HtmlDocumentCollaboration.vue'
 import DocumentHistoryPanel from '../components/documents/DocumentHistoryPanel.vue'
-import { documentApi } from '../services/api/documents'
+import { documentApi, type DocumentMoveResult } from '../services/api/documents'
+import MoveDocumentDialog from '../components/documents/MoveDocumentDialog.vue'
+import { useProjectStore } from '../store/projectStore'
+import { useDocumentTabsStore } from '../store/documentTabsStore'
+import { useDocumentFavoriteStore } from '../store/documentFavoriteStore'
 import { documentCollaborationApi, type DocumentCollaborationSession } from '../services/api/documentCollaboration'
 import type { CollaborationSaveState } from '../composables/useDocumentCollaboration'
 import { useDocumentStore } from '../store/documentStore'
@@ -22,6 +27,10 @@ const router = useRouter()
 const { t } = useI18n()
 const store = useDocumentStore()
 const auth = useAuthStore()
+const projects = useProjectStore()
+const tabs = useDocumentTabsStore()
+const favorites = useDocumentFavoriteStore()
+const moving = ref(false)
 const document = ref<ProjectDocument | null>(null)
 const title = ref('')
 const content = ref('')
@@ -133,6 +142,47 @@ watch(content, () => { draftRevision += 1 }, { flush: 'sync' })
 const fileInput = ref<HTMLInputElement | null>(null)
 let sequence = 0
 const projectId = computed(() => Number(route.params.projectId))
+const project = computed(() => projects.projects.find(p => p.id === projectId.value))
+const access = computed(() => {
+  if (!projects.loaded) return 'pending'
+  if (projects.loadFailed || !project.value) return 'denied'
+  return project.value.archivedAt == null ? 'write' : 'read'
+})
+const canMove = computed(() => access.value === 'write' && project.value?.creatorId === auth.currentUser?.id &&
+  projects.activeProjects.length > 1 && document.value != null)
+async function moved(result: DocumentMoveResult) {
+  moving.value = false
+  createdNavigationPending = true
+  await router.replace(htmlDocumentPath(result.targetProjectId, result.documentId))
+}
+
+async function verifyDocumentAccess(id: number) {
+  if (document.value?.id !== id) return false
+  const current = sequence
+  try {
+    const doc = await documentApi.get(id, { includeContent: false })
+    if (current !== sequence) return false
+    if (doc.projectId !== projectId.value) {
+      if (!projects.projects.some(p => p.id === doc.projectId)) await projects.fetchProjects()
+      if (current !== sequence) return false
+      flushPendingTitleDraft()
+      tabs.relocate([id], doc.projectId)
+      favorites.removeDocument(id)
+      createdNavigationPending = true
+      await router.replace(htmlDocumentPath(doc.projectId, id))
+      return false
+    }
+    await projects.fetchProjects()
+    return sequence === current && access.value === 'write'
+  } catch (cause) {
+    if (current === sequence && isAxiosError(cause) && [401, 403, 404].includes(cause.response?.status ?? 0)) {
+      tabs.closeTab(id)
+      favorites.removeDocument(id)
+      await load()
+    }
+    return false
+  }
+}
 const dirty = computed(() => document.value == null
   ? content.value.length > 0 || title.value.length > 0
   : title.value !== document.value.title)
@@ -295,6 +345,8 @@ async function load() {
   readingFile.value = false
   loading.value = true
   document.value = null
+  moving.value = false
+  window.document.title = 'Linear Lite'
   title.value = ''
   content.value = ''
   previewContent.value = ''
@@ -319,6 +371,12 @@ async function load() {
     loading.value = false
     return
   }
+  if (access.value === 'pending') return
+  if (access.value === 'denied' || (access.value === 'read' && route.name === 'html-document-create')) {
+    error.value = t('documents.html.unavailable')
+    loading.value = false
+    return
+  }
   if (route.name === 'html-document-create') {
     mode.value = 'source'
     loading.value = false
@@ -332,18 +390,20 @@ async function load() {
     return
   }
   try {
-    const sessionPromise = documentCollaborationApi.createSession(id)
-    void sessionPromise.catch(() => undefined)
-    collaborationPrefetch.value = { documentId: id, promise: sessionPromise }
+    if (access.value === 'write') {
+      const sessionPromise = documentCollaborationApi.createSession(id)
+      void sessionPromise.catch(() => undefined)
+      collaborationPrefetch.value = { documentId: id, promise: sessionPromise }
+    }
     const value = await documentApi.get(id)
     if (request !== sequence || !isCurrentSession(ownerId, token)) return
     if (value.projectId !== projectId.value || value.contentFormat !== 'HTML' || value.archivedAt != null) {
       error.value = t('documents.html.unavailable')
       return
     }
-    // Existing document bodies enter the page through the collaboration checkpoint.
-    acceptDocument(value, '')
-    refreshDraftCandidates(ownerId, id, token)
+    // 归档项目不建立编辑会话，只展示服务器保存的正文。
+    acceptDocument(value, access.value === 'read' ? value.content : '')
+    if (access.value === 'write') refreshDraftCandidates(ownerId, id, token)
     mode.value = 'preview'
   } catch {
     if (request === sequence && isCurrentSession(ownerId, token)) error.value = t('documents.html.loadFailed')
@@ -353,7 +413,7 @@ async function load() {
 }
 
 async function save() {
-  if (saving.value || readingFile.value || !valid.value || conflict.value) return
+  if (access.value !== 'write' || saving.value || readingFile.value || !valid.value || conflict.value) return
   const ownerId = auth.currentUser?.id
   const token = auth.getConsistentAccessToken()
   if (ownerId == null || !token || auth.currentUser?.id !== ownerId) return
@@ -480,6 +540,7 @@ function refreshSession(event: StorageEvent) {
 window.addEventListener('beforeunload', preventUnsavedExit)
 window.addEventListener('storage', refreshSession)
 function confirmNavigation() {
+  if (access.value !== 'write') return true
   if (createdNavigationPending) {
     createdNavigationPending = false
     return true
@@ -504,13 +565,14 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', preventUnsavedExit)
   window.removeEventListener('storage', refreshSession)
 })
-watch(() => [route.params.projectId, route.params.documentId, route.name, auth.currentUser?.id, auth.jwtToken], load, { immediate: true, flush: 'sync' })
+watch([() => route.params.projectId, () => route.params.documentId, () => route.name, () => auth.currentUser?.id, () => auth.jwtToken, access],
+  load, { immediate: true })
 </script>
 
 <template>
   <main class="html-document" :aria-busy="loading || saving">
     <header class="html-document__toolbar">
-      <a :href="`/projects/${projectId}/documents`" class="html-document__back" :aria-label="t('documents.html.back')" :title="t('documents.html.back')"><ArrowLeft aria-hidden="true" /></a>
+      <a :href="projects.spacePath(projectId) + '/documents'" class="html-document__back" :aria-label="t('documents.html.back')" :title="t('documents.html.back')"><ArrowLeft aria-hidden="true" /></a>
       <Code2 class="html-document__type" aria-hidden="true" />
       <h1>{{ document ? document.title : t(route.name === 'html-document-create' ? 'documents.html.new' : 'documents.html.title') }}</h1>
       <span v-if="document" class="html-document__version">v{{ collaborationStatus?.version ?? document.version }}</span>
@@ -521,7 +583,12 @@ watch(() => [route.params.projectId, route.params.documentId, route.name, auth.c
       <div v-if="collaborationStatus?.collaborators.length" class="html-document__collaborators" :aria-label="t('documents.collaboration.people')">
         <span v-for="person in collaborationStatus.collaborators" :key="person.id" :title="person.name" :style="{ '--collaborator-color': person.color }">{{ person.name.slice(0, 1).toUpperCase() }}</span>
       </div>
-      <div v-if="!loading && (document || route.name === 'html-document-create')" class="html-document__actions">
+      <span v-if="document && access === 'read'" class="html-document__status">{{ t('documentWorkspace.readOnly') }}</span>
+      <div v-if="!loading && access === 'write' && (document || route.name === 'html-document-create')" class="html-document__actions">
+        <button v-if="canMove" type="button" :title="t('documentWorkspace.move')" :aria-label="t('documentWorkspace.move')"
+          :disabled="dirty || saving || collaborationStatus?.saveState !== 'saved'" @click="moving = true">
+          <FolderInput aria-hidden="true" />
+        </button>
         <div class="html-document__modes" :aria-label="t('documents.html.viewMode')">
           <button type="button" :aria-pressed="mode === 'preview' && !historyOpen" :disabled="!valid || saving" @click="historyOpen = false; runPreview()"><Eye aria-hidden="true" />{{ t('documents.html.preview') }}</button>
           <button type="button" :aria-pressed="mode === 'source' && !historyOpen" :disabled="saving" @click="historyOpen = false; mode = 'source'"><Code2 aria-hidden="true" />{{ t('documents.html.source') }}</button>
@@ -574,7 +641,8 @@ watch(() => [route.params.projectId, route.params.documentId, route.name, auth.c
       <button v-if="conflict || (!document && route.name !== 'html-document-create')" type="button" @click="reload">{{ t('documents.html.reload') }}</button>
     </div>
     <div v-if="loading" class="html-document__state" role="status">{{ t('documents.loadingDocument') }}</div>
-    <div v-else-if="document || route.name === 'html-document-create'" class="html-document__workspace">
+    <HtmlDocumentPreview v-else-if="document && access === 'read'" :project-id="projectId" :content="document.content" :title="document.title" />
+    <div v-else-if="access === 'write' && (document || route.name === 'html-document-create')" class="html-document__workspace">
     <section v-show="mode === 'source' && !historyOpen" class="html-document__editor" :aria-label="t('documents.html.source')">
       <div class="html-document__fields">
         <label class="html-document__title-field"><span>{{ t('documents.html.documentTitle') }}</span><input v-model="title" maxlength="256" :disabled="saving" :placeholder="t('documents.untitled')" /></label>
@@ -591,6 +659,7 @@ watch(() => [route.params.projectId, route.params.documentId, route.name, auth.c
         </div>
         <HtmlDocumentCollaboration
           ref="collaborationRef"
+          :verify-access="verifyDocumentAccess"
           v-if="document"
           :key="document.id"
           v-show="mode === 'source' && !historyOpen"
@@ -609,7 +678,8 @@ watch(() => [route.params.projectId, route.params.documentId, route.name, auth.c
     <HtmlDocumentPreview v-if="mode === 'preview' && valid && !historyOpen" :key="previewRun" :project-id="projectId" :content="previewContent" :title="title" />
     <div v-else-if="mode === 'preview' && document && collaborationStatusKey === 'connectionLost'" class="html-document__state" role="status">{{ t('documents.collaboration.connectionLost') }}</div>
     </div>
-    <DocumentHistoryPanel v-if="document && historyOpen" :document="document" :open="historyOpen" @close="historyOpen = false" @restored="restored" />
+    <MoveDocumentDialog v-if="moving && canMove && document" :document="document" @close="moving = false" @moved="moved" />
+    <DocumentHistoryPanel v-if="document && historyOpen && access === 'write'" :document="document" :open="historyOpen" @close="historyOpen = false" @restored="restored" />
   </main>
 </template>
 

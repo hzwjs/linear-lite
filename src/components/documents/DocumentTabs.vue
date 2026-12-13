@@ -6,6 +6,7 @@ import type { DocumentTabItem } from '../../store/documentTabsStore'
 
 const props = defineProps<{
   tabs: DocumentTabItem[]
+  spaceNames?: Map<number, string>
   activeId: number | null
   dirtyIds?: number[]
 }>()
@@ -21,6 +22,11 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+function tabLabel(tab: DocumentTabItem) {
+  const title = tab.title || t('documents.untitled')
+  const space = props.spaceNames?.get(tab.projectId)
+  return space ? `${space} / ${title}` : title
+}
 const scrollContainer = ref<HTMLElement | null>(null)
 const canScrollLeft = ref(false)
 const canScrollRight = ref(false)
@@ -322,7 +328,8 @@ onBeforeUnmount(() => {
               'document-tab--drag-after': dragOverTabId === tab.id && dragOverPlace === 'after'
             }
           ]"
-          :title="tab.pinned ? `${tab.title || t('documents.untitled')} (${t('documents.pinTab')})` : (tab.title || t('documents.untitled'))"
+          :title="tab.pinned ? `${tabLabel(tab)} (${t('documents.pinTab')})` : tabLabel(tab)"
+          :aria-label="tabLabel(tab)"
           tabindex="0"
           draggable="true"
           @dragstart="onDragStart($event, tab.id)"
@@ -441,7 +448,7 @@ onBeforeUnmount(() => {
             <Pin v-if="tab.pinned" class="document-tab__pin-icon" aria-hidden="true" />
             <Code2 v-else-if="tab.contentFormat === 'HTML'" class="document-tab__icon" aria-hidden="true" />
             <FileText v-else class="document-tab__icon" aria-hidden="true" />
-            <span class="document-tabs-more-menu__title">{{ tab.title || t('documents.untitled') }}</span>
+            <span class="document-tabs-more-menu__title">{{ tabLabel(tab) }}</span>
             <span
               v-if="isDirty(tab.id)"
               class="document-tab__dirty-dot"

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.linearlite.server.config.CollaborationProperties;
 import com.linearlite.server.config.JwtProperties;
 import com.linearlite.server.dto.DocumentCollaborationDtos.AuthorizeRequest;
+import com.linearlite.server.dto.DocumentCollaborationDtos.DrainedTransitionDocument;
+import com.linearlite.server.exception.ForbiddenOperationException;
 import com.linearlite.server.entity.ProjectDocument;
 import com.linearlite.server.entity.ProjectDocumentCollabState;
 import com.linearlite.server.entity.ProjectDocumentCollabTransition;
@@ -158,7 +160,8 @@ class DocumentCollaborationServiceTest {
     @Test
     void documentMutationTransactionsReadCommittedWhileSessionsKeepRepeatableRead() throws Exception {
         for (String name : java.util.List.of("prepareArchiveTransition", "renewArchiveTransition",
-                "finalizeArchiveTransition", "finalizeProjectDeleteTransition", "abortArchiveTransition",
+                "finalizeArchiveTransition", "finalizeProjectDeleteTransition", "finalizeMoveTransition",
+                "finalizeProjectArchiveTransition", "abortArchiveTransition",
                 "transitionState", "commitState", "restoreEpoch")) {
             var method = java.util.Arrays.stream(DocumentCollaborationService.class.getDeclaredMethods())
                     .filter(candidate -> candidate.getName().equals(name)).findFirst().orElseThrow();
@@ -192,6 +195,27 @@ class DocumentCollaborationServiceTest {
         when(stateMapper.selectMetaByDocumentId(11L)).thenReturn(oldState);
         assertThrows(ConflictOperationException.class, () -> service.authorize(
                 new AuthorizeRequest(session.roomToken(), session.roomName())));
+    }
+
+    @Test
+    void oldRoomCannotReadPrivateContentAfterMoveAndArchivedProjectCannotRenewSessions() {
+        ProjectDocument document = document(false);
+        ProjectDocumentCollabState checkpoint = state("old", 1L);
+        when(documentMapper.selectById(11L)).thenReturn(document);
+        when(stateMapper.selectById(11L)).thenReturn(checkpoint);
+        when(userMapper.selectById(7L)).thenReturn(user());
+        var old = service.createSession(11L, 7L);
+
+        document.setProjectId(8L);
+        checkpoint.setEpoch("rotated");
+        when(accessGuard.requireActiveMember(8L, 7L)).thenThrow(new ForbiddenOperationException("非目标成员"));
+        assertThrows(ForbiddenOperationException.class, () -> service.authorize(
+                new AuthorizeRequest(old.roomToken(), old.roomName(), true)));
+        assertThrows(ForbiddenOperationException.class, () -> service.refreshSession(11L, old.sessionId(), 7L));
+        verify(stateMapper).selectById(11L); // only the original session read the checkpoint
+        when(accessGuard.requireActiveMember(8L, 9L)).thenThrow(new ConflictOperationException("已归档项目"));
+        assertThrows(ConflictOperationException.class, () -> service.createSession(11L, 9L));
+        assertThrows(ConflictOperationException.class, () -> service.refreshSession(11L, old.sessionId(), 9L));
     }
 
     @Test
@@ -345,10 +369,53 @@ class DocumentCollaborationServiceTest {
     }
 
     @Test
-    void deletedTransitionRecoveryUsesRetainedTerminalItemWithoutLoadingDeletedRows() {
+    void moveRechecksTheLastDrainAndPersistsItsRevisionForReconnect() {
+        var transition = new ProjectDocumentCollabTransition();
+        transition.setTransitionId("move");
+        transition.setProjectId(4L);
+        transition.setRootDocumentId(11L);
+        transition.setOperation("move_project");
+        transition.setStatus("ACTIVE");
+        var item = new ProjectDocumentCollabTransitionItem();
+        item.setTransitionId("move");
+        item.setDocumentId(11L);
+        item.setEpoch("old");
+        item.setNextEpoch("rotated");
+        item.setCommitSeq(7L);
+        item.setVersion(2L);
+        var checkpoint = state("old", 8L);
+        checkpoint.setTransitionId("move");
+        var document = document(false);
+        when(transitionMapper.selectById("move")).thenReturn(transition);
+        when(transitionMapper.selectByIdForUpdate("move")).thenReturn(transition);
+        when(transitionMapper.selectActiveAndUnexpired("move")).thenReturn(true);
+        when(transitionItemMapper.selectList(any())).thenReturn(java.util.List.of(item));
+        when(transitionItemMapper.selectByTransitionForUpdate("move")).thenReturn(java.util.List.of(item));
+        when(documentMapper.selectByIdForUpdate(11L)).thenReturn(document);
+        when(documentMapper.selectSubtreeIds(4L, 11L)).thenReturn(java.util.List.of(11L));
+        when(stateMapper.selectByDocumentIdForUpdate(11L)).thenReturn(checkpoint);
+        Runnable apply = () -> document.setProjectId(8L);
+        assertThrows(ConflictOperationException.class, () -> service.finalizeMoveTransition("move",
+                java.util.List.of(new DrainedTransitionDocument(11L, "move", "old", 7L, 2L)), apply));
+        assertEquals(4L, document.getProjectId());
+
+        when(stateMapper.finalizeTransition(11L, "old", 8L, "move", "rotated")).thenReturn(1);
+        when(transitionItemMapper.updateDrained("move", 11L, "old", "rotated", 8L, 3L)).thenReturn(1);
+        when(transitionMapper.finishIfActive("move", "FINALIZED")).thenReturn(1);
+        var result = service.finalizeMoveTransition("move",
+                java.util.List.of(new DrainedTransitionDocument(11L, "move", "old", 8L, 3L)), apply);
+        assertEquals(8L, document.getProjectId());
+        assertEquals("rotated", result.documents().get(0).epoch());
+        assertEquals(8L, result.documents().get(0).commitSeq());
+        assertEquals(3L, result.documents().get(0).version());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"delete", "move_project", "archive_project"})
+    void terminalRecoveryDoesNotRereadTheOriginalProject(String operation) {
         ProjectDocumentCollabTransition transition = new ProjectDocumentCollabTransition();
         transition.setTransitionId("transition-deleted");
-        transition.setOperation("delete");
+        transition.setOperation(operation);
         transition.setStatus("FINALIZED");
         ProjectDocumentCollabTransitionItem item = new ProjectDocumentCollabTransitionItem();
         item.setTransitionId("transition-deleted");
@@ -365,7 +432,24 @@ class DocumentCollaborationServiceTest {
         assertEquals("FINALIZED", state.status());
         assertEquals("epoch-next", state.documents().get(0).epoch());
         assertEquals(9L, state.documents().get(0).commitSeq());
+        assertEquals(!"move_project".equals(operation), state.documents().get(0).archived());
         org.mockito.Mockito.verifyNoInteractions(documentMapper, stateMapper);
+    }
+
+    @Test
+    void titleUpdateAfterMoveDoesNotLockTheTargetInReverseOrder() {
+        var moved = document(false);
+        moved.setProjectId(2L);
+        var checkpoint = state("old", 8L);
+        when(documentMapper.selectById(11L)).thenReturn(document(false));
+        when(stateMapper.selectMetaByDocumentId(11L)).thenReturn(checkpoint);
+        when(documentMapper.selectByIdForUpdate(11L)).thenReturn(moved);
+        when(stateMapper.selectByDocumentIdForUpdate(11L)).thenReturn(checkpoint);
+        when(nodeClient.snapshot(11L, "old", true)).thenReturn(
+                new CollaborationNodeClient.SnapshotResponse("old", 3L, 8L, "BLOCKNOTE", "[]"));
+
+        assertThrows(ConflictOperationException.class, () -> service.updateTitle(11L, "文档", "新标题", 7L));
+        verify(accessGuard, org.mockito.Mockito.never()).requireWritable(2L, 7L);
     }
 
     @Test

@@ -70,7 +70,8 @@ class ProjectDocumentMultipartUploadServiceTest {
         var jwtUtil = new JwtUtil(jwt);
         assertThrows(IllegalArgumentException.class, () -> jwtUtil.getUserIdFromClaims(jwtUtil.parseToken(response.sessionToken())));
         assertThrows(IllegalArgumentException.class, () -> service.requireSession(11L, 5L, response.sessionToken() + "invalid"));
-        verify(access, atLeastOnce()).requireMember(7L, 5L);
+        verify(access, atLeastOnce()).requireActiveMember(7L, 5L);
+        verify(access).requireWritable(7L, 5L);
     }
 
     @Test
@@ -128,7 +129,7 @@ class ProjectDocumentMultipartUploadServiceTest {
         });
         var attachment = new ProjectDocumentAttachmentResponse(31L, 7L, 11L, session.sourceId(), "report.pdf", (long) bytes.length,
                 "application/octet-stream", "verified", null, null, null, "/download", null);
-        when(attachments.registerUploadedAttachment(any(), any(), any(), any(), any(), anyLong(), any(), any(), any(), any())).thenAnswer(ignored -> {
+        when(attachments.registerUploadedAttachment(any(), any(), any(), any(), any())).thenAnswer(ignored -> {
             when(attachments.findUploadedAttachment(11L, session.sourceId(), 5L)).thenReturn(attachment);
             return attachment;
         });
@@ -158,8 +159,7 @@ class ProjectDocumentMultipartUploadServiceTest {
         String sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         var attachment = new ProjectDocumentAttachmentResponse(31L, 7L, 11L, session.sourceId(), "report.pdf", (long) bytes.length,
                 "application/pdf", sha256, null, null, null, "/download", null);
-        when(attachments.registerUploadedAttachment(eq(11L), eq(5L), eq(session.sourceId()), eq(session.objectKey()), eq("report.pdf"),
-                eq((long) bytes.length), eq("application/pdf"), eq(sha256), isNull(), isNull())).thenAnswer(ignored -> {
+        when(attachments.registerUploadedAttachment(eq(session), eq("application/pdf"), eq(sha256), isNull(), isNull())).thenAnswer(ignored -> {
             when(attachments.findUploadedAttachment(11L, session.sourceId(), 5L)).thenReturn(attachment);
             return attachment;
         });
@@ -169,7 +169,7 @@ class ProjectDocumentMultipartUploadServiceTest {
         assertEquals(attachment, result.attachment());
         assertEquals("completed", result.status());
         verify(s3, never()).completeMultipartUpload(any(CompleteMultipartUploadRequest.class));
-        verify(attachments).registerUploadedAttachment(any(), any(), any(), any(), any(), anyLong(), any(), eq(sha256), any(), any());
+        verify(attachments).registerUploadedAttachment(any(), any(), eq(sha256), any(), any());
     }
 
     @Test
@@ -180,7 +180,7 @@ class ProjectDocumentMultipartUploadServiceTest {
                 .contentLength(3L).metadata(Map.of("upload-session", session.id())).build());
         try { service.complete(session, "token"); } catch (IllegalStateException expected) { }
         assertThrows(IllegalStateException.class, () -> awaitCompletion(session));
-        verify(attachments, never()).registerUploadedAttachment(any(), any(), any(), any(), any(), anyLong(), any(), any(), any(), any());
+        verify(attachments, never()).registerUploadedAttachment(any(), any(), any(), any(), any());
     }
 
     private DocumentAttachmentUploadResponse awaitCompletion(ProjectDocumentMultipartUploadService.Session session) throws Exception {

@@ -1,5 +1,8 @@
 package com.linearlite.server.dto;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
+
 import java.time.LocalDate;
 import java.util.List;
 
@@ -15,7 +18,7 @@ public class CreateTaskRequest {
     private String description;
     private String status;
     private String priority;
-    private String assigneeKey;
+    private List<String> assigneeKeys;
     private LocalDate dueDate;
     private LocalDate plannedStartDate;
     /** 完成进度 0–100，缺省为 0 */
@@ -71,12 +74,13 @@ public class CreateTaskRequest {
         this.priority = priority;
     }
 
-    public String getAssigneeKey() {
-        return assigneeKey;
+    public List<String> getAssigneeKeys() {
+        return assigneeKeys;
     }
 
-    public void setAssigneeKey(String assigneeKey) {
-        this.assigneeKey = assigneeKey;
+    @JsonSetter(nulls = Nulls.FAIL, contentNulls = Nulls.FAIL)
+    public void setAssigneeKeys(List<String> assigneeKeys) {
+        this.assigneeKeys = assigneeKeys;
     }
 
     public LocalDate getDueDate() {

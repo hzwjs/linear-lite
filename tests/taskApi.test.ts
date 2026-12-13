@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { searchApi } from '../src/services/api/search'
 import { taskApi } from '../src/services/api/task'
 
 const mockApiResponse = <T>(data: T) => ({
@@ -16,7 +17,7 @@ const mockApiTask = {
   priority: 'low',
   projectId: 1,
   creatorId: 1,
-  assigneeId: null,
+  assignees: [],
   createdAt: '2025-01-01T00:00:00',
   updatedAt: '2025-01-01T00:00:00'
 }
@@ -41,12 +42,12 @@ beforeEach(() => {
 })
 
 describe('taskApi', () => {
-  it('list: GET /tasks?projectId=1', async () => {
+  it('list: GET /tasks?scope=all&projectIds=1', async () => {
     vi.mocked(api.get).mockResolvedValue(mockApiResponse([mockApiTask]))
 
-    const tasks = await taskApi.list(MOCK_PROJECT_ID)
+    const tasks = await taskApi.list({ scope: 'all', projectIds: [MOCK_PROJECT_ID] })
 
-    expect(api.get).toHaveBeenCalledWith('/tasks', { params: { projectId: MOCK_PROJECT_ID } })
+    expect(api.get).toHaveBeenCalledWith('/tasks', { params: { scope: 'all', projectIds: '1' } })
     expect(tasks).toHaveLength(1)
     expect(tasks[0].id).toBe('ENG-1')
     expect(tasks[0].title).toBe('Seed')
@@ -54,16 +55,19 @@ describe('taskApi', () => {
     expect(tasks[0].priority).toBe('low')
   })
 
-  it('search: GET /tasks/search with the cross-project query', async () => {
-    vi.mocked(api.get).mockResolvedValue(mockApiResponse([mockApiTask]))
-
-    const tasks = await taskApi.search('login failure')
-
-    expect(api.get).toHaveBeenCalledWith('/tasks/search', {
+  it('search: GET /search with the cross-project query', async () => {
+    const result = {
+      contentType: 'task', resourceId: mockApiTask.taskKey, projectId: MOCK_PROJECT_ID,
+      projectIdentifier: 'ENG', projectName: 'Engineering', title: mockApiTask.title,
+      contentFormat: null, excerpt: 'login failure'
+    }
+    vi.mocked(api.get).mockResolvedValue(mockApiResponse([result]))
+    const tasks = await searchApi.search('login failure')
+    expect(api.get).toHaveBeenCalledWith('/search', {
       params: { query: 'login failure' },
       timeout: 10000
     })
-    expect(tasks.map((task) => task.id)).toEqual([mockApiTask.taskKey])
+    expect(tasks).toEqual([result])
   })
 
   it('create: POST /tasks', async () => {
@@ -146,7 +150,7 @@ describe('taskApi', () => {
   it('maps favorited field from task payload', async () => {
     vi.mocked(api.get).mockResolvedValue(mockApiResponse([{ ...mockApiTask, favorited: true }]))
 
-    const tasks = await taskApi.list(MOCK_PROJECT_ID)
+    const tasks = await taskApi.list({ scope: 'all', projectIds: [MOCK_PROJECT_ID] })
 
     expect(tasks[0].favorited).toBe(true)
   })

@@ -11,6 +11,7 @@ import com.linearlite.server.mapper.TaskCommentAttachmentMapper;
 import com.linearlite.server.mapper.TaskMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -46,9 +47,11 @@ public class TaskCommentAttachmentService {
         this.storage = storage;
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public TaskCommentImageDraft upload(String taskKey, Long userId, String ref, String fileName,
             String contentType, byte[] bytes) {
         Task task = permissions.requireTaskAccessByKey(taskKey, userId);
+        permissions.lockForWrite(task, userId);
         validate(ref, fileName, contentType, bytes);
         try {
             String key = storage.uploadTaskCommentImage(new ByteArrayInputStream(bytes), bytes.length,
@@ -59,6 +62,7 @@ public class TaskCommentAttachmentService {
         }
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public TaskCommentImageDraft reference(String taskKey, Long userId, String ref, Long attachmentId) {
         Task task = permissions.requireTaskAccessByKey(taskKey, userId);
         var row = taskAttachments.selectOne(new LambdaQueryWrapper<com.linearlite.server.entity.TaskAttachment>()
@@ -137,6 +141,7 @@ public class TaskCommentAttachmentService {
                         Collectors.mapping(this::response, Collectors.toList())));
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AttachmentDownload resolve(Long commentId, Long imageId, Long userId) {
         TaskCommentAttachment image = commentAttachments.selectOne(new LambdaQueryWrapper<TaskCommentAttachment>()
                 .eq(TaskCommentAttachment::getCommentId, commentId).eq(TaskCommentAttachment::getId, imageId));

@@ -55,6 +55,18 @@ class R2ObjectStorageServiceTest {
     }
 
     @Test
+    void taskAttachmentOnlyNeedsAnObjectKeyAndNoPublicCdn() {
+        R2StorageProperties properties = new R2StorageProperties();
+        properties.setBucket("private-assets");
+        R2ObjectStorageService storage = new R2ObjectStorageService(storageClient, properties);
+        MockMultipartFile file = new MockMultipartFile("file", "note.txt", "text/plain", "note".getBytes());
+        String key = storage.uploadAttachment(file, 12L);
+        assertTrue(key.startsWith("attachments/12/"));
+        assertTrue(key.endsWith("-note.txt"));
+        verify(storageClient).putObject("private-assets", key, "text/plain", "note".getBytes());
+    }
+
+    @Test
     void uploadImageRejectsUnsupportedType() {
         MockMultipartFile file = new MockMultipartFile(
                 "file",

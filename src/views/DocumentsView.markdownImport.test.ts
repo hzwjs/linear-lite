@@ -2,6 +2,7 @@ import { createPinia } from 'pinia'
 import { createApp, nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useProjectStore } from '../store/projectStore'
 import { i18n } from '../i18n'
 import { documentApi } from '../services/api/documents'
 import { documentCollaborationApi, type DocumentCollaborationSession } from '../services/api/documentCollaboration'
@@ -53,7 +54,11 @@ describe('DocumentsView Markdown import', () => {
     await router.push('/projects/7/documents')
     await router.isReady()
     const host = document.createElement('div'); document.body.append(host)
-    const app = createApp({ template: '<RouterView />' }).use(createPinia()).use(router).use(i18n)
+    const pinia = createPinia()
+    const projects = useProjectStore(pinia)
+    projects.projects = [{ id: 7, name: 'Team', identifier: 'T', kind: 'STANDARD', creatorId: 7, createdAt: '', archivedAt: null, pinned: true }]
+    projects.loaded = true
+    const app = createApp({ template: '<RouterView />' }).use(pinia).use(router).use(i18n)
     app.mount(host); unmount = () => app.unmount()
     await settle()
     return { host, router }

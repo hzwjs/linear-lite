@@ -223,12 +223,14 @@ public class RemoteTerminalCertificateService {
     private Project requireMemberProject(String identifier, Long userId) {
         String normalized = identifier == null ? "" : identifier.trim().toUpperCase();
         Project project = normalized.isEmpty() ? null : projectMapper.selectOne(
-                new LambdaQueryWrapper<Project>().eq(Project::getIdentifier, normalized));
+                new LambdaQueryWrapper<Project>().eq(Project::getIdentifier, normalized).last("FOR SHARE"));
         if (project == null) {
             throw new ResourceNotFoundException("项目不存在: " + identifier);
         }
         RemoteTerminalAdminService.requireSignablePrincipalPrefix(project);
         guard.requireMember(project.getId(), userId);
+        ProjectAccessGuard.requireStandard(project);
+        ProjectAccessGuard.requireActive(project);
         return project;
     }
 

@@ -7,7 +7,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
-public class TaskListItemResponse implements AssigneeService.TaskProjectAssignee {
+public class TaskListItemResponse implements AssigneeService.AssigneeTask {
     private Long id;
     private String taskKey;
     private String title;
@@ -15,9 +15,12 @@ public class TaskListItemResponse implements AssigneeService.TaskProjectAssignee
     private String priority;
     private Long projectId;
     private Long parentId;
+    private String projectName;
+    private String projectKind;
+    private String projectIdentifier;
+    private String parentTaskKey;
     private Long creatorId;
-    private String assigneeKey;
-    private String assigneeName;
+    private List<TaskAssignee> assignees = List.of();
     private LocalDate dueDate;
     private LocalDate plannedStartDate;
     private Integer progressPercent;
@@ -38,9 +41,12 @@ public class TaskListItemResponse implements AssigneeService.TaskProjectAssignee
         item.setPriority(task.getPriority());
         item.setProjectId(task.getProjectId());
         item.setParentId(task.getParentId());
+        item.setProjectName(task.getProjectName());
+        item.setProjectKind(task.getProjectKind());
+        item.setProjectIdentifier(task.getProjectIdentifier());
+        item.setParentTaskKey(task.getParentTaskKey());
         item.setCreatorId(task.getCreatorId());
-        item.setAssigneeKey(task.getAssigneeKey());
-        item.setAssigneeName(task.getAssigneeName());
+        item.setAssignees(task.getAssignees());
         item.setDueDate(task.getDueDate());
         item.setPlannedStartDate(task.getPlannedStartDate());
         item.setProgressPercent(task.getProgressPercent());
@@ -110,6 +116,18 @@ public class TaskListItemResponse implements AssigneeService.TaskProjectAssignee
         this.parentId = parentId;
     }
 
+    public String getProjectName() { return projectName; }
+    public void setProjectName(String projectName) { this.projectName = projectName; }
+
+    public String getProjectKind() { return projectKind; }
+    public void setProjectKind(String projectKind) { this.projectKind = projectKind; }
+
+    public String getProjectIdentifier() { return projectIdentifier; }
+    public void setProjectIdentifier(String projectIdentifier) { this.projectIdentifier = projectIdentifier; }
+
+    public String getParentTaskKey() { return parentTaskKey; }
+    public void setParentTaskKey(String parentTaskKey) { this.parentTaskKey = parentTaskKey; }
+
     public Long getCreatorId() {
         return creatorId;
     }
@@ -118,20 +136,12 @@ public class TaskListItemResponse implements AssigneeService.TaskProjectAssignee
         this.creatorId = creatorId;
     }
 
-    public String getAssigneeKey() {
-        return assigneeKey;
+    public List<TaskAssignee> getAssignees() {
+        return assignees;
     }
 
-    public void setAssigneeKey(String assigneeKey) {
-        this.assigneeKey = assigneeKey;
-    }
-
-    public String getAssigneeName() {
-        return assigneeName;
-    }
-
-    public void setAssigneeName(String assigneeName) {
-        this.assigneeName = assigneeName;
+    public void setAssignees(List<TaskAssignee> assignees) {
+        this.assignees = assignees;
     }
 
     public LocalDate getDueDate() {

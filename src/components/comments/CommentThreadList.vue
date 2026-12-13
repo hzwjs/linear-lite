@@ -19,6 +19,7 @@ export type CommentDeleteHandler = (comment: CommentDto) => Promise<void>
 const props = withDefaults(
   defineProps<{
     comments: CommentDto[]
+    readonly?: boolean
     loading?: boolean
     currentUserName?: string
     mentionMembers?: Array<{
@@ -190,7 +191,7 @@ watch(
             <span>· {{ commentTimeFromIso(thread.root.createdAt) }}</span>
             <button
               type="button"
-              class="task-comment-reply-btn"
+              v-if="!readonly" class="task-comment-reply-btn"
               :aria-label="t('taskEditor.reply')"
               :title="t('taskEditor.reply')"
               @click="openInlineReply(thread.root.id)"
@@ -198,7 +199,7 @@ watch(
               <Reply :size="14" aria-hidden="true" />
             </button>
             <button
-              v-if="thread.root.deletable"
+              v-if="!readonly && thread.root.deletable"
               type="button"
               class="task-comment-delete"
               :aria-label="t('taskEditor.deleteCommentAria')"
@@ -222,7 +223,7 @@ watch(
               <span>· {{ commentTimeFromIso(reply.createdAt) }}</span>
               <button
                 type="button"
-                class="task-comment-reply-btn"
+                v-if="!readonly" class="task-comment-reply-btn"
                 :aria-label="t('taskEditor.reply')"
                 :title="t('taskEditor.reply')"
                 @click="openInlineReply(thread.root.id, reply.id)"
@@ -230,7 +231,7 @@ watch(
                 <Reply :size="14" aria-hidden="true" />
               </button>
               <button
-                v-if="reply.deletable"
+                v-if="!readonly && reply.deletable"
                 type="button"
                 class="task-comment-delete"
                 :aria-label="t('taskEditor.deleteCommentAria')"
@@ -250,7 +251,7 @@ watch(
         </div>
       </div>
       <div
-        v-if="inlineReplyRootId === thread.root.id"
+        v-if="!readonly && inlineReplyRootId === thread.root.id"
         class="task-comment-reply-compose"
         @keydown.capture="(event) => onInlineReplyEditorKeydown(event, thread.root.id)"
       >
@@ -288,7 +289,7 @@ watch(
   </div>
   <div v-else class="comment-empty">{{ t('taskEditor.noComments') }}</div>
 
-  <div class="comment-compose" @keydown.capture="onCommentEditorKeydown">
+  <div v-if="!readonly" class="comment-compose" @keydown.capture="onCommentEditorKeydown">
     <div class="comment-compose-input comment-compose-input--with-send">
       <BlockNoteEditorWrapper
         ref="commentEditorRef"

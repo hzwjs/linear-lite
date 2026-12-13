@@ -46,7 +46,7 @@ public class R2StorageConfig {
             }
 
             @Override
-            public ImageUploadResponse uploadAttachment(MultipartFile file, long taskId) {
+            public String uploadAttachment(MultipartFile file, long taskId) {
                 throwDisabled();
                 return null;
             }

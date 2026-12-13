@@ -35,6 +35,33 @@ export function parseDocumentAttachmentFileName(contentDisposition: string | und
   return fileName
 }
 
+export interface DocumentIndexQuery {
+  view: 'tree' | 'recent'
+  projectIds?: number[]
+  parentDocumentId?: number
+  page?: number
+  pageSize?: number
+}
+
+export interface DocumentIndexPage {
+  items: ProjectDocumentTreeNode[]
+  total: number
+}
+
+export interface DocumentMoveDestination {
+  targetProjectId: number
+  targetParentDocumentId: number | null
+}
+
+export interface DocumentMoveResult extends DocumentMoveDestination {
+  documentId: number
+  sourceProjectId: number
+  documentIds: number[]
+  descendantCount: number
+  attachmentCount: number
+  revisionCount: number
+}
+
 export interface DocumentConflict {
   currentVersion: number
 }
@@ -88,10 +115,29 @@ export const documentApi = {
       .then(unwrap)
   },
 
-  listTree(projectId: number): Promise<ProjectDocumentTreeNode[]> {
-    return api
-      .get<ApiResponse<ProjectDocumentTreeNode[]>>(`/projects/${projectId}/documents/tree`)
-      .then(unwrap)
+  index(query: DocumentIndexQuery): Promise<DocumentIndexPage> {
+    const { projectIds, ...params } = query
+    if (projectIds?.length === 0) return Promise.resolve({ items: [], total: 0 })
+    return api.get<ApiResponse<DocumentIndexPage>>('/documents', {
+      params: projectIds ? { ...params, projectIds: projectIds.join(',') } : params
+    }).then(unwrap)
+  },
+
+  async listTree(projectId: number): Promise<ProjectDocumentTreeNode[]> {
+    const { items } = await documentApi.index({ view: 'tree', projectIds: [projectId] })
+    return items
+  },
+
+  previewMoveProject(documentId: number, body: DocumentMoveDestination): Promise<DocumentMoveResult> {
+    return api.post<ApiResponse<DocumentMoveResult>>(
+      `/project-documents/${documentId}/move-project/preview`, body
+    ).then(unwrap)
+  },
+
+  moveProject(documentId: number, body: DocumentMoveDestination): Promise<DocumentMoveResult> {
+    return api.post<ApiResponse<DocumentMoveResult>>(
+      `/project-documents/${documentId}/move-project`, body, { timeout: 120000 }
+    ).then(unwrap)
   },
 
   listFavorites(): Promise<ProjectDocumentTreeNode[]> {

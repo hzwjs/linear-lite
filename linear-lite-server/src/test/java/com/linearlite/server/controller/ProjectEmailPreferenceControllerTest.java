@@ -38,6 +38,7 @@ class ProjectEmailPreferenceControllerTest {
     void getEmailSettingsRequiresMembership() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute(JwtAuthFilter.REQUEST_ATTR_USER_ID)).thenReturn(7L);
+        when(projectService.loadProject(10L)).thenReturn(new Project());
         when(preferenceService.isEnabled(10L, "daily_summary")).thenReturn(false);
 
         ResponseEntity<ApiResponse<List<EmailSettingsResponse>>> response = controller.list(10L, request);
@@ -49,11 +50,6 @@ class ProjectEmailPreferenceControllerTest {
 
     @Test
     void putEmailSettingsUpdatesDailySummary() {
-        Project project = new Project();
-        project.setId(10L);
-        project.setCreatorId(7L);
-        when(projectService.loadProject(10L)).thenReturn(project);
-
         UpdateEmailSettingsRequest.Item item = new UpdateEmailSettingsRequest.Item();
         item.setScenarioKey("daily_summary");
         item.setEnabled(true);
@@ -65,16 +61,14 @@ class ProjectEmailPreferenceControllerTest {
 
         controller.update(10L, request, httpRequest);
 
-        verify(projectService).requireProjectMember(10L, 7L);
+        verify(projectService).requireProjectOwner(10L, 7L);
         verify(preferenceService).setEnabled(10L, "daily_summary", true);
     }
 
     @Test
     void putEmailSettingsRejectsNonCreator() {
-        Project project = new Project();
-        project.setId(10L);
-        project.setCreatorId(99L);
-        when(projectService.loadProject(10L)).thenReturn(project);
+        org.mockito.Mockito.doThrow(new ForbiddenOperationException("仅创建者可修改"))
+                .when(projectService).requireProjectOwner(10L, 7L);
 
         UpdateEmailSettingsRequest.Item item = new UpdateEmailSettingsRequest.Item();
         item.setScenarioKey("daily_summary");

@@ -17,12 +17,15 @@ type RoomRuntime = RoomState & {
   retired?: boolean
 }
 
+const transitionOperations = ['archive', 'unarchive', 'delete', 'move_project', 'archive_project'] as const
+type TransitionOperation = typeof transitionOperations[number]
+
 type TransitionFence = {
   transitionId: string
   documentId: number
   epoch: string
   nextEpoch: string
-  operation: 'archive' | 'unarchive' | 'delete'
+  operation: TransitionOperation
   deadlineEpochMs: number
   inFlight: number
 }
@@ -39,7 +42,7 @@ type CommandRequest = {
 }
 
 type EncodeInput = { contentFormat: ContentFormat; content: string; key?: string }
-type CloseRoomInput = { epoch: string; nextEpoch: string; operation: 'archive' | 'unarchive' | 'delete'; transitionId: string; deadlineEpochMs: number }
+type CloseRoomInput = { epoch: string; nextEpoch: string; operation: TransitionOperation; transitionId: string; deadlineEpochMs: number }
 
 export class CollaborationNode {
   readonly httpServer: Server<DocumentRoomContext>
@@ -77,8 +80,9 @@ export class CollaborationNode {
         }
         // 冷房间在鉴权时顺带拉取持久状态，消除 onLoadDocument 的第二次串行 HTTP 往返；热房间仅走无 BLOB 轻量鉴权。
         const needsState = !this.httpServer.hocuspocus.documents.has(documentName)
-        const authorized = await this.java.authorize(token, documentName, needsState)
-        await this.reconcileRoomFence(documentName)
+        const authorized = await this.readBeforeTransition(documentName,
+          () => this.java.authorize(token, documentName, needsState))
+        this.assertRoomNotFenced(documentName)
         if (authorized.archived || roomName(authorized.documentId, authorized.epoch) !== documentName) {
           throw new Error('Collaboration session is no longer valid')
         }
@@ -99,8 +103,9 @@ export class CollaborationNode {
       onTokenSync: async ({ documentName, token, context }) => {
         await this.reconcileRoomFence(documentName)
         this.assertRoomNotFenced(documentName)
-        const refreshed = await this.java.authorize(token, documentName, false)
-        await this.reconcileRoomFence(documentName)
+        const refreshed = await this.readBeforeTransition(documentName,
+          () => this.java.authorize(token, documentName, false))
+        this.assertRoomNotFenced(documentName)
         if (refreshed.sessionId !== context.sessionId || refreshed.epoch !== context.epoch || refreshed.archived) {
           throw new Error('Collaboration session expired or changed')
         }
@@ -113,8 +118,8 @@ export class CollaborationNode {
         this.assertRoomNotFenced(documentName)
         const { documentId, epoch } = parseRoomName(documentName)
         const prefetched = this.consumePrefetchedState(documentName)
-        const stored = prefetched ?? await this.java.loadState(documentId, epoch)
-        await this.reconcileRoomFence(documentName)
+        const stored = prefetched ?? await this.readBeforeTransition(documentName,
+          () => this.java.loadState(documentId, epoch))
         this.assertRoomNotFenced(documentName)
         const state: RoomState = {
           documentId,
@@ -429,6 +434,7 @@ export class CollaborationNode {
         throw this.httpError(409, 'ROOM_TRANSITION_FIELDS_CONFLICT')
       }
       await this.waitForInFlight(documentId, fence)
+      this.prefetchedStates.delete(name)
       const document = instance.documents.get(name)
       let result: { epoch: string; commitSeq: number; version: number; transitionId: string }
       if (document) {
@@ -451,7 +457,7 @@ export class CollaborationNode {
 
   private validateCloseRoomInput(input: CloseRoomInput): void {
     if (!/^[a-zA-Z0-9_-]+$/.test(input.epoch) || !/^[a-zA-Z0-9_-]+$/.test(input.nextEpoch)
-      || input.epoch === input.nextEpoch || !['archive', 'unarchive', 'delete'].includes(input.operation)
+      || input.epoch === input.nextEpoch || !transitionOperations.includes(input.operation)
       || !input.transitionId || !Number.isSafeInteger(input.deadlineEpochMs) || input.deadlineEpochMs <= 0) {
       throw this.httpError(400, 'CLOSE_ROOM_FIELDS_INVALID')
     }
@@ -782,6 +788,20 @@ export class CollaborationNode {
   private assertRoomNotFenced(room: string): void {
     const { documentId } = parseRoomName(room)
     if (this.transitionFences.has(documentId)) throw this.httpError(409, 'ROOM_TRANSITION_ACTIVE')
+  }
+
+  // 鉴权与冷启动也参与排空，避免旧空间的延迟响应在切换提交后重新装入缓存。
+  private async readBeforeTransition<T>(room: string, read: () => Promise<T>): Promise<T> {
+    const { documentId } = parseRoomName(room)
+    this.assertRoomNotFenced(room)
+    this.enterInFlight(documentId)
+    try {
+      const result = await read()
+      this.assertRoomNotFenced(room)
+      return result
+    } finally {
+      this.leaveInFlight(documentId)
+    }
   }
 
   private enterInFlight(documentId: number): void {

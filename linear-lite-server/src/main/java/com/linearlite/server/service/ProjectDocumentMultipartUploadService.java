@@ -23,6 +23,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.*;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -90,6 +92,7 @@ public class ProjectDocumentMultipartUploadService {
         this.maxBytes = maxBytes;
     }
 
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public DocumentAttachmentUploadResponse create(Long documentId, Long userId, CreateDocumentAttachmentUploadRequest request) {
         ProjectDocument document = requireDocument(documentId, userId);
         if (request.fileName() == null || request.fileName().isBlank() || request.fileName().length() > 256) {
@@ -101,7 +104,12 @@ public class ProjectDocumentMultipartUploadService {
         String contentType = request.contentType() == null || request.contentType().isBlank()
                 ? "application/octet-stream" : request.contentType().trim().toLowerCase(Locale.ROOT);
         org.springframework.http.MediaType.parseMediaType(contentType);
+        access.requireWritable(document.getProjectId(), userId);
+        if (documents.mutationBlocked(documentId, document.getProjectId())) {
+            throw new ConflictOperationException("文档正在移动或归档，请重新打开");
+        }
         String id = UUID.randomUUID().toString();
+        attachments.beginUpload(id, documentId, SESSION_LIFETIME.toSeconds());
         String key = PREFIX + document.getProjectId() + "/" + documentId + "/" + id;
         String uploadId = s3.createMultipartUpload(CreateMultipartUploadRequest.builder()
                 .bucket(storage.getBucket()).key(key).contentType(contentType)
@@ -216,8 +224,7 @@ public class ProjectDocumentMultipartUploadService {
                         session.projectId(), session.documentId());
             }
             // 网络与哈希计算不持有项目写锁；入库方法开启短事务。
-            var attachment = attachmentService.registerUploadedAttachment(session.documentId(), session.userId(), session.sourceId(),
-                    session.objectKey(), session.fileName(), session.fileSize(), contentType, verified.sha256(), image, thumbnailKey);
+            var attachment = attachmentService.registerUploadedAttachment(session, contentType, verified.sha256(), image, thumbnailKey);
             cleanupPartCache(session.id());
             return attachment;
         } catch (Exception failure) {
@@ -241,6 +248,7 @@ public class ProjectDocumentMultipartUploadService {
             if (failure.statusCode() != 404) throw failure;
         }
         objects.deleteObjectByKey(session.objectKey());
+        attachments.endUpload(session.documentId(), session.id());
         cleanupPartCache(session.id());
         finalizations.remove(session.id());
     }
@@ -291,13 +299,15 @@ public class ProjectDocumentMultipartUploadService {
     private ProjectDocument requireDocument(Long id, Long userId) {
         ProjectDocument document = documents.selectById(id);
         if (document == null) throw new ResourceNotFoundException("项目文档不存在: " + id);
-        access.requireMember(document.getProjectId(), userId);
+        access.requireActiveMember(document.getProjectId(), userId);
+        if (document.getArchivedAt() != null) throw new ConflictOperationException("已归档文档不能上传附件");
         return document;
     }
 
     /** 过期的分片与未入库对象按新上传专属前缀清理，不触及其他附件。 */
     @Scheduled(fixedDelay = 3600000, initialDelay = 3600000)
     public void cleanupExpiredUploads() {
+        attachments.clearExpiredUploads();
         Instant cutoff = Instant.now().minus(SESSION_LIFETIME);
         try {
             for (var page : s3.listMultipartUploadsPaginator(ListMultipartUploadsRequest.builder()

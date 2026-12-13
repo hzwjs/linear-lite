@@ -129,6 +129,7 @@ function createTask(overrides: Partial<Task> = {}): Task {
     title: 'Task',
     status: 'todo',
     priority: 'medium',
+    assignees: [],
     projectId: 10,
     createdAt: 1,
     updatedAt: 1,
@@ -282,7 +283,7 @@ describe('TaskEditor attachments', () => {
       expect(view.container.querySelector('.linear-attachment-row--uploading')).toBeTruthy()
       expect(view.container.querySelector('.linear-attachment-pending-name')?.textContent).toContain('pending.txt')
 
-      const clip = view.container.querySelector('.content-actions .content-action-btn') as HTMLButtonElement
+      const clip = view.container.querySelector('.task-attachments-section .linear-section-action') as HTMLButtonElement
       expect(clip.disabled).toBe(true)
 
       const uploaded: TaskAttachment = {

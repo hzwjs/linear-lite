@@ -15,13 +15,4 @@ public interface ExternalAssigneeMapper extends BaseMapper<ExternalAssignee> {
 
     @Select("SELECT id, project_id AS projectId, display_name AS displayName FROM external_assignees WHERE project_id = #{projectId} AND display_name = #{displayName} LIMIT 1")
     ExternalAssignee selectByProjectAndName(@Param("projectId") Long projectId, @Param("displayName") String displayName);
-
-    @Select("""
-            <script>
-            SELECT id, project_id AS projectId, display_name AS displayName
-            FROM external_assignees WHERE project_id = #{projectId} AND id IN
-            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
-            </script>
-            """)
-    List<ExternalAssignee> selectByProjectAndIds(@Param("projectId") Long projectId, @Param("ids") List<Long> ids);
 }

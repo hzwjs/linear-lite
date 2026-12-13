@@ -1,14 +1,11 @@
 package com.linearlite.server.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.linearlite.server.dto.PiModelDescriptor;
 import com.linearlite.server.dto.PiSettingsRequest;
 import com.linearlite.server.dto.PiSettingsRequestClaimResponse;
 import com.linearlite.server.dto.PiSettingsState;
 import com.linearlite.server.entity.AgentTaskSession;
-import com.linearlite.server.entity.Task;
 import com.linearlite.server.exception.ConflictOperationException;
-import com.linearlite.server.mapper.AgentTaskSessionMapper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -27,26 +24,23 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 public class PiSettingsRequestService {
     private static final Set<String> ACTIONS = Set.of("read", "set_model", "set_thinking_level");
 
-    private final AgentTaskSessionMapper sessionMapper;
-    private final TaskPermissionGuard taskPermissionGuard;
+    private final AgentTaskOrchestrationService orchestrationService;
     private final ExecutionCredentialService credentialService;
     private final AgentSessionSseBroadcaster broadcaster;
     private final ConcurrentLinkedQueue<String> queuedRequestIds = new ConcurrentLinkedQueue<>();
     private final ConcurrentHashMap<String, SettingsRequest> requests = new ConcurrentHashMap<>();
 
     public PiSettingsRequestService(
-            AgentTaskSessionMapper sessionMapper,
-            TaskPermissionGuard taskPermissionGuard,
+            AgentTaskOrchestrationService orchestrationService,
             ExecutionCredentialService credentialService,
             AgentSessionSseBroadcaster broadcaster) {
-        this.sessionMapper = sessionMapper;
-        this.taskPermissionGuard = taskPermissionGuard;
+        this.orchestrationService = orchestrationService;
         this.credentialService = credentialService;
         this.broadcaster = broadcaster;
     }
 
     public synchronized String request(String taskKey, Long userId, String executionId, PiSettingsRequest body) {
-        AgentTaskSession session = requireTaskSession(taskKey, userId, executionId);
+        AgentTaskSession session = orchestrationService.requireTaskSession(taskKey, userId, executionId);
         if (!"waiting_input".equals(session.getStatus())) {
             throw new ConflictOperationException("当前本地 Pi 正在执行，无法切换模型设置");
         }
@@ -68,6 +62,7 @@ public class PiSettingsRequestService {
     }
 
     public PiSettingsRequestClaimResponse claim(Long ownerUserId, String executionId) {
+        orchestrationService.requireAssignedSession(ownerUserId, executionId);
         for (String requestId : List.copyOf(queuedRequestIds)) {
             SettingsRequest request = requests.get(requestId);
             if (request == null) {
@@ -109,22 +104,13 @@ public class PiSettingsRequestService {
 
     int pendingRequestCount() { return requests.size(); }
 
-    private AgentTaskSession requireTaskSession(String taskKey, Long userId, String executionId) {
-        Task task = taskPermissionGuard.requireTaskAccessByKey(taskKey, userId);
-        AgentTaskSession session = sessionMapper.selectOne(new LambdaQueryWrapper<AgentTaskSession>()
-                .eq(AgentTaskSession::getTaskId, task.getId())
-                .eq(AgentTaskSession::getExecutionId, executionId)
-                .eq(AgentTaskSession::getAgentUserId, userId));
-        if (session == null) throw new ConflictOperationException("执行会话已变化，请重新打开面板");
-        return session;
-    }
-
     private SettingsRequest requireRequest(Long ownerUserId, String requestId, String executionId) {
         SettingsRequest request = requests.get(requestId);
         if (request == null || executionId == null || !request.ownerUserId().equals(ownerUserId)
                 || !request.executionId().equals(executionId)) {
             throw new ConflictOperationException("Pi 设置请求已失效");
         }
+        orchestrationService.requireAssignedSession(ownerUserId, executionId);
         return request;
     }
 

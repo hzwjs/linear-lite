@@ -6,11 +6,9 @@ import com.linearlite.server.dto.AgentSessionSnapshotClaimResponse;
 import com.linearlite.server.dto.RuntimeDisplayBlockBatchRequest;
 import com.linearlite.server.dto.RuntimeDisplayBlockRequest;
 import com.linearlite.server.dto.SessionDisplayBlock;
-import com.linearlite.server.entity.AgentTaskJob;
 import com.linearlite.server.entity.AgentTaskSession;
-import com.linearlite.server.entity.Task;
 import com.linearlite.server.exception.ConflictOperationException;
-import com.linearlite.server.mapper.AgentTaskSessionMapper;
+import com.linearlite.server.exception.ResourceNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -23,21 +21,17 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class AgentSessionStreamServiceTest {
-    private final AgentTaskSessionMapper sessionMapper = mock(AgentTaskSessionMapper.class);
     private final AgentTaskOrchestrationService orchestrationService = mock(AgentTaskOrchestrationService.class);
-    private final TaskPermissionGuard taskPermissionGuard = mock(TaskPermissionGuard.class);
     private final ExecutionCredentialService credentialService = mock(ExecutionCredentialService.class);
     private final AgentSessionSseBroadcaster broadcaster = mock(AgentSessionSseBroadcaster.class);
     private final ObjectMapper mapper = new ObjectMapper();
     private final AgentSessionStreamService service = new AgentSessionStreamService(
-            sessionMapper, orchestrationService, taskPermissionGuard, credentialService, broadcaster);
+            orchestrationService, credentialService, broadcaster);
 
     @BeforeEach
     void setUpSession() {
-        Task task = new Task();
-        task.setId(10L);
-        when(taskPermissionGuard.requireTaskAccessByKey("LINEAR-LITE-102", 7L)).thenReturn(task);
-        when(sessionMapper.selectOne(any())).thenReturn(session());
+        when(orchestrationService.requireTaskSession("LINEAR-LITE-102", 7L, "exec-1")).thenReturn(session());
+        when(orchestrationService.requireAssignedSession(7L, "exec-1")).thenReturn(session());
     }
 
     @Test
@@ -86,8 +80,7 @@ class AgentSessionStreamServiceTest {
 
         verify(broadcaster).sendSnapshot(snapshot);
         assertEquals(0, service.pendingRequestCount());
-        verify(sessionMapper, never()).insert(any());
-        verify(sessionMapper, never()).updateById(any());
+        verify(orchestrationService, times(2)).requireAssignedSession(7L, "exec-1");
     }
 
     @Test
@@ -109,9 +102,27 @@ class AgentSessionStreamServiceTest {
 
     @Test
     void validatesAndForwardsRuntimeBlocksWithoutBuildingHistory() {
-        AgentTaskJob job = new AgentTaskJob();
-        job.setId(9L);
-        when(orchestrationService.requireOwnedJob(7L, 9L, "exec-1")).thenReturn(job);
+        RuntimeDisplayBlockBatchRequest batch = runtimeBatch();
+
+        service.reportRuntime(7L, 9L, batch);
+
+        verify(orchestrationService).heartbeat(7L, 9L, "exec-1");
+        verify(broadcaster).sendRuntime(argThat(runtime ->
+                runtime.blockId().equals("assistant:1") && runtime.revision() == 2L));
+        assertTrue(service.pendingRequestCount() == 0);
+    }
+
+    @Test
+    void lateRuntimeBlocksCannotBeBroadcastAfterLeaseRejection() {
+        doThrow(new ConflictOperationException("Agent Job 已过期"))
+                .when(orchestrationService).heartbeat(7L, 9L, "exec-1");
+
+        assertThrows(ConflictOperationException.class, () -> service.reportRuntime(7L, 9L, runtimeBatch()));
+
+        verifyNoInteractions(broadcaster);
+    }
+
+    private RuntimeDisplayBlockBatchRequest runtimeBatch() {
         RuntimeDisplayBlockRequest block = new RuntimeDisplayBlockRequest();
         block.setBlockId("assistant:1");
         block.setRevision(2L);
@@ -122,12 +133,24 @@ class AgentSessionStreamServiceTest {
         batch.setExecutionId("exec-1");
         batch.setBlocks(List.of(block));
 
-        service.reportRuntime(7L, 9L, batch);
+        return batch;
+    }
 
-        verify(orchestrationService).markJobRunning(job);
-        verify(broadcaster).sendRuntime(argThat(runtime ->
-                runtime.blockId().equals("assistant:1") && runtime.revision() == 2L));
-        assertTrue(service.pendingRequestCount() == 0);
+    @Test
+    void removedAssigneeCannotOpenStreamOrReadSnapshotsAlreadyQueued() {
+        when(credentialService.isOnline("exec-1")).thenReturn(true);
+        String requestId = service.requestSnapshot("LINEAR-LITE-102", 7L, "exec-1");
+        var removed = new ResourceNotFoundException("执行会话不存在");
+        when(orchestrationService.requireTaskSession("LINEAR-LITE-102", 7L, "exec-1")).thenThrow(removed);
+        when(orchestrationService.requireAssignedSession(7L, "exec-1")).thenThrow(removed);
+
+        assertThrows(ResourceNotFoundException.class, () -> service.stream("LINEAR-LITE-102", 7L, "exec-1"));
+        assertThrows(ResourceNotFoundException.class, () -> service.requestSnapshot("LINEAR-LITE-102", 7L, "exec-1"));
+        assertThrows(ResourceNotFoundException.class, () -> service.claimSnapshot(7L, "exec-1"));
+        var snapshot = new AgentSessionSnapshot("exec-1", "pi-session-1", null, List.of());
+        assertThrows(ResourceNotFoundException.class, () -> service.completeSnapshot(7L, requestId, snapshot));
+        assertThrows(ResourceNotFoundException.class, () -> service.publishSessionSnapshot(7L, "exec-1", snapshot));
+        verifyNoInteractions(broadcaster);
     }
 
     private static AgentTaskSession session() {

@@ -74,6 +74,8 @@ public class GitLabWebhookService {
         if (event.commits() == null || event.commits().isEmpty()) {
             return;
         }
+        // 已验签的归档项目投递按忽略处理，归档期间不写入评论。
+        if (!repositoryService.lockForWebhook(repository)) return;
         for (GitLabCommit commit : event.commits()) {
             if (commit == null || blank(commit.id()) || commit.id().length() > 64) {
                 continue;
@@ -87,7 +89,8 @@ public class GitLabWebhookService {
     }
 
     private void createComment(ProjectGitLabRepository repository, String taskKey, GitLabCommit commit, String branch) {
-        Task task = taskMapper.selectOne(new LambdaQueryWrapper<Task>().eq(Task::getTaskKey, taskKey));
+        Task task = taskMapper.selectOne(new LambdaQueryWrapper<Task>()
+                .eq(Task::getTaskKey, taskKey).eq(Task::getProjectId, repository.getProjectId()).last("FOR UPDATE"));
         // 任务编号和仓库都必须属于同一项目，避免一个项目的仓库影响另一个项目的任务。
         if (task == null || !repository.getProjectId().equals(task.getProjectId())) {
             log.warn("GitLab 提交未匹配项目任务：taskKey={}, projectId={}", taskKey, repository.getProjectId());

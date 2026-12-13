@@ -14,7 +14,9 @@ import com.linearlite.server.mapper.TaskMapper;
 import com.linearlite.server.mapper.UserMapper;
 import com.linearlite.server.entity.User;
 import com.linearlite.server.dto.UserSummaryDto;
+import com.linearlite.server.dto.ProjectSummaryResponse;
 import com.linearlite.server.util.EmailNormalization;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -71,7 +73,8 @@ public class ProjectService {
     /**
      * 返回全部项目列表（侧边栏用）。
      */
-    public List<Project> list(Long currentUserId) {
+    @Transactional(readOnly = true)
+    public List<ProjectSummaryResponse> list(Long currentUserId) {
         requireMemberUserId(currentUserId);
         List<ProjectMember> memberships = projectMemberMapper.selectList(
                 new LambdaQueryWrapper<ProjectMember>()
@@ -84,25 +87,42 @@ public class ProjectService {
         List<Long> projectIds = memberships.stream().map(ProjectMember::getProjectId).distinct().toList();
         Map<Long, Project> projectsById = projectMapper.selectBatchIds(projectIds).stream()
                 .collect(Collectors.toMap(Project::getId, project -> project));
-        return projectIds.stream()
-                .map(projectId -> {
+        return memberships.stream()
+                .map(member -> {
+                    Long projectId = member.getProjectId();
                     Project project = projectsById.get(projectId);
                     if (project == null) {
                         throw new ResourceNotFoundException("项目不存在: " + projectId);
                     }
-                    return project;
+                    return ProjectSummaryResponse.of(project, member.getPinned());
                 })
                 .toList();
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    public void setPinned(Long projectId, Long userId, Boolean pinned) {
+        if (pinned == null) throw new IllegalArgumentException("pinned 不能为空");
+        ProjectAccessGuard.requireStandard(projectAccessGuard.requireWritable(projectId, userId));
+        projectMemberMapper.setPinned(projectId, userId, pinned);
+    }
+
+    public void setArchived(Long projectId, Long userId, Boolean archived) {
+        if (archived == null) throw new IllegalArgumentException("archived 不能为空");
+        projectLifecycleService.setArchived(projectId, userId, archived);
+    }
+
     /**
-     * 保存当前用户的项目顺序。请求必须包含该用户全部项目且每个项目只能出现一次。
+     * 排序必须恰好覆盖当前用户已置顶的活跃普通项目。
      */
     @Transactional(rollbackFor = Exception.class)
     public void reorder(List<Long> projectIds, Long currentUserId) {
         requireMemberUserId(currentUserId);
         List<ProjectMember> memberships = projectMemberMapper.selectList(
-                new LambdaQueryWrapper<ProjectMember>().eq(ProjectMember::getUserId, currentUserId));
+                new LambdaQueryWrapper<ProjectMember>().eq(ProjectMember::getUserId, currentUserId)
+                        .eq(ProjectMember::getPinned, true)
+                        .inSql(ProjectMember::getProjectId,
+                                "SELECT id FROM projects WHERE kind = 'STANDARD' AND archived_at IS NULL")
+                        .orderByAsc(ProjectMember::getProjectId).last("FOR UPDATE"));
         if (memberships.isEmpty()) {
             if (projectIds == null || projectIds.isEmpty()) {
                 return;
@@ -126,7 +146,8 @@ public class ProjectService {
             membershipsByProjectId.put(membership.getProjectId(), membership);
         }
         for (int index = 0; index < projectIds.size(); index++) {
-            ProjectMember membership = membershipsByProjectId.get(projectIds.get(index));
+            ProjectMember membership = new ProjectMember();
+            membership.setId(membershipsByProjectId.get(projectIds.get(index)).getId());
             membership.setSortOrder(index);
             projectMemberMapper.updateById(membership);
         }
@@ -158,7 +179,8 @@ public class ProjectService {
     /**
      * 创建项目。name、identifier 必填；identifier 需唯一。
      */
-    public Project create(String name, String identifier, Long creatorId) {
+    @Transactional(rollbackFor = Exception.class)
+    public ProjectSummaryResponse create(String name, String identifier, Long creatorId) {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("项目名称不能为空");
         }
@@ -168,62 +190,66 @@ public class ProjectService {
         if (creatorId == null) {
             throw new IllegalArgumentException("项目创建者不能为空");
         }
-        String trimmedId = identifier.trim().toUpperCase();
-        Long existing = projectMapper.selectCount(
-                new LambdaQueryWrapper<Project>().eq(Project::getIdentifier, trimmedId));
-        if (existing != null && existing > 0) {
-            throw new IllegalArgumentException("项目标识已存在: " + trimmedId);
-        }
+        String trimmedId = standardIdentifier(identifier);
         Project project = new Project();
         project.setName(name.trim());
         project.setIdentifier(trimmedId);
         project.setCreatorId(creatorId);
-        projectMapper.insert(project);
-        addMember(project.getId(), creatorId, "owner");
+        try {
+            projectMapper.insert(project);
+        } catch (DuplicateKeyException duplicate) {
+            throw new IllegalArgumentException("项目标识已存在: " + trimmedId, duplicate);
+        }
+        ProjectMember owner = addOwner(project, creatorId);
         projectEmailPreferenceService.initializeForProject(project.getId());
-        return projectMapper.selectById(project.getId());
+        return ProjectSummaryResponse.of(projectMapper.selectById(project.getId()), owner.getPinned());
     }
 
     /**
      * 更新项目。仅更新非空字段；identifier 需唯一（排除自身）。
      */
-    public Project update(Long id, String name, String identifier, Long currentUserId) {
-        Project existing = projectMapper.selectById(id);
+    @Transactional(rollbackFor = Exception.class)
+    public ProjectSummaryResponse update(Long id, String name, String identifier, Long currentUserId) {
+        Project existing = projectMapper.selectByIdForUpdate(id);
         if (existing == null) {
             throw new ResourceNotFoundException("项目不存在: " + id);
         }
         requireProjectMember(id, currentUserId);
+        ProjectAccessGuard.requireStandard(existing);
+        ProjectAccessGuard.requireActive(existing);
         if (name != null && !name.isBlank()) {
             existing.setName(name.trim());
         }
         if (identifier != null && !identifier.isBlank()) {
-            String trimmedId = identifier.trim().toUpperCase();
+            String trimmedId = standardIdentifier(identifier);
             if (!trimmedId.equals(existing.getIdentifier())) {
                 Long taskCount = taskMapper.selectCount(
                         new LambdaQueryWrapper<Task>().eq(Task::getProjectId, id));
                 if (taskCount != null && taskCount > 0) {
                     throw new IllegalArgumentException("项目已有任务，不能修改项目标识");
                 }
-                Long count = projectMapper.selectCount(
-                        new LambdaQueryWrapper<Project>()
-                                .eq(Project::getIdentifier, trimmedId)
-                                .ne(Project::getId, id));
-                if (count != null && count > 0) {
-                    throw new IllegalArgumentException("项目标识已存在: " + trimmedId);
-                }
                 existing.setIdentifier(trimmedId);
             }
         }
-        projectMapper.updateById(existing);
-        return projectMapper.selectById(id);
+        try {
+            projectMapper.updateById(existing);
+        } catch (DuplicateKeyException duplicate) {
+            throw new IllegalArgumentException("项目标识已存在: " + existing.getIdentifier(), duplicate);
+        }
+        ProjectMember member = projectMemberMapper.selectOne(new LambdaQueryWrapper<ProjectMember>()
+                .eq(ProjectMember::getProjectId, id).eq(ProjectMember::getUserId, currentUserId));
+        return ProjectSummaryResponse.of(existing, member.getPinned());
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void invite(Long projectId, Long currentUserId, String email) {
-        Project project = projectMapper.selectById(projectId);
+        Project project = projectMapper.selectByIdForUpdate(projectId);
         if (project == null) {
             throw new ResourceNotFoundException("项目不存在: " + projectId);
         }
         requireProjectMember(projectId, currentUserId);
+        ProjectAccessGuard.requireStandard(project);
+        ProjectAccessGuard.requireActive(project);
         if (!currentUserId.equals(project.getCreatorId())) {
             throw new ForbiddenOperationException("只有项目创建者可以邀请成员");
         }
@@ -269,6 +295,10 @@ public class ProjectService {
         projectAccessGuard.requireMember(projectId, userId);
     }
 
+    public void requireProjectOwner(Long projectId, Long userId) {
+        projectAccessGuard.requireOwner(projectId, userId);
+    }
+
     public Project loadProject(Long projectId) {
         Project project = projectMapper.selectById(projectId);
         if (project == null) {
@@ -277,14 +307,45 @@ public class ProjectService {
         return project;
     }
 
-    private void addMember(Long projectId, Long userId, String role) {
+    private static String standardIdentifier(String value) {
+        String trimmed = value.trim();
+        if (!Project.IDENTIFIER_PATTERN.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException("项目标识须为 1 到 16 位英文字母、数字、下划线或连字符");
+        }
+        String id = trimmed.toUpperCase(java.util.Locale.ROOT);
+        if (id.matches("PER[0-9A-Z]{13}")) {
+            throw new IllegalArgumentException("项目标识为个人空间保留");
+        }
+        return id;
+    }
+
+    // 仅在注册事务内创建，不走普通项目的邮件、集成初始化。
+    void createPersonalSpace(Long userId) {
+        Project project = new Project();
+        project.setKind(Project.Kind.PERSONAL);
+        project.setCreatorId(userId);
+        project.setName("个人空间");
+        String suffix = Long.toString(userId, 36).toUpperCase(java.util.Locale.ROOT);
+        project.setIdentifier("PER" + "0".repeat(13 - suffix.length()) + suffix);
+        projectMapper.insert(project);
+        addOwner(project, userId);
+    }
+
+    boolean deferInvitation(Long projectId) {
+        Project project = projectMapper.selectByIdForUpdate(projectId);
+        return project == null || project.getKind() != Project.Kind.STANDARD || project.getArchivedAt() != null;
+    }
+
+    private ProjectMember addOwner(Project project, Long userId) {
         ProjectMember member = new ProjectMember();
-        member.setProjectId(projectId);
+        member.setProjectId(project.getId());
         member.setUserId(userId);
-        member.setRole(role);
+        member.setRole("owner");
+        member.setPinned(project.getKind() == Project.Kind.STANDARD);
         member.setSortOrder(nextSortOrder(userId));
         member.setCreatedAt(LocalDateTime.now());
         projectMemberMapper.insert(member);
+        return member;
     }
 
     private int nextSortOrder(Long userId) {

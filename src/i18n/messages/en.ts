@@ -2,6 +2,15 @@ const en = {
   app: {
     name: 'Linear Lite'
   },
+  taskWorkspace: {
+    mine: 'My tasks',
+    all: 'All tasks',
+    move: 'Move task',
+    unavailableFilter: 'A selected project is unavailable. Clear the project filter to continue.',
+    readOnly: 'Read-only project',
+    parent: 'Parent task',
+    unavailable: 'Task unavailable',
+  },
   auth: {
     signIn: 'Log in',
     signUp: 'Sign up',
@@ -92,7 +101,67 @@ const en = {
     import: 'Import',
     language: 'Language'
   },
+  projectDirectory: {
+    heading: "Manage projects",
+    active: "Active",
+    archived: "Archived",
+    pin: "Pin to sidebar",
+    unpin: "Unpin from sidebar",
+    archive: "Archive",
+    restore: "Restore",
+    owner: "Created by me",
+    readOnly: "Read only",
+    filter: "Search by project name or identifier",
+    noMatch: "No matching projects",
+    empty: "No active projects",
+    noArchive: "No archived projects",
+    loadFailed: "Could not load projects",
+    failed: "Could not update the project. Try again.",
+    noAccess: "This project is unavailable or you no longer have access.",
+    archiveTitle: "Archive “{name}”?",
+    archiveBody: "All members keep read-only access to tasks and documents. The project leaves everyone’s sidebar, search results, favorites and workspace.",
+    restored: "“{name}” restored. Pin it again to show it in your sidebar.",
+    archivedDone: "“{name}” archived.",
+    saving: "Updating…",
+    projectTasks: "Open tasks in {name}",
+    projectDocs: "Open documents in {name}"
+  },
+  moveProject: {
+    task: "Move task",
+    document: "Move document",
+    from: "From",
+    destination: "Destination",
+    choose: "Choose a destination",
+    parent: "Parent document",
+    root: "Root",
+    empty: "No other spaces are available.",
+    summary: "Includes {n} descendants and {a} attachments",
+    removed: "Assignees to remove",
+    numbers: "Expected issue identifiers",
+    history: "Includes {n} revisions",
+    toTeam: "Members of “{name}” will see the moved content, attachments and full history.",
+    toPersonal: "Only you will have access. Previously saved copies cannot be recalled.",
+    renumbered: "Old issue identifiers and external links will not redirect.",
+    move: "Move",
+    pending: "Moving…",
+    checking: "Checking the move…",
+    failed: "Could not move this item. Check the destination and try again.",
+    forbidden: "Only the source project creator can move content out of this project.",
+    noSource: "This space is unavailable or archived."
+  },
   sidebar: {
+    globalTasks: "My tasks",
+    globalDocuments: "Documents",
+    projectDirectory: "Manage projects",
+    personal: 'Personal',
+    personalTasks: 'Personal tasks',
+    personalDocuments: 'Personal documents',
+    quickTask: 'New task',
+    quickDocument: 'New document',
+    private: 'Personal · Only you',
+    personalMissing: 'Personal space is unavailable. Private creation is disabled.',
+    captureError: 'Could not open the new document. Check your personal documents.',
+    saved: 'Personal task created',
     favorites: 'Favorites',
     workspace: 'Workspace',
     projects: 'Projects',
@@ -285,6 +354,18 @@ const en = {
   emptyState: {
     noProjects: 'No projects yet',
     selectProject: 'Select a project from the left'
+  },
+  documentWorkspace: {
+    recent: 'Recently edited',
+    directory: 'Directory',
+    more: 'Load more',
+    move: 'Move to project',
+    readOnly: 'Archived · Read only',
+    waitForSave: 'Save your changes before moving this document.',
+    unavailable: 'This document is no longer available.',
+    empty: 'No documents yet',
+    newPersonal: 'New personal document',
+    loadFailed: 'Unable to load documents.'
   },
   documents: {
     html: {
@@ -840,7 +921,8 @@ const en = {
     urgent: 'Urgent'
   },
   fieldLabel: {
-    assigneeKey: 'assignee',
+    taskKey: 'Task ID',
+    assignees: 'assignees',
     progressPercent: 'progress',
     dueDate: 'due date',
     plannedStartDate: 'planned start',
@@ -866,6 +948,7 @@ const en = {
   },
   analytics: {
     title: 'Project Analytics',
+    selectProject: 'Select a project',
     filterLabel: 'Analytics range',
     granularityLabel: 'Review period',
     previousPeriod: 'Previous period',

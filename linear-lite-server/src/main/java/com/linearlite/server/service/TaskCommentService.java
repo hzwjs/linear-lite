@@ -21,6 +21,7 @@ import com.linearlite.server.mapper.TaskCommentMapper;
 import com.linearlite.server.mapper.UserMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -68,6 +69,7 @@ public class TaskCommentService {
         this.notificationSseBroadcaster = notificationSseBroadcaster;
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<TaskCommentResponse> listByTaskKey(String taskKey, Long currentUserId) {
         Task task = requireTaskForMember(taskKey, currentUserId);
         List<TaskComment> rows = taskCommentMapper.selectList(
@@ -95,6 +97,7 @@ public class TaskCommentService {
     @Transactional(rollbackFor = Exception.class)
     public TaskCommentResponse create(String taskKey, Long userId, CreateTaskCommentRequest req) {
         Task task = requireTaskForMember(taskKey, userId);
+        taskPermissionGuard.lockForWrite(task, userId);
         String body = req.getBody();
         if (body == null || body.isBlank()) {
             throw new IllegalArgumentException("评论内容不能为空");
@@ -198,6 +201,7 @@ public class TaskCommentService {
         return created;
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public TaskCommentResponse findMcpReplay(String taskKey, Long userId, String operationId, String requestHash) {
         Task task = requireTaskForMember(taskKey, userId);
         String operationKey = operationKey(userId, taskKey, operationId);
@@ -228,6 +232,7 @@ public class TaskCommentService {
     @Transactional(rollbackFor = Exception.class)
     public void delete(String taskKey, Long commentId, Long currentUserId) {
         Task task = requireTaskForMember(taskKey, currentUserId);
+        taskPermissionGuard.lockForWrite(task, currentUserId);
         TaskComment c = taskCommentMapper.selectById(commentId);
         if (c == null || !c.getTaskId().equals(task.getId())) {
             throw new ResourceNotFoundException("评论不存在");

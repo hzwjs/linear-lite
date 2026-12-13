@@ -2,12 +2,15 @@
 import { Bell, CheckCheck, ChevronRight } from 'lucide-vue-next'
 import { onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useProjectStore } from '../../store/projectStore'
+import { displayTaskKey } from '../../utils/taskRoute'
 import { useNotificationStore } from '../../store/notificationStore'
 import MobileEmptyState from '../components/MobileEmptyState.vue'
 import { BEIJING_TIME_ZONE } from '../../utils/beijingTime'
 
-const emit = defineEmits<{ open: [taskKey: string] }>()
+const emit = defineEmits<{ open: [taskKey: string, projectId: number] }>()
 const store = useNotificationStore()
+const projects = useProjectStore()
 const { t } = useI18n()
 
 function dateLabel(value: string) {
@@ -15,9 +18,9 @@ function dateLabel(value: string) {
   return new Intl.DateTimeFormat('zh-CN', { timeZone: BEIJING_TIME_ZONE, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
 }
 
-async function openNotification(id: number, taskKey: string, readAt: string | null) {
+async function openNotification(id: number, taskKey: string, projectId: number, readAt: string | null) {
   if (!readAt) await store.markRead(id)
-  emit('open', taskKey)
+  emit('open', taskKey, projectId)
 }
 
 onMounted(() => store.fetchList())
@@ -41,13 +44,13 @@ onMounted(() => store.fetchList())
         type="button"
         class="mobile-notification-row"
         :class="{ unread: !item.readAt }"
-        @click="openNotification(item.id, item.taskKey, item.readAt)"
+        @click="openNotification(item.id, item.taskKey, item.projectId, item.readAt)"
       >
         <span class="mobile-notification-icon"><Bell :size="18" /></span>
         <span class="mobile-notification-copy">
           <strong>{{ item.summary || '任务有新的动态' }}</strong>
-          <span v-if="item.type === 'assignment'">{{ t('notifications.assignedIssue', { key: item.taskKey }) }} · {{ dateLabel(item.createdAt) }}</span>
-          <span v-else-if="item.type === 'mention'">{{ t('notifications.mentionInIssue', { key: item.taskKey }) }} · {{ dateLabel(item.createdAt) }}</span>
+          <span v-if="item.type === 'assignment'">{{ t('notifications.assignedIssue', { key: displayTaskKey(item.taskKey, item.projectId === projects.personalProject?.id) }) }} · {{ dateLabel(item.createdAt) }}</span>
+          <span v-else-if="item.type === 'mention'">{{ t('notifications.mentionInIssue', { key: displayTaskKey(item.taskKey, item.projectId === projects.personalProject?.id) }) }} · {{ dateLabel(item.createdAt) }}</span>
         </span>
         <span v-if="!item.readAt" class="mobile-unread-dot" aria-label="未读" />
         <ChevronRight :size="17" aria-hidden="true" />

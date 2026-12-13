@@ -5,6 +5,7 @@ import { i18n } from '../i18n'
 import type { Task } from '../types/domain'
 import type { TaskGroup } from '../utils/taskView'
 import { useTaskStore } from '../store/taskStore'
+import { useAssigneeStore } from '../store/assigneeStore'
 import TaskListView from './TaskListView.vue'
 import { copyTextToClipboard } from '../utils/clipboard'
 
@@ -37,6 +38,7 @@ function makeTask(id: string, status: Task['status'] = 'todo'): Task {
     title: `Task ${id}`,
     status,
     priority: 'medium',
+    assignees: [],
     projectId: 7,
     createdAt: 1,
     updatedAt: 1
@@ -152,6 +154,36 @@ describe('TaskListView active-list interactions', () => {
       for (const status of ['backlog', 'todo', 'in_progress', 'in_review', 'done', 'canceled', 'duplicate']) {
         expect(document.querySelector(`#cmd-bulk-status-${status} .task-status-icon--${status}`)).not.toBeNull()
       }
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('applies the same selected assignees to every checked task after confirmation', async () => {
+    const tasks = [makeTask('ENG-1'), makeTask('ENG-2')]
+    const view = await mountList([makeGroup('all', tasks)], false)
+    try {
+      useAssigneeStore().optionsByProject = { 7: [
+        { key: 'user:1', name: 'Alice' },
+        { key: 'external:2', name: 'Bob', principalType: 'external' }
+      ] }
+      const update = vi.spyOn(view.store, 'updateTask').mockResolvedValue(tasks[0]!)
+      view.host.querySelectorAll<HTMLInputElement>('.task-row-checkbox').forEach((box) => box.click())
+      await nextTick()
+      document.querySelector<HTMLButtonElement>('.bulk-action-btn')!.click()
+      await nextTick()
+      document.getElementById('cmd-assign-to')!.click()
+      await nextTick()
+
+      document.getElementById('cmd-bulk-assign-user:1')!.click()
+      await nextTick()
+      document.getElementById('cmd-bulk-assign-external:2')!.click()
+      await nextTick()
+      expect(update).not.toHaveBeenCalled()
+
+      document.getElementById('cmd-bulk-assign-confirm')!.click()
+      expect(update.mock.calls).toEqual(tasks.map(({ id }) => [id, { assigneeKeys: ['user:1', 'external:2'] }]))
+      await nextTick()
     } finally {
       view.unmount()
     }

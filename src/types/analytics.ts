@@ -1,3 +1,5 @@
+import type { Task } from './domain'
+
 export type Granularity = 'day' | 'week' | 'month' | 'year'
 
 export type TaskListScope = 'created' | 'completed' | 'due' | 'overdue'
@@ -64,8 +66,7 @@ export interface TaskSnapshotItem {
   title: string
   status: string
   priority: string
-  assigneeKey: string | null
-  assigneeName: string
+  assignees: Task['assignees']
   createdAt: string
   completedAt: string | null
   dueDate: string | null

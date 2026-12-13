@@ -6,6 +6,8 @@ import com.linearlite.server.entity.CommentMention;
 import com.linearlite.server.entity.InAppNotification;
 import com.linearlite.server.entity.Label;
 import com.linearlite.server.entity.ProjectDocument;
+import com.linearlite.server.entity.Project;
+import com.linearlite.server.exception.ConflictOperationException;
 import com.linearlite.server.entity.ProjectDocumentFavorite;
 import com.linearlite.server.entity.ProjectDocumentRevision;
 import com.linearlite.server.entity.ProjectEmailPreference;
@@ -34,6 +36,7 @@ import com.linearlite.server.mapper.ProjectMapper;
 import com.linearlite.server.mapper.ProjectMemberMapper;
 import com.linearlite.server.mapper.ProjectTaskSeqMapper;
 import com.linearlite.server.mapper.TaskActivityMapper;
+import com.linearlite.server.mapper.TaskAssigneeMapper;
 import com.linearlite.server.mapper.TaskAttachmentMapper;
 import com.linearlite.server.mapper.TaskCommentMapper;
 import com.linearlite.server.mapper.TaskFavoriteMapper;
@@ -45,6 +48,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Service
@@ -57,6 +61,7 @@ public class ProjectLifecycleService {
     private final McpDocumentPatchOperationMapper patchOperationMapper;
     private final ProjectDocumentAttachmentService documentAttachmentService;
     private final TaskMapper taskMapper;
+    private final TaskAssigneeMapper taskAssigneeMapper;
     private final TaskCommentMapper taskCommentMapper;
     private final CommentMentionMapper mentionMapper;
     private final InAppNotificationMapper notificationMapper;
@@ -82,7 +87,8 @@ public class ProjectLifecycleService {
             ProjectDocumentMapper documentMapper, ProjectDocumentRevisionMapper revisionMapper,
             ProjectDocumentFavoriteMapper documentFavoriteMapper,
             ProjectDocumentAttachmentService documentAttachmentService,
-            TaskMapper taskMapper, TaskCommentMapper taskCommentMapper, CommentMentionMapper mentionMapper,
+            TaskMapper taskMapper, TaskAssigneeMapper taskAssigneeMapper,
+            TaskCommentMapper taskCommentMapper, CommentMentionMapper mentionMapper,
             InAppNotificationMapper notificationMapper, TaskActivityMapper activityMapper,
             TaskFavoriteMapper favoriteMapper, TaskAttachmentMapper attachmentMapper,
             LabelService labelService, LabelMapper labelMapper,
@@ -103,6 +109,7 @@ public class ProjectLifecycleService {
         this.patchOperationMapper = patchOperationMapper;
         this.documentAttachmentService = documentAttachmentService;
         this.taskMapper = taskMapper;
+        this.taskAssigneeMapper = taskAssigneeMapper;
         this.taskCommentMapper = taskCommentMapper;
         this.mentionMapper = mentionMapper;
         this.notificationMapper = notificationMapper;
@@ -122,6 +129,47 @@ public class ProjectLifecycleService {
         this.transitionCoordinator = new DocumentCollaborationTransitionCoordinator(collaborationService, nodeClient);
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.transactionTemplate.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
+    public void setArchived(Long projectId, Long userId, boolean archived) {
+        if (!archived) {
+            transactionTemplate.executeWithoutResult(status -> {
+                Project project = accessGuard.lockStandardOwner(projectId, userId);
+                if (project.getArchivedAt() != null) {
+                    projectMapper.setArchivedAt(projectId, null);
+                    eventPublisher.publishEvent(new ProjectArchiveChangedEvent(projectId, false));
+                }
+            });
+            return;
+        }
+        // 不在数据库事务中等待协作节点。完成排空后再次锁定项目并核对完整文档集合。
+        List<Long> documentIds = transactionTemplate.execute(status -> {
+            Project project = accessGuard.lockStandardOwner(projectId, userId);
+            if (project.getArchivedAt() != null) return null;
+            List<Long> ids = documentMapper.selectProjectDocumentIds(projectId);
+            if (ids.isEmpty()) {
+                archiveLockedProject(projectId);
+                return null;
+            }
+            return ids;
+        });
+        if (documentIds == null) return;
+        DocumentCollaborationDtos.ArchiveTransitionPrepared prepared = collaborationService
+                .prepareArchiveTransition(projectId, documentIds.get(0), documentIds, "archive_project");
+        transitionCoordinator.execute(prepared, "archive_project", drained ->
+                collaborationService.finalizeProjectArchiveTransition(prepared.transitionId(), drained, () -> {
+                    ProjectAccessGuard.requireActive(accessGuard.lockStandardOwner(projectId, userId));
+                    if (!documentIds.equals(documentMapper.selectProjectDocumentIds(projectId))) {
+                        throw new ConflictOperationException("归档期间文档集合发生变化，请重试");
+                    }
+                    archiveLockedProject(projectId);
+                }));
+    }
+
+    private void archiveLockedProject(Long projectId) {
+        projectMapper.setArchivedAt(projectId, LocalDateTime.now());
+        memberMapper.clearPins(projectId);
+        eventPublisher.publishEvent(new ProjectArchiveChangedEvent(projectId, true));
     }
 
     public void deleteProject(Long projectId, Long userId) {
@@ -165,10 +213,10 @@ public class ProjectLifecycleService {
             documentMapper.deleteBatchIds(documentIds);
         }
 
-        List<Long> taskIds = taskMapper.selectList(new LambdaQueryWrapper<Task>()
-                        .eq(Task::getProjectId, projectId))
-                .stream().map(Task::getId).toList();
+        // 先锁住任务行，使用与负责人更新一致的加锁顺序。
+        List<Long> taskIds = taskMapper.selectProjectTaskIdsForUpdate(projectId);
         if (!taskIds.isEmpty()) {
+            taskAssigneeMapper.deleteForTasks(taskIds);
             notificationMapper.delete(new LambdaQueryWrapper<InAppNotification>()
                     .in(InAppNotification::getTaskId, taskIds));
             List<Long> commentIds = taskCommentMapper.selectList(new LambdaQueryWrapper<TaskComment>()

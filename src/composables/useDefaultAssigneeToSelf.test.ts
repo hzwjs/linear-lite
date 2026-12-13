@@ -38,72 +38,72 @@ describe('新建任务的默认负责人', () => {
   it('选项已加载时默认选中当前操作用户', () => {
     signInAsSelf()
     const assignees = ref(memberOptions())
-    const { assigneeKey, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
+    const { selectedAssignees, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
 
     resetAssigneeToDefault()
 
-    expect(assigneeKey.value).toBe(SELF_KEY)
+    expect(selectedAssignees.value).toEqual([{ key: SELF_KEY, name: '黄志文' }])
   })
 
   it('选项异步返回后补齐默认负责人', async () => {
     signInAsSelf()
     const assignees = ref<AssigneeOption[]>([])
-    const { assigneeKey, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
+    const { selectedAssignees, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
 
     resetAssigneeToDefault()
-    expect(assigneeKey.value).toBe('')
+    expect(selectedAssignees.value).toEqual([])
 
     assignees.value = memberOptions()
     await nextTick()
 
-    expect(assigneeKey.value).toBe(SELF_KEY)
+    expect(selectedAssignees.value).toEqual([{ key: SELF_KEY, name: '黄志文' }])
   })
 
   it('手动换人和主动选未分配后不再被默认值覆盖', async () => {
     signInAsSelf()
     const assignees = ref<AssigneeOption[]>([])
-    const { assigneeKey, pickAssignee, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
+    const { selectedAssignees, pickAssignees, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
 
     resetAssigneeToDefault()
-    pickAssignee('user:8')
+    pickAssignees([{ key: 'user:8', name: '李明' }])
     assignees.value = memberOptions()
     await nextTick()
-    expect(assigneeKey.value).toBe('user:8')
+    expect(selectedAssignees.value).toEqual([{ key: 'user:8', name: '李明' }])
 
-    pickAssignee('')
+    pickAssignees([])
     assignees.value = memberOptions()
     await nextTick()
-    expect(assigneeKey.value).toBe('')
+    expect(selectedAssignees.value).toEqual([])
   })
 
   it('重新打开表单时回到当前操作用户', () => {
     signInAsSelf()
     const assignees = ref(memberOptions())
-    const { assigneeKey, pickAssignee, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
+    const { selectedAssignees, pickAssignees, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
 
-    pickAssignee('')
+    pickAssignees([])
     resetAssigneeToDefault()
 
-    expect(assigneeKey.value).toBe(SELF_KEY)
+    expect(selectedAssignees.value).toEqual([{ key: SELF_KEY, name: '黄志文' }])
   })
 
   it('当前用户不在可选负责人里时保持未分配', () => {
     signInAsSelf()
     const assignees = ref<AssigneeOption[]>([{ key: 'user:8', name: '李明', principalType: 'human' }])
-    const { assigneeKey, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
+    const { selectedAssignees, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
 
     resetAssigneeToDefault()
 
-    expect(assigneeKey.value).toBe('')
+    expect(selectedAssignees.value).toEqual([])
   })
 
   it('未登录时不设置默认负责人', () => {
     setActivePinia(createPinia())
     const assignees = ref(memberOptions())
-    const { assigneeKey, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
+    const { selectedAssignees, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
 
     resetAssigneeToDefault()
 
-    expect(assigneeKey.value).toBe('')
+    expect(selectedAssignees.value).toEqual([])
   })
 })

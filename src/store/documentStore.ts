@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { documentApi, getDocumentConflict } from '../services/api/documents'
 import { documentCollaborationApi } from '../services/api/documentCollaboration'
 import { useDocumentFavoriteStore } from './documentFavoriteStore'
+import { useProjectStore } from './projectStore'
 import { useAuthStore } from './authStore'
 import {
   clearDocumentDraft,
@@ -34,6 +35,7 @@ function treeSnapshotsEqual(current: ProjectDocumentTreeNode[], incoming: Projec
 
 export const useDocumentStore = defineStore('documentStore', () => {
   const auth = useAuthStore()
+  const projects = useProjectStore()
   const treeNodes = ref<ProjectDocumentTreeNode[]>([])
   const archivedTreeNodes = ref<ProjectDocumentTreeNode[]>([])
   const activeDocument = ref<ProjectDocument | null>(null)
@@ -62,6 +64,8 @@ export const useDocumentStore = defineStore('documentStore', () => {
   let visibleTreeLoadSequence = 0
   let documentLoadSequence = 0
   let accountSequence = 0
+  let archiveSequence = 0
+  let requestedTreeProjectId: number | null = null
   let documentOwnerId: number | null = null
   let loadedTreeProjectId: number | null = null
   let treeLoadedAt = 0
@@ -86,6 +90,10 @@ export const useDocumentStore = defineStore('documentStore', () => {
 
   watch(() => auth.currentUser?.id, () => {
     accountSequence += 1
+    requestedTreeProjectId = null
+    error.value = null
+    treeError.value = null
+    favoritePendingIds.value = new Set()
     documentLoadSequence += 1
     treeLoadSequence += 1
     visibleTreeLoadSequence += 1
@@ -103,6 +111,13 @@ export const useDocumentStore = defineStore('documentStore', () => {
     resetEditorState()
   }, { flush: 'sync' })
 
+  watch(() => projects.loaded && !projects.loadFailed ? projects.projects.map(p => p.id) : null, (ids) => {
+    if (ids == null) return
+    const allowed = new Set(ids)
+    if ((activeDocument.value && !allowed.has(activeDocument.value.projectId)) ||
+        (requestedTreeProjectId != null && !allowed.has(requestedTreeProjectId))) clear()
+  }, { flush: 'sync' })
+
   function resetEditorState() {
     cancelAutoSave()
     editSequence = 0
@@ -117,6 +132,8 @@ export const useDocumentStore = defineStore('documentStore', () => {
   }
 
   function syncTreeNode(document: ProjectDocument) {
+    // 全局标签可跨项目切换，旧请求不能把上个项目的节点插入当前目录。
+    if (requestedTreeProjectId != null && document.projectId !== requestedTreeProjectId) return
     const index = treeNodes.value.findIndex((node) => node.id === document.id)
     const node: ProjectDocumentTreeNode = {
       id: document.id,
@@ -188,6 +205,11 @@ export const useDocumentStore = defineStore('documentStore', () => {
   }
 
   async function loadTree(projectId: number, options: LoadTreeOptions = {}) {
+    if (requestedTreeProjectId !== projectId) {
+      requestedTreeProjectId = projectId
+      archiveSequence++
+      archivedTreeNodes.value = []
+    }
     const visibleSequence = ++visibleTreeLoadSequence
     const sequence = ++treeLoadSequence
     const hasCurrentSnapshot = loadedTreeProjectId === projectId
@@ -222,11 +244,17 @@ export const useDocumentStore = defineStore('documentStore', () => {
 
   async function loadArchive(projectId: number) {
     const ownerSequence = accountSequence
+    const version = ++archiveSequence
+    archivedTreeNodes.value = []
     const archive = await documentApi.listArchive(projectId)
-    if (ownerSequence === accountSequence) archivedTreeNodes.value = archive
+    if (ownerSequence === accountSequence && version === archiveSequence) archivedTreeNodes.value = archive
   }
 
-  async function loadDocument(documentId: number, created?: { document: ProjectDocument; ownerId: number }) {
+  async function loadDocument(
+    documentId: number,
+    created?: { document: ProjectDocument; ownerId: number },
+    options: { includeContent?: boolean; projectId?: number; restoreTitle?: boolean } = {}
+  ) {
     const sequence = ++documentLoadSequence
     const ownerId = auth.getConsistentAccessToken() != null ? auth.currentUser?.id ?? null : null
     const ownerSequence = accountSequence
@@ -242,15 +270,31 @@ export const useDocumentStore = defineStore('documentStore', () => {
         throw new Error('Created document does not belong to the current route and account')
       }
       const document = created == null
-        ? await documentApi.get(documentId, { includeContent: false })
+        ? await documentApi.get(documentId, { includeContent: options.includeContent === true })
         : created.document
       if (ownerSequence !== accountSequence || !hasOwner(ownerId)) throw new Error('Document account changed')
       if (sequence !== documentLoadSequence) return document
+      if (projects.loaded && !projects.projects.some(project => project.id === document.projectId)) {
+        throw new Error('Document project is unavailable')
+      }
+      if (options.projectId != null && document.projectId !== options.projectId) return document
       documentOwnerId = ownerId
       activeDocument.value = document
       acknowledgedTitle = document.title
       resetEditorState()
-      syncTreeNode(document)
+      // 标签切换时保留本窗口尚未成功提交的标题，服务端标题发生冲突时不自动覆盖。
+      const draft = readDocumentDraft(ownerId, documentId, documentDraftId)
+      if (options.restoreTitle !== false && !projects.isArchived(document.projectId) && draft?.titleDirty && draft.title != null &&
+          draft.format === document.contentFormat && draft.title !== document.title) {
+        activeDocument.value = { ...document, title: draft.title }
+        titleDraftCached.value = true
+        if (draft.serverVersion !== document.version) {
+          saveState.value = 'conflict'
+          conflictVersion.value = document.version
+        } else if (draft.title.trim()) saveState.value = 'dirty'
+        else saveState.value = 'invalid'
+      }
+      syncTreeNode(activeDocument.value)
       useDocumentFavoriteStore().syncDocument(document)
 
       return activeDocument.value
@@ -273,7 +317,7 @@ export const useDocumentStore = defineStore('documentStore', () => {
 
   function updateDraft(patch: { title?: string }) {
     const document = activeDocument.value
-    if (!document || saveState.value === 'conflict') return
+    if (!document || projects.isArchived(document.projectId) || saveState.value === 'conflict') return
     const titleChanged = patch.title !== undefined && patch.title !== document.title
     if (!titleChanged) return
     const nextDocument = { ...document, title: patch.title! }
@@ -323,7 +367,7 @@ export const useDocumentStore = defineStore('documentStore', () => {
 
   async function performSave(): Promise<void> {
     const document = activeDocument.value
-    if (!document || saveState.value === 'conflict' || saveState.value === 'invalid' ||
+    if (!document || projects.isArchived(document.projectId) || saveState.value === 'conflict' || saveState.value === 'invalid' ||
       saveState.value === 'idle' || saveState.value === 'saved') return
     const submittedId = document.id
     const ownerId = documentOwnerId
@@ -429,7 +473,7 @@ export const useDocumentStore = defineStore('documentStore', () => {
   async function reloadAfterConflict() {
     const documentId = activeDocument.value?.id
     if (documentId == null) return
-    await loadDocument(documentId)
+    await loadDocument(documentId, undefined, { restoreTitle: false })
   }
 
   async function moveDocument(
@@ -458,12 +502,15 @@ export const useDocumentStore = defineStore('documentStore', () => {
   }
 
   async function archiveDocument(documentId: number) {
+    const ownerSequence = accountSequence
+    const tree = treeNodes.value
     await documentApi.archive(documentId)
+    if (ownerSequence !== accountSequence) return new Set<number>()
     const archivedIds = new Set<number>([documentId])
     let changed = true
     while (changed) {
       changed = false
-      for (const node of treeNodes.value) {
+      for (const node of tree) {
         if (node.parentDocumentId != null && archivedIds.has(node.parentDocumentId) && !archivedIds.has(node.id)) {
           archivedIds.add(node.id)
           changed = true
@@ -475,10 +522,10 @@ export const useDocumentStore = defineStore('documentStore', () => {
       activeDocument.value = null
       resetEditorState()
     }
-    archivedIds.forEach((id) => {
-      useDocumentFavoriteStore().removeDocument(id)
-      if (hasOwner(documentOwnerId) && documentOwnerId != null) clearDocumentDraft(documentOwnerId, id, documentDraftId)
-    })
+    // 归档仅撤下可见数据。恢复文档后仍允许本人找回未同步草稿。
+    const favorites = useDocumentFavoriteStore()
+    archivedIds.forEach(id => favorites.removeDocument(id))
+    return archivedIds
   }
 
   function discardDraft(documentId: number) {
@@ -509,6 +556,7 @@ export const useDocumentStore = defineStore('documentStore', () => {
   }
 
   async function toggleFavorite(document: Pick<ProjectDocumentTreeNode, 'id' | 'favorited'>) {
+    const ownerSequence = accountSequence
     const documentId = document.id
     if (favoritePendingIds.value.has(documentId)) return
     favoritePendingIds.value = new Set(favoritePendingIds.value).add(documentId)
@@ -516,6 +564,7 @@ export const useDocumentStore = defineStore('documentStore', () => {
       const updated = document.favorited
         ? await documentApi.removeFavorite(documentId)
         : await documentApi.addFavorite(documentId)
+      if (ownerSequence !== accountSequence || (projects.loaded && !projects.projects.some(p => p.id === updated.projectId))) return
       syncTreeNode(updated)
       if (activeDocument.value?.id === documentId) activeDocument.value = updated
       useDocumentFavoriteStore().syncDocument(updated)
@@ -530,7 +579,9 @@ export const useDocumentStore = defineStore('documentStore', () => {
   async function restoreRevision(revisionId: number) {
     const document = activeDocument.value
     if (!document) return
+    const sequence = documentLoadSequence
     const restored = await documentApi.restoreRevision(document.id, revisionId, document.version)
+    if (sequence !== documentLoadSequence || activeDocument.value?.id !== document.id) return
     activeDocument.value = restored
     conflictVersion.value = null
     saveState.value = 'saved'
@@ -540,6 +591,10 @@ export const useDocumentStore = defineStore('documentStore', () => {
 
   function clear() {
     cancelAutoSave()
+    archiveSequence++
+    requestedTreeProjectId = null
+    documentOwnerId = null
+    loadingDocument.value = false
     treeLoadSequence += 1
     visibleTreeLoadSequence += 1
     documentLoadSequence += 1

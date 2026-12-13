@@ -17,9 +17,12 @@ export interface ApiTask {
   status: string
   priority: string
   projectId: number
+  projectKind: 'STANDARD' | 'PERSONAL'
+  projectName: string
+  projectIdentifier: string
+  parentTaskKey: string | null
   creatorId?: number
-  assigneeKey?: string | null
-  assigneeName?: string | null
+  assignees: { key: string; name: string }[]
   dueDate?: string | null
   plannedStartDate?: string | null
   progressPercent?: number | null
@@ -95,7 +98,7 @@ export interface CreateTaskRequest {
   description?: string
   status: string
   priority: string
-  assigneeKey?: string | null
+  assigneeKeys?: string[]
   dueDate?: string | null // YYYY-MM-DD
   /** 父任务数据库 id（Long），非 task_key */
   parentId?: number | null
@@ -111,9 +114,7 @@ export interface UpdateTaskRequest {
   description?: string
   status?: string
   priority?: string
-  assigneeKey?: string | null
-  /** true 时清空指派人 */
-  clearAssignee?: boolean
+  assigneeKeys?: string[]
   dueDate?: string | null // YYYY-MM-DD
   /** true 时清空截止日期 */
   clearDueDate?: boolean
@@ -137,7 +138,7 @@ export interface TaskImportRowRequest {
   description?: string
   status: string
   priority: string
-  assignee: { kind: 'reference'; key: string } | { kind: 'external'; displayName: string } | null
+  assignees: ({ kind: 'reference'; key: string } | { kind: 'external'; displayName: string })[]
   dueDate?: string | null
   plannedStartDate?: string | null
   progressPercent?: number | null
@@ -164,7 +165,6 @@ export interface ImageUploadResponse {
 export interface TaskAttachment {
   id: number
   taskId?: number
-  objectKey?: string
   fileName: string
   fileSize: number
   contentType?: string | null

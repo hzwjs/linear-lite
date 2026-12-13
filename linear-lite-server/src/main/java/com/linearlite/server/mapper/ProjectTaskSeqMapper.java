@@ -11,6 +11,9 @@ import org.apache.ibatis.annotations.Delete;
 @Mapper
 public interface ProjectTaskSeqMapper {
 
+    @Select("SELECT next_number FROM project_task_seq WHERE project_id = #{projectId}")
+    Long selectNextNumber(@Param("projectId") Long projectId);
+
     @Select("SELECT project_id AS projectId, next_number AS nextNumber " +
             "FROM project_task_seq WHERE project_id = #{projectId} FOR UPDATE")
     ProjectTaskSeq selectByProjectIdForUpdate(@Param("projectId") Long projectId);
@@ -23,6 +26,9 @@ public interface ProjectTaskSeqMapper {
 
     @Delete("DELETE FROM project_task_seq WHERE project_id = #{projectId}")
     int deleteByProjectId(@Param("projectId") Long projectId);
+
+    @Select("SELECT identifier FROM projects WHERE id = #{projectId}")
+    String selectProjectIdentifier(@Param("projectId") Long projectId);
 
     @Select("SELECT COALESCE(MAX(CAST(SUBSTRING(task_key, #{startPos}) AS UNSIGNED)), 0) " +
             "FROM tasks WHERE project_id = #{projectId} AND task_key LIKE CONCAT(#{identifier}, '-%')")

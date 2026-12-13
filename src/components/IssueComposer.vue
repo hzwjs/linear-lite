@@ -40,6 +40,7 @@ import {
 
 const props = defineProps<{
   open: boolean
+  projectId: number
   defaultStatus?: Status
   /** Phase 7: 创建子任务时传入父任务数据库 id */
   parentNumericId?: number | null
@@ -55,6 +56,10 @@ const projectStore = useProjectStore()
 const assigneeStore = useAssigneeStore()
 const { t } = useI18n()
 
+const destination = computed(() => {
+  const project = projectStore.projects.find(p => p.id === props.projectId)
+  return project?.kind === 'PERSONAL' ? t('sidebar.private') : project?.name
+})
 const title = ref('')
 const description = ref('')
 const descriptionUploadState = ref({ hasPending: false, hasFailed: false })
@@ -69,11 +74,11 @@ const createMore = ref(false)
 const isSaving = ref(false)
 const createError = ref('')
 const assignees = computed(() => {
-  const projectId = projectStore.activeProjectId
+  const projectId = props.projectId
   return projectId == null ? [] : assigneeStore.optionsByProject[projectId] ?? []
 })
 /** 新建任务的负责人默认为当前操作用户 */
-const { assigneeKey, pickAssignee, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
+const { selectedAssignees, pickAssignees, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
 const descriptionEditorRef = ref<InstanceType<typeof BlockNoteEditorWrapper> | null>(null)
 const composerAttachmentInputRef = ref<HTMLInputElement | null>(null)
 const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024
@@ -233,7 +238,7 @@ watch(
 )
 
 async function loadProjectMembers() {
-  const projectId = projectStore.activeProjectId
+  const projectId = props.projectId
   if (projectId == null) return
   try {
     await assigneeStore.fetchProjectAssignees(projectId)
@@ -247,7 +252,7 @@ onMounted(async () => {
 })
 
 watch(
-  () => projectStore.activeProjectId,
+  () => props.projectId,
   () => {
     loadProjectMembers()
   }
@@ -264,11 +269,12 @@ async function handleCreate() {
 
   try {
     const task = await store.createTask({
+      projectId: props.projectId,
       title: title.value.trim(),
       description: descriptionForSave(description.value) || undefined,
       status: status.value,
       priority: priority.value,
-      assigneeKey: assigneeKey.value || null,
+      assigneeKeys: selectedAssignees.value.map(({ key }) => key),
       plannedStartDate: plannedStartMs,
       dueDate: dueDateMs,
       labels: labels.value.map((label) => (label.id != null ? { id: label.id, name: label.name } : { name: label.name })),
@@ -314,7 +320,7 @@ async function handleCreate() {
     >
       <div class="composer-panel" @keydown.esc.prevent.stop="emit('close')">
         <div class="composer-header">
-          <div class="composer-title">{{ t('issueComposer.title') }}</div>
+          <div class="composer-title">{{ t('issueComposer.title') }} · {{ destination }}</div>
           <button class="composer-close" type="button" :aria-label="t('common.close')" @click="emit('close')">
             <X :size="16" aria-hidden="true" />
             <span>{{ t('common.close') }}</span>
@@ -415,8 +421,8 @@ async function handleCreate() {
             <AssigneeSelect
               class="composer-property composer-property--assignee"
               id="composer-assignee"
-              :model-value="assigneeKey"
-              @update:model-value="pickAssignee"
+              :model-value="selectedAssignees"
+              @update:model-value="pickAssignees"
               :assignees="assignees"
               :placeholder="t('common.unassigned')"
               :aria-label="t('common.assignee')"
@@ -442,7 +448,7 @@ async function handleCreate() {
               class="composer-property composer-property--labels"
               v-model="labelInput"
               :labels="labels"
-              :project-id="projectStore.activeProjectId"
+              :project-id="props.projectId"
               :disabled="isSaving"
               task-id="new-task"
               :placeholder="t('taskEditor.addLabel')"

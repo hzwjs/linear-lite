@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Archive, ChevronRight, Code2, FileText, MoreHorizontal, Plus, Star, Upload } from 'lucide-vue-next'
+import { Archive, ChevronRight, Code2, FileText, FolderInput, MoreHorizontal, Plus, Star, Upload } from 'lucide-vue-next'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { htmlDocumentPath } from '../../utils/htmlDocument'
@@ -19,6 +19,9 @@ const props = defineProps<{
   draggingDocumentId: number | null
   dragHintId: string
   moving: boolean
+  readOnly?: boolean
+  inlineHtml?: boolean
+  canMoveProject?: boolean
   fileDropParentId?: number | null
 }>()
 
@@ -28,6 +31,7 @@ const emit = defineEmits<{
   createChild: [parentDocumentId: number]
   importMarkdown: [parentDocumentId: number]
   archive: [documentId: number]
+  moveProject: [node: ProjectDocumentTreeNode]
   toggleFavorite: [node: ProjectDocumentTreeNode]
   move: [payload: { documentId: number; parentDocumentId: number | null; previousSiblingId: number | null }]
   navigateKey: [payload: { event: KeyboardEvent; documentId: number }]
@@ -113,7 +117,7 @@ function isInsideDraggingSubtree(documentId: number) {
 }
 
 function onDragStart(event: DragEvent) {
-  if (props.moving || !event.dataTransfer) {
+  if (props.readOnly || props.moving || !event.dataTransfer) {
     event.preventDefault()
     return
   }
@@ -188,6 +192,10 @@ async function toggleMenu() {
 
 function onDocumentKeydown(event: KeyboardEvent) {
   if (props.moving) return
+  if (props.readOnly) {
+    if (!event.altKey) emit('navigateKey', { event, documentId: props.node.id })
+    return
+  }
   if (event.altKey && event.key === 'ArrowUp' && props.previousSiblingId != null) {
     event.preventDefault()
     moveUp()
@@ -224,7 +232,7 @@ function onDocumentKeydown(event: KeyboardEvent) {
         dragPlacement && `document-tree-row--drop-${dragPlacement}`
       ]"
       :style="{ '--document-depth': depth }"
-      :draggable="!moving"
+      :draggable="!readOnly && !moving"
       @dragstart="onDragStart"
       @dragover="onDragOver"
       @dragleave="dragPlacement = null"
@@ -243,18 +251,18 @@ function onDocumentKeydown(event: KeyboardEvent) {
         <ChevronRight :class="{ 'document-tree-row__chevron--expanded': isExpanded }" aria-hidden="true" />
       </button>
       <component
-        :is="node.contentFormat === 'HTML' ? 'a' : 'button'"
-        :type="node.contentFormat === 'HTML' ? undefined : 'button'"
-        :href="node.contentFormat === 'HTML' ? htmlDocumentPath(node.projectId, node.id) : undefined"
-        :target="node.contentFormat === 'HTML' ? '_blank' : undefined"
-        :rel="node.contentFormat === 'HTML' ? 'noopener noreferrer' : undefined"
+        :is="!inlineHtml && node.contentFormat === 'HTML' ? 'a' : 'button'"
+        :type="!inlineHtml && node.contentFormat === 'HTML' ? undefined : 'button'"
+        :href="!inlineHtml && node.contentFormat === 'HTML' ? htmlDocumentPath(node.projectId, node.id) : undefined"
+        :target="!inlineHtml && node.contentFormat === 'HTML' ? '_blank' : undefined"
+        :rel="!inlineHtml && node.contentFormat === 'HTML' ? 'noopener noreferrer' : undefined"
         class="document-tree-row__main"
         :data-document-tree-id="node.id"
         :aria-current="activeId === node.id ? 'page' : undefined"
-        :aria-describedby="dragHintId"
-        aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
+        :aria-describedby="readOnly ? undefined : dragHintId"
+        :aria-keyshortcuts="readOnly ? undefined : 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight'"
         :title="node.title"
-        @click="node.contentFormat === 'BLOCKNOTE' && emit('select', node.id)"
+        @click="(inlineHtml || node.contentFormat === 'BLOCKNOTE') && emit('select', node.id)"
         @keydown="onDocumentKeydown"
       >
         <Code2 v-if="node.contentFormat === 'HTML'" aria-hidden="true" />
@@ -263,6 +271,7 @@ function onDocumentKeydown(event: KeyboardEvent) {
         <Star v-if="node.favorited" class="document-tree-row__favorite" aria-hidden="true" />
       </component>
       <button
+        v-if="!readOnly"
         ref="menuTrigger"
         type="button"
         class="document-tree-row__menu-trigger"
@@ -274,7 +283,7 @@ function onDocumentKeydown(event: KeyboardEvent) {
       >
         <MoreHorizontal aria-hidden="true" />
       </button>
-      <div v-if="menuOpen" ref="menu" class="document-tree-row__menu" role="menu" @keydown.esc="closeMenuFromKeyboard">
+      <div v-if="!readOnly && menuOpen" ref="menu" class="document-tree-row__menu" role="menu" @keydown.esc="closeMenuFromKeyboard">
         <button type="button" role="menuitem" @click="emit('openMenu', null); emit('toggleFavorite', node)">
           <Star aria-hidden="true" />{{ node.favorited ? t('documents.removeFavorite') : t('documents.addFavorite') }}
         </button>
@@ -292,6 +301,9 @@ function onDocumentKeydown(event: KeyboardEvent) {
         </a>
         <button type="button" role="menuitem" @click="emit('openMenu', null); emit('importMarkdown', node.id)">
           <Upload aria-hidden="true" />{{ t('documents.markdown.import') }}
+        </button>
+        <button v-if="canMoveProject" type="button" role="menuitem" @click="emit('openMenu', null); emit('moveProject', node)">
+          <FolderInput aria-hidden="true" />{{ t('documentWorkspace.move') }}
         </button>
         <button type="button" role="menuitem" class="danger" @click="emit('openMenu', null); emit('archive', node.id)">
           <Archive aria-hidden="true" />{{ t('documents.archive') }}
@@ -319,12 +331,16 @@ function onDocumentKeydown(event: KeyboardEvent) {
         :dragging-document-id="draggingDocumentId"
         :drag-hint-id="dragHintId"
         :moving="moving"
+        :read-only="readOnly"
+        :inline-html="inlineHtml"
+        :can-move-project="canMoveProject"
         :file-drop-parent-id="fileDropParentId"
         @select="emit('select', $event)"
         @toggle="emit('toggle', $event)"
         @create-child="emit('createChild', $event)"
         @import-markdown="emit('importMarkdown', $event)"
         @archive="emit('archive', $event)"
+        @move-project="emit('moveProject', $event)"
         @toggle-favorite="emit('toggleFavorite', $event)"
         @move="emit('move', $event)"
         @navigate-key="emit('navigateKey', $event)"

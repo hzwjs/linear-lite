@@ -269,7 +269,7 @@ describe('Outline document migration', () => {
       }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
         code: 200,
-        data: []
+        data: { items: [{ id: 3 }], total: 1 }
       }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     const api = createHttpApi({
       apiBaseUrl: 'http://localhost:5173/api',
@@ -278,14 +278,14 @@ describe('Outline document migration', () => {
     })
 
     await api.listProjects()
-    await api.listDocumentTree(7)
+    expect(await api.listDocumentTree(7)).toEqual([{ id: 3 }])
 
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
       identity: 'hzw',
       password: 'secret'
     })
     expect(String(fetchMock.mock.calls[2]?.[0]))
-      .toBe('http://localhost:5173/api/projects/7/documents/tree')
+      .toBe('http://localhost:5173/api/documents?view=tree&projectIds=7')
   })
 
   it('reads one Outline document through documents.info with a bearer token', async () => {

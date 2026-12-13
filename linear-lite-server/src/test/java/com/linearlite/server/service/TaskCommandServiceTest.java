@@ -1,6 +1,7 @@
 package com.linearlite.server.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.linearlite.server.dto.TaskAssignee;
 import com.linearlite.server.dto.TaskLabelItemRequest;
 import com.linearlite.server.dto.UpdateTaskRequest;
 import com.linearlite.server.entity.Project;
@@ -20,6 +21,7 @@ import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
@@ -57,6 +59,8 @@ class TaskCommandServiceTest {
     @Mock
     private AssigneeService assigneeService;
     @Mock
+    private AgentTaskOrchestrationService agentTaskOrchestrationService;
+    @Mock
     private InAppNotificationService inAppNotificationService;
     @Mock
     private ApplicationEventPublisher eventPublisher;
@@ -76,6 +80,7 @@ class TaskCommandServiceTest {
                 taskStatusService,
                 taskHierarchyCompletionService,
                 assigneeService,
+                agentTaskOrchestrationService,
                 inAppNotificationService
         );
         taskCommandService.setEventPublisher(eventPublisher);
@@ -83,8 +88,28 @@ class TaskCommandServiceTest {
                 anyLong(), anyLong(), any())).thenReturn(List.of());
         org.mockito.Mockito.lenient().when(taskHierarchyCompletionService.completeEligibleParentChain(
                 anyLong(), anyLong(), any())).thenReturn(List.of());
-        org.mockito.Mockito.lenient().when(assigneeService.requireProjectAssignee(anyLong(), org.mockito.ArgumentMatchers.anyString()))
-                .thenAnswer(invocation -> invocation.getArgument(1));
+        org.mockito.Mockito.lenient().when(assigneeService.requireProjectAssignees(
+                anyLong(), anyList(), org.mockito.ArgumentMatchers.anySet()))
+                .thenAnswer(invocation -> ((List<String>) invocation.getArgument(1)).stream().distinct().sorted().toList());
+    }
+
+    @Test
+    void personalTaskCannotBeCreatedOrReassignedToOtherPeople() {
+        Project space = new Project();
+        space.setKind(Project.Kind.PERSONAL);
+        when(projectMapper.selectByIdForUpdate(1L)).thenReturn(space);
+        Task existing = task(41L, "PER-41", null);
+        existing.setProjectKind("PERSONAL");
+        when(taskPermissionGuard.requireTaskAccessByKey("PER-41", 7L)).thenReturn(existing);
+        when(taskPermissionGuard.lockForWrite(existing, 7L)).thenReturn(existing);
+        for (String other : List.of("external:1", "user:3")) {
+            assertThrows(IllegalArgumentException.class, () -> taskCommandService.create(
+                    1L, 7L, null, "个人", null, "todo", "medium", List.of(other), null, null, null, null));
+            UpdateTaskRequest request = new UpdateTaskRequest();
+            request.setAssigneeKeys(List.of(other));
+            assertThrows(IllegalArgumentException.class, () -> taskCommandService.update("PER-41", request, 7L));
+        }
+        org.mockito.Mockito.verifyNoInteractions(taskMapper, taskSequenceService, inAppNotificationService);
     }
 
     @Test
@@ -92,7 +117,7 @@ class TaskCommandServiceTest {
         Project project = new Project();
         project.setId(1L);
         project.setIdentifier("ENG");
-        when(projectMapper.selectById(1L)).thenReturn(project);
+        when(projectMapper.selectByIdForUpdate(1L)).thenReturn(project);
         when(taskSequenceService.reserveTaskNumbers(1L, "ENG", 1)).thenReturn(9L);
         doAnswer(invocation -> {
             Task task = invocation.getArgument(0);
@@ -104,18 +129,19 @@ class TaskCommandServiceTest {
         inserted.setTaskKey("ENG-9");
         inserted.setProjectId(1L);
         inserted.setTitle("Title");
-        inserted.setAssigneeKey("user:2");
+        inserted.setAssignees(List.of(new TaskAssignee("user:2", "bob"), new TaskAssignee("user:3", "charlie")));
         when(taskMapper.selectById(99L)).thenReturn(inserted);
 
         Task result = taskCommandService.create(
-                1L, 7L, null, "Title", "Desc", "todo", "high", "user:2",
+                1L, 7L, null, "Title", "Desc", "todo", "high", List.of("user:2", "user:3"),
                 null, null, 50, Collections.emptyList()).task();
 
         assertEquals("ENG-9", result.getTaskKey());
         verify(taskPermissionGuard).requireProjectMember(1L, 7L);
         verify(taskActivityService).recordAction(99L, 7L, "created");
         verify(taskQueryService).enrichForUser(Collections.singletonList(inserted), 7L);
-        verify(inAppNotificationService).notifyTaskAssignment(inserted);
+        verify(assigneeService).insertTaskAssignees(99L, List.of("user:2", "user:3"));
+        verify(inAppNotificationService).notifyTaskAssignment(inserted, List.of("user:2", "user:3"));
         verify(eventPublisher).publishEvent(new ProjectContentSemanticIndexRequestedEvent(
                 ProjectContentType.TASK, 99L));
     }
@@ -168,8 +194,7 @@ class TaskCommandServiceTest {
         existing.setDescription("Old desc");
         existing.setStatus("todo");
         existing.setPriority("medium");
-        existing.setAssigneeKey("user:1");
-        existing.setAssigneeName("alice");
+        existing.setAssignees(List.of(new TaskAssignee("user:1", "alice"), new TaskAssignee("user:3", "charlie")));
         existing.setDueDate(null);
         existing.setProjectId(1L);
 
@@ -180,8 +205,7 @@ class TaskCommandServiceTest {
         updated.setDescription("Old desc");
         updated.setStatus("in_progress");
         updated.setPriority("high");
-        updated.setAssigneeKey("user:2");
-        updated.setAssigneeName("bob");
+        updated.setAssignees(List.of(new TaskAssignee("user:2", "bob"), new TaskAssignee("user:3", "charlie")));
         updated.setDueDate(null);
         updated.setProjectId(1L);
 
@@ -189,22 +213,26 @@ class TaskCommandServiceTest {
         request.setTitle("New title");
         request.setStatus("in_progress");
         request.setPriority("high");
-        request.setAssigneeKey("user:2");
-        when(assigneeService.requireProjectAssignee(1L, "user:2")).thenReturn("user:2");
+        request.setAssigneeKeys(List.of("user:3", "user:2", "user:2"));
 
-        when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(taskPermissionGuard.requireTaskAccessByKey(existing.getTaskKey(), 7L)).thenReturn(existing);
+        when(taskPermissionGuard.lockForWrite(existing, 7L)).thenReturn(existing);
         when(taskMapper.selectById(21L)).thenReturn(updated);
 
         taskCommandService.update("ENG-21", request, 7L);
 
-        verify(taskPermissionGuard).requireProjectMember(1L, 7L);
+        verify(taskPermissionGuard).lockForWrite(existing, 7L);
         verify(taskActivityService).recordFieldChange(21L, 7L, "title", "Old title", "New title");
         verify(taskStatusService).updateState(
                 org.mockito.ArgumentMatchers.eq(21L), org.mockito.ArgumentMatchers.eq("in_progress"),
                 org.mockito.ArgumentMatchers.eq(0), org.mockito.ArgumentMatchers.eq(7L), any());
         verify(taskActivityService).recordFieldChange(21L, 7L, "priority", "medium", "high");
-        verify(taskActivityService).recordAssigneeChange(21L, 7L, "user:1", "user:2", "alice", "bob");
-        verify(inAppNotificationService).notifyTaskAssignment(updated);
+        verify(assigneeService).requireProjectAssignees(1L, List.of("user:3", "user:2", "user:2"), Set.of("user:1", "user:3"));
+        var assignmentOrder = org.mockito.Mockito.inOrder(assigneeService, agentTaskOrchestrationService);
+        assignmentOrder.verify(assigneeService).replaceTaskAssignees(21L, List.of("user:2", "user:3"));
+        assignmentOrder.verify(agentTaskOrchestrationService).cancelUnassignedQueuedJobs(21L);
+        verify(taskActivityService).recordAssigneeChange(21L, 7L, existing.getAssignees(), updated.getAssignees());
+        verify(inAppNotificationService).notifyTaskAssignment(updated, List.of("user:2"));
         verify(eventPublisher).publishEvent(new ProjectContentSemanticIndexRequestedEvent(
                 ProjectContentType.TASK, 21L));
     }
@@ -218,7 +246,8 @@ class TaskCommandServiceTest {
         UpdateTaskRequest request = new UpdateTaskRequest();
         request.setDescription("New description");
 
-        when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(taskPermissionGuard.requireTaskAccessByKey(existing.getTaskKey(), 7L)).thenReturn(existing);
+        when(taskPermissionGuard.lockForWrite(existing, 7L)).thenReturn(existing);
         when(taskMapper.selectById(31L)).thenReturn(updated);
 
         taskCommandService.update("ENG-31", request, 7L);
@@ -239,7 +268,8 @@ class TaskCommandServiceTest {
         UpdateTaskRequest request = new UpdateTaskRequest();
         request.setTitle("Same");
 
-        when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(taskPermissionGuard.requireTaskAccessByKey(existing.getTaskKey(), 7L)).thenReturn(existing);
+        when(taskPermissionGuard.lockForWrite(existing, 7L)).thenReturn(existing);
         when(taskMapper.selectById(22L)).thenReturn(existing);
 
         taskCommandService.update("ENG-22", request, 7L);
@@ -273,7 +303,8 @@ class TaskCommandServiceTest {
         UpdateTaskRequest request = new UpdateTaskRequest();
         request.setLabels(List.of(item));
 
-        when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(taskPermissionGuard.requireTaskAccessByKey(existing.getTaskKey(), 7L)).thenReturn(existing);
+        when(taskPermissionGuard.lockForWrite(existing, 7L)).thenReturn(existing);
         when(taskMapper.selectById(30L)).thenReturn(updated);
         when(labelService.sortedNamesJoined(30L)).thenReturn("", "newlabel");
 
@@ -300,7 +331,8 @@ class TaskCommandServiceTest {
         UpdateTaskRequest request = new UpdateTaskRequest();
         request.setLabels(List.of(item));
 
-        when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(taskPermissionGuard.requireTaskAccessByKey(existing.getTaskKey(), 7L)).thenReturn(existing);
+        when(taskPermissionGuard.lockForWrite(existing, 7L)).thenReturn(existing);
         when(labelService.sortedNamesJoined(31L)).thenReturn("");
         org.mockito.Mockito.doThrow(new IllegalArgumentException("标签不属于当前任务所在项目"))
                 .when(labelService)
@@ -315,7 +347,7 @@ class TaskCommandServiceTest {
     void createRejectsMissingOrBlankTitleBeforeWritingTaskOrNotification() {
         for (String title : new String[]{null, "", " \t\n"}) {
             IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () ->
-                    taskCommandService.create(1L, 7L, null, title, null, "todo", "medium", "user:2",
+                    taskCommandService.create(1L, 7L, null, title, null, "todo", "medium", List.of("user:2"),
                             null, null, null, null));
             assertEquals("标题不能为空", error.getMessage());
         }
@@ -324,11 +356,13 @@ class TaskCommandServiceTest {
 
     @Test
     void updateRejectsBlankTitleBeforeWritingTaskOrNotification() {
-        when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(task(41L, "ENG-41", "user:1"));
+        Task existing = task(41L, "ENG-41", "user:1");
+        when(taskPermissionGuard.requireTaskAccessByKey(existing.getTaskKey(), 7L)).thenReturn(existing);
+        when(taskPermissionGuard.lockForWrite(existing, 7L)).thenReturn(existing);
         for (String title : List.of("", " \t\n")) {
             UpdateTaskRequest request = new UpdateTaskRequest();
             request.setTitle(title);
-            request.setAssigneeKey("user:2");
+            request.setAssigneeKeys(List.of("user:2"));
             IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () ->
                     taskCommandService.update("ENG-41", request, 7L));
             assertEquals("标题不能为空", error.getMessage());
@@ -340,9 +374,10 @@ class TaskCommandServiceTest {
     @Test
     void assignmentRejectsMissingOrBlankPersistedTitle() {
         Task existing = task(41L, "ENG-41", null);
-        when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(taskPermissionGuard.requireTaskAccessByKey(existing.getTaskKey(), 7L)).thenReturn(existing);
+        when(taskPermissionGuard.lockForWrite(existing, 7L)).thenReturn(existing);
         UpdateTaskRequest request = new UpdateTaskRequest();
-        request.setAssigneeKey("user:2");
+        request.setAssigneeKeys(List.of("user:2"));
         for (String title : new String[]{null, "", " \t\n"}) {
             existing.setTitle(title);
             assertThrows(IllegalArgumentException.class, () -> taskCommandService.update("ENG-41", request, 7L));
@@ -357,27 +392,31 @@ class TaskCommandServiceTest {
         existing.setTitle("");
         Task updated = task(41L, "ENG-41", "user:2");
         updated.setTitle("任务标题");
-        when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(taskPermissionGuard.requireTaskAccessByKey(existing.getTaskKey(), 7L)).thenReturn(existing);
+        when(taskPermissionGuard.lockForWrite(existing, 7L)).thenReturn(existing);
         when(taskMapper.selectById(41L)).thenReturn(updated);
         UpdateTaskRequest request = new UpdateTaskRequest();
         request.setTitle("  任务标题  ");
-        request.setAssigneeKey("user:2");
+        request.setAssigneeKeys(List.of("user:2"));
 
         taskCommandService.update("ENG-41", request, 7L);
 
-        verify(inAppNotificationService).notifyTaskAssignment(updated);
+        verify(inAppNotificationService).notifyTaskAssignment(updated, List.of("user:2"));
     }
 
     @Test
-    void assigningSameOwnerDoesNotSendDuplicateNotification() {
+    void reorderingSameAssigneesDoesNotWriteOrNotify() {
         Task existing = task(41L, "ENG-41", "user:2");
-        when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        existing.setAssignees(List.of(new TaskAssignee("user:2", "bob"), new TaskAssignee("user:3", "charlie")));
+        when(taskPermissionGuard.requireTaskAccessByKey(existing.getTaskKey(), 7L)).thenReturn(existing);
+        when(taskPermissionGuard.lockForWrite(existing, 7L)).thenReturn(existing);
         when(taskMapper.selectById(41L)).thenReturn(existing);
         UpdateTaskRequest request = new UpdateTaskRequest();
-        request.setAssigneeKey("user:2");
+        request.setAssigneeKeys(List.of("user:3", "user:2"));
 
         taskCommandService.update("ENG-41", request, 7L);
 
+        verify(assigneeService, never()).replaceTaskAssignees(anyLong(), anyList());
         org.mockito.Mockito.verifyNoInteractions(inAppNotificationService);
     }
 
@@ -386,7 +425,8 @@ class TaskCommandServiceTest {
         Task existing = task(41L, "ENG-41", "user:2");
         Task updated = task(41L, "ENG-41", "user:2");
         updated.setTitle("新标题");
-        when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(taskPermissionGuard.requireTaskAccessByKey(existing.getTaskKey(), 7L)).thenReturn(existing);
+        when(taskPermissionGuard.lockForWrite(existing, 7L)).thenReturn(existing);
         when(taskMapper.selectById(41L)).thenReturn(updated);
         UpdateTaskRequest request = new UpdateTaskRequest();
         request.setTitle("新标题");
@@ -400,13 +440,16 @@ class TaskCommandServiceTest {
     void clearingOwnerDoesNotSendAssignmentNotification() {
         Task existing = task(41L, "ENG-41", "user:2");
         Task updated = task(41L, "ENG-41", null);
-        when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
+        when(taskPermissionGuard.requireTaskAccessByKey(existing.getTaskKey(), 7L)).thenReturn(existing);
+        when(taskPermissionGuard.lockForWrite(existing, 7L)).thenReturn(existing);
         when(taskMapper.selectById(41L)).thenReturn(updated);
         UpdateTaskRequest request = new UpdateTaskRequest();
-        request.setClearAssignee(true);
+        request.setAssigneeKeys(List.of());
 
         taskCommandService.update("ENG-41", request, 7L);
 
+        verify(assigneeService).replaceTaskAssignees(41L, List.of());
+        verify(agentTaskOrchestrationService).cancelUnassignedQueuedJobs(41L);
         org.mockito.Mockito.verifyNoInteractions(inAppNotificationService);
     }
 
@@ -418,7 +461,7 @@ class TaskCommandServiceTest {
         task.setStatus("todo");
         task.setPriority("medium");
         task.setProjectId(1L);
-        task.setAssigneeKey(assigneeKey);
+        if (assigneeKey != null) task.setAssignees(List.of(new TaskAssignee(assigneeKey, "负责人")));
         return task;
     }
 }

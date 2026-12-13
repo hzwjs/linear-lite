@@ -97,6 +97,27 @@ describe('document attachment download', () => {
     })
   })
 
+  it('uses a single lightweight endpoint for both project trees and paged recent documents', async () => {
+    const page = { items: [{ id: 1, projectId: 7 }], total: 1 }
+    vi.mocked(api.get).mockResolvedValue({ data: { data: page } } as any)
+    await expect(documentApi.listTree(7)).resolves.toEqual(page.items)
+    expect(api.get).toHaveBeenCalledWith('/documents', { params: { projectIds: '7', view: 'tree' } })
+    await expect(documentApi.index({ view: 'recent', projectIds: [7, 9], page: 2, pageSize: 50 })).resolves.toEqual(page)
+    expect(api.get).toHaveBeenLastCalledWith('/documents', { params: { projectIds: '7,9', view: 'recent', page: 2, pageSize: 50 } })
+    await expect(documentApi.index({ view: 'tree', projectIds: [] })).resolves.toEqual({ items: [], total: 0 })
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps move preview and commit separate and sends the real destination to both', async () => {
+    const destination = { targetProjectId: 9, targetParentDocumentId: null }
+    const result = { ...destination, sourceProjectId: 7, documentId: 41, documentIds: [41, 42] }
+    vi.mocked(api.post).mockResolvedValue({ data: { data: result } } as any)
+    await expect(documentApi.previewMoveProject(41, destination)).resolves.toEqual(result)
+    expect(api.post).toHaveBeenCalledWith('/project-documents/41/move-project/preview', destination)
+    await expect(documentApi.moveProject(41, destination)).resolves.toEqual(result)
+    expect(api.post).toHaveBeenLastCalledWith('/project-documents/41/move-project', destination, { timeout: 120000 })
+  })
+
   it('loads global document favorites through the fixed favorites endpoint', async () => {
     const favorites = [{ id: 12, projectId: 7, title: 'Guide', favorited: true }]
     vi.mocked(api.get).mockResolvedValue({ data: { data: favorites } } as any)

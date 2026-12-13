@@ -26,6 +26,7 @@ describe('taskService', () => {
         title: 'Seed',
         status: 'todo' as const,
         priority: 'low' as const,
+        assignees: [],
         createdAt: 0,
         updatedAt: 0
       }
@@ -36,7 +37,7 @@ describe('taskService', () => {
     expect(tasks.length).toBeGreaterThan(0)
     expect(tasks[0]).toHaveProperty('id')
     expect(tasks[0]).toHaveProperty('title')
-    expect(taskApi.list).toHaveBeenCalledWith(MOCK_PROJECT_ID)
+    expect(taskApi.list).toHaveBeenCalledWith({ scope: 'all', projectIds: [MOCK_PROJECT_ID] })
   })
 
   it('should create a task', async () => {
@@ -45,6 +46,7 @@ describe('taskService', () => {
       title: 'Test Create',
       status: 'todo' as const,
       priority: 'low' as const,
+      assignees: [],
       createdAt: Date.now(),
       updatedAt: Date.now()
     }
@@ -54,7 +56,8 @@ describe('taskService', () => {
       projectId: MOCK_PROJECT_ID,
       title: 'Test Create',
       status: 'todo',
-      priority: 'low'
+      priority: 'low',
+      assignees: [{ key: 'user:1', name: 'Alice' }]
     })
     expect(task.id).toBeDefined()
     expect(task.title).toBe('Test Create')
@@ -64,7 +67,8 @@ describe('taskService', () => {
         projectId: MOCK_PROJECT_ID,
         title: 'Test Create',
         status: 'todo',
-        priority: 'low'
+        priority: 'low',
+        assigneeKeys: ['user:1']
       })
     )
   })
@@ -75,6 +79,7 @@ describe('taskService', () => {
       title: 'New Title',
       status: 'todo' as const,
       priority: 'high' as const,
+      assignees: [],
       createdAt: 0,
       updatedAt: Date.now()
     }
@@ -92,7 +97,7 @@ describe('taskService', () => {
       priority: 'high',
       description: undefined,
       status: undefined,
-      assigneeId: undefined
+      assigneeKeys: undefined
     })
   })
 
@@ -102,6 +107,7 @@ describe('taskService', () => {
       title: 'Transition Me',
       status: 'done' as const,
       priority: 'low' as const,
+      assignees: [],
       createdAt: 0,
       updatedAt: Date.now()
     }

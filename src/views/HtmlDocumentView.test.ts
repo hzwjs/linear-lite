@@ -6,6 +6,7 @@ import * as Y from 'yjs'
 import { i18n } from '../i18n'
 import { documentApi } from '../services/api/documents'
 import { documentCollaborationApi } from '../services/api/documentCollaboration'
+import { useProjectStore } from '../store/projectStore'
 import { useAuthStore } from '../store/authStore'
 import { documentDraftId, readDocumentDraft, saveDocumentDraft, type DocumentLocalDraft } from '../utils/documentDraftStorage'
 import type { ProjectDocument } from '../types/document'
@@ -43,7 +44,7 @@ const htmlDocument = (patch: Partial<ProjectDocument> = {}): ProjectDocument => 
 })
 const apps: App[] = []
 async function flush() { await Promise.resolve(); await Promise.resolve(); await nextTick(); await nextTick() }
-async function mount(path = '/projects/3/documents/81/html') {
+async function mount(path = '/projects/3/documents/81/html', archived = false) {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/projects/:projectId/documents/html/new', name: 'html-document-create', component: HtmlDocumentView },
     { path: '/projects/:projectId/documents/:documentId/html', name: 'html-document-read', component: HtmlDocumentView }
@@ -52,6 +53,9 @@ async function mount(path = '/projects/3/documents/81/html') {
   const host = document.createElement('div'); document.body.append(host)
   const app = createApp({ template: '<router-view />' }); apps.push(app)
   const pinia = createPinia()
+  const projects = useProjectStore(pinia)
+  projects.projects = [{ id: 3, name: 'Team', creatorId: 7, identifier: 'T', kind: 'STANDARD', pinned: true, archivedAt: archived ? '2026-12-13' : null, createdAt: '' }]
+  projects.loaded = true
   app.use(pinia).use(router).use(i18n).mount(host)
   await flush()
   return { host, router, auth: useAuthStore(pinia) }
@@ -91,6 +95,14 @@ describe('HTML document source and publishing', () => {
     })
     vi.mocked(documentCollaborationApi.updateTitle).mockReset()
   })
+  it('shows archived HTML from the saved body without opening an editing session', async () => {
+    const { host } = await mount('/projects/3/documents/81/html', true)
+    expect(documentCollaborationApi.createSession).not.toHaveBeenCalled()
+    expect(host.querySelector('.preview-stub')?.textContent).toContain('window.x=1')
+    expect(host.querySelector('.html-document__editor')).toBeNull()
+    expect(host.querySelector('.html-document__save')).toBeNull()
+  })
+
   afterEach(() => { apps.splice(0).forEach((app) => app.unmount()); vi.useRealTimers(); vi.restoreAllMocks() })
 
   it('does not restore another account’s title draft', async () => {
@@ -169,13 +181,15 @@ describe('HTML document source and publishing', () => {
     expect(readDocumentDraft(8, 81, documentDraftId)).toBeNull()
   })
 
-  it('does not replace unsaved edits in the current tab', async () => {
+  it('does not replace unsaved edits in the current tab when the overwrite is declined', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     saveDocumentDraft(7, 'source', { documentId: 81, format: 'HTML', title: 'Draft title', titleDirty: true, serverVersion: 1, savedAt: Date.now() })
     const { host } = await mount()
     await selectDraft(host, 'source')
     input(host.querySelector('input:not([type=file])')!, 'Current edit')
     button(host, 'Restore draft').click(); await flush()
     expect(restoreDraft).not.toHaveBeenCalled()
+    expect(confirm).toHaveBeenCalledWith(i18n.global.t('documents.draftOverwriteConfirm'))
     expect(host.querySelector('[role=alert]')?.textContent).toContain('Save the changes')
     expect((host.querySelector('input:not([type=file])') as HTMLInputElement).value).toBe('Current edit')
   })

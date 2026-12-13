@@ -29,6 +29,7 @@ public class AuthService {
     private static final String REGISTER_PURPOSE = "register";
     private static final String RESET_PASSWORD_PURPOSE = "reset-password";
 
+    private final ProjectService projectService;
     private final UserMapper userMapper;
     private final EmailVerificationCodeMapper emailVerificationCodeMapper;
     private final ProjectMemberMapper projectMemberMapper;
@@ -40,6 +41,7 @@ public class AuthService {
 
     @Autowired
     public AuthService(
+            ProjectService projectService,
             UserMapper userMapper,
             EmailVerificationCodeMapper emailVerificationCodeMapper,
             ProjectMemberMapper projectMemberMapper,
@@ -48,12 +50,13 @@ public class AuthService {
             EmailService emailService,
             PasswordEncoder passwordEncoder
     ) {
-        this(userMapper, emailVerificationCodeMapper, projectMemberMapper, projectInvitationMapper, jwtUtil, emailService,
+        this(projectService, userMapper, emailVerificationCodeMapper, projectMemberMapper, projectInvitationMapper, jwtUtil, emailService,
                 passwordEncoder,
                 () -> String.format("%06d", (int) (Math.random() * 1_000_000)));
     }
 
     AuthService(
+            ProjectService projectService,
             UserMapper userMapper,
             EmailVerificationCodeMapper emailVerificationCodeMapper,
             ProjectMemberMapper projectMemberMapper,
@@ -63,6 +66,7 @@ public class AuthService {
             PasswordEncoder passwordEncoder,
             Supplier<String> verificationCodeGenerator
     ) {
+        this.projectService = projectService;
         this.userMapper = userMapper;
         this.emailVerificationCodeMapper = emailVerificationCodeMapper;
         this.projectMemberMapper = projectMemberMapper;
@@ -73,6 +77,7 @@ public class AuthService {
         this.verificationCodeGenerator = verificationCodeGenerator;
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public LoginResponse login(String identity, String password) {
         String normalizedIdentity = requireText(identity, "Email or username is required.");
         String normalizedPassword = requireText(password, "Password is required.");
@@ -134,6 +139,7 @@ public class AuthService {
         emailService.sendVerificationCode(normalizedEmail, code);
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public LoginResponse register(RegisterRequest request) {
         String email = normalizeEmail(request.getEmail());
         String code = requireText(request.getCode(), "Verification code is required.");
@@ -167,6 +173,7 @@ public class AuthService {
         user.setEmail(email);
         user.setPassword(passwordEncoder.encode(password));
         userMapper.insert(user);
+        projectService.createPersonalSpace(user.getId());
 
         verificationCode.setUsedAt(LocalDateTime.now());
         emailVerificationCodeMapper.updateById(verificationCode);
@@ -280,8 +287,11 @@ public class AuthService {
                 new LambdaQueryWrapper<ProjectInvitation>()
                         .eq(ProjectInvitation::getEmail, user.getEmail())
                         .isNull(ProjectInvitation::getAcceptedAt)
+                        .orderByAsc(ProjectInvitation::getProjectId)
         );
         for (ProjectInvitation invitation : invitations) {
+            // 归档期间保留邀请，恢复后再接受，不能因此阻止登录或注册。
+            if (projectService.deferInvitation(invitation.getProjectId())) continue;
             Long exists = projectMemberMapper.selectCount(
                     new LambdaQueryWrapper<ProjectMember>()
                             .eq(ProjectMember::getProjectId, invitation.getProjectId())
@@ -292,6 +302,7 @@ public class AuthService {
                 member.setProjectId(invitation.getProjectId());
                 member.setUserId(user.getId());
                 member.setRole("member");
+                member.setPinned(true);
                 member.setSortOrder(nextSortOrder(user.getId()));
                 member.setCreatedAt(LocalDateTime.now());
                 projectMemberMapper.insert(member);

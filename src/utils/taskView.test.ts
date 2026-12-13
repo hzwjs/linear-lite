@@ -9,7 +9,7 @@ const tasks: Task[] = [
     title: 'Gamma',
     status: 'done',
     priority: 'low',
-    assigneeKey: 'user:2', assigneeName: 'bob',
+    assignees: [{ key: 'user:2', name: 'bob' }],
     projectId: 20,
     createdAt: 3,
     updatedAt: 30,
@@ -20,7 +20,7 @@ const tasks: Task[] = [
     title: 'Alpha',
     status: 'todo',
     priority: 'urgent',
-    assigneeKey: 'user:1', assigneeName: 'alice',
+    assignees: [{ key: 'user:1', name: 'alice' }],
     projectId: 10,
     dueDate: 50,
     createdAt: 1,
@@ -31,7 +31,7 @@ const tasks: Task[] = [
     title: 'Beta',
     status: 'in_progress',
     priority: 'high',
-    assigneeKey: null,
+    assignees: [],
     projectId: 10,
     dueDate: 20,
     createdAt: 2,
@@ -42,7 +42,7 @@ const tasks: Task[] = [
     title: 'Delta',
     status: 'in_review',
     priority: 'medium',
-    assigneeKey: 'user:2', assigneeName: 'bob',
+    assignees: [{ key: 'user:2', name: 'bob' }],
     projectId: 20,
     dueDate: 35,
     createdAt: 4,
@@ -83,6 +83,23 @@ describe('buildTaskGroups', () => {
     const groups = buildTaskGroups(tasks, { ...baseConfig, groupBy: 'assignee' }, users)
 
     expect(groups.map((group) => group.label)).toEqual(['alice', 'bob', 'Unassigned'])
+  })
+
+  it('groups each owner and indents a subtask only when its parent shares the group', () => {
+    const alice = { key: 'user:1', name: 'alice' }
+    const bob = { key: 'user:2', name: 'bob' }
+    const groups = buildTaskGroups([
+      { ...tasks[1]!, numericId: 101, assignees: [alice, bob] },
+      { ...tasks[0]!, parentId: '101', assignees: [bob, { key: 'external:1', name: 'Eve' }] },
+      { ...tasks[2]!, parentId: '101', assignees: [] }
+    ], { ...baseConfig, groupBy: 'assignee', showSubIssues: true }, users)
+
+    expect(Object.fromEntries(groups.map(({ key, rows }) => [key, rows?.map((row) => [row.task.id, row.depth])]))).toEqual({
+      'user:1': [['ENG-1', 0]],
+      'user:2': [['ENG-1', 0], ['ENG-3', 1]],
+      'external:1': [['ENG-3', 0]],
+      unassigned: [['ENG-2', 0]]
+    })
   })
 
   it('can order by due date ascending', () => {
@@ -189,7 +206,7 @@ describe('buildTaskGroups', () => {
         title: 'Backlog item',
         status: 'backlog',
         priority: 'medium',
-        assigneeKey: null,
+        assignees: [],
         projectId: 10,
         createdAt: 4,
         updatedAt: 40
@@ -242,6 +259,7 @@ describe('buildTaskGroups', () => {
         title: 'Parent',
         status: 'todo',
         priority: 'high',
+        assignees: [],
         createdAt: 1,
         updatedAt: 1,
         subIssueCount: 1
@@ -253,6 +271,7 @@ describe('buildTaskGroups', () => {
         status: 'todo',
         priority: 'high',
         parentId: '101',
+        assignees: [],
         createdAt: 2,
         updatedAt: 2
       }
@@ -280,6 +299,7 @@ describe('buildTaskGroups', () => {
         title: 'Done parent',
         status: 'done',
         priority: 'high',
+        assignees: [],
         createdAt: 1,
         updatedAt: 1
       },
@@ -290,6 +310,7 @@ describe('buildTaskGroups', () => {
         status: 'todo',
         priority: 'medium',
         parentId: '110',
+        assignees: [],
         createdAt: 2,
         updatedAt: 2
       },
@@ -299,6 +320,7 @@ describe('buildTaskGroups', () => {
         title: 'Backlog parent',
         status: 'backlog',
         priority: 'high',
+        assignees: [],
         createdAt: 3,
         updatedAt: 3
       },
@@ -309,6 +331,7 @@ describe('buildTaskGroups', () => {
         status: 'in_review',
         priority: 'low',
         parentId: '120',
+        assignees: [],
         createdAt: 4,
         updatedAt: 4
       }
@@ -340,6 +363,7 @@ describe('buildTaskGroups', () => {
         title: 'Todo parent',
         status: 'todo',
         priority: 'high',
+        assignees: [],
         createdAt: 1,
         updatedAt: 1,
         subIssueCount: 2
@@ -351,6 +375,7 @@ describe('buildTaskGroups', () => {
         status: 'todo',
         priority: 'medium',
         parentId: '130',
+        assignees: [],
         createdAt: 2,
         updatedAt: 2
       },
@@ -361,6 +386,7 @@ describe('buildTaskGroups', () => {
         status: 'in_review',
         priority: 'low',
         parentId: '130',
+        assignees: [],
         createdAt: 3,
         updatedAt: 3
       }
@@ -395,7 +421,7 @@ describe('buildTaskGroups', () => {
         title: 'Parent',
         status: 'todo',
         priority: 'high',
-        assigneeKey: 'user:1', assigneeName: 'alice',
+        assignees: [{ key: 'user:1', name: 'alice' }],
         createdAt: 1,
         updatedAt: 1
       },
@@ -406,12 +432,12 @@ describe('buildTaskGroups', () => {
         status: 'todo',
         priority: 'high',
         parentId: '101',
-        assigneeKey: 'user:2', assigneeName: 'bob',
+        assignees: [{ key: 'user:2', name: 'bob' }],
         createdAt: 2,
         updatedAt: 2
       }
     ]
-    const filtered = withSubs.filter((t) => t.assigneeKey === 'user:2')
+    const filtered = withSubs.filter((t) => t.assignees.some(({ key }) => key === 'user:2'))
     const groups = buildTaskGroups(filtered, baseConfig, users, { taskFiltersActive: true })
     expect(groups).toHaveLength(1)
     expect(groups[0]?.tasks.map((t) => t.id)).toEqual(['ENG-2'])
@@ -425,7 +451,7 @@ describe('buildTaskGroups', () => {
         title: 'Parent',
         status: 'todo',
         priority: 'high',
-        assigneeKey: 'user:1', assigneeName: 'alice',
+        assignees: [{ key: 'user:1', name: 'alice' }],
         createdAt: 1,
         updatedAt: 1,
         subIssueCount: 1
@@ -437,12 +463,12 @@ describe('buildTaskGroups', () => {
         status: 'todo',
         priority: 'high',
         parentId: '101',
-        assigneeKey: 'user:1', assigneeName: 'alice',
+        assignees: [{ key: 'user:1', name: 'alice' }],
         createdAt: 2,
         updatedAt: 2
       }
     ]
-    const filtered = withSubs.filter((t) => t.assigneeKey === 'user:1')
+    const filtered = withSubs.filter((t) => t.assignees.some(({ key }) => key === 'user:1'))
     const groups = buildTaskGroups(
       filtered,
       { ...baseConfig, showSubIssues: true },
@@ -465,6 +491,7 @@ describe('buildTaskGroups', () => {
         title: 'Parent only',
         status: 'todo',
         priority: 'high',
+        assignees: [],
         createdAt: 1,
         updatedAt: 1
       },
@@ -475,6 +502,7 @@ describe('buildTaskGroups', () => {
         status: 'todo',
         priority: 'high',
         parentId: '101',
+        assignees: [],
         createdAt: 2,
         updatedAt: 2
       }

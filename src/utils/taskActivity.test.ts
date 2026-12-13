@@ -9,6 +9,16 @@ import {
 import type { TaskActivity } from '../types/domain'
 
 describe('formatTaskActivity', () => {
+  it('keeps personal project identifiers out of move history', () => {
+    const message = formatTaskActivity({
+      actionType: 'changed', fieldName: 'taskKey', oldValue: 'PER000000000000C-11',
+      newValue: 'ENG-2', actorName: 'Alice', id: 1, createdAt: 1
+    })
+    expect(message).toContain('#11')
+    expect(message).toContain('ENG-2')
+    expect(message).not.toContain('PER000000000000C')
+  })
+
   beforeEach(() => {
     i18n.global.locale.value = 'en'
   })

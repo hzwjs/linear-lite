@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ArchiveRestore, Check, Code2, ExternalLink, FilePlus2, ImagePlus, Inbox, Loader2, Plus, Search, TriangleAlert, Upload, X } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { ArchiveRestore, Check, Code2, ExternalLink, FilePlus2, FolderInput, ImagePlus, Inbox, Loader2, Plus, Search, TriangleAlert, Upload, X } from 'lucide-vue-next'
+import { isAxiosError } from 'axios'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { htmlDocumentPath } from '../utils/htmlDocument'
@@ -9,7 +10,11 @@ import DocumentHistoryPanel from '../components/documents/DocumentHistoryPanel.v
 import DocumentSearchResults from '../components/documents/DocumentSearchResults.vue'
 import DocumentTabs from '../components/documents/DocumentTabs.vue'
 import DocumentTree from '../components/documents/DocumentTree.vue'
-import { documentApi } from '../services/api/documents'
+import DocumentWorkspaceIndex from '../components/documents/DocumentWorkspaceIndex.vue'
+import MoveDocumentDialog from '../components/documents/MoveDocumentDialog.vue'
+import { documentApi, type DocumentMoveResult } from '../services/api/documents'
+import type { ProjectDocumentTreeNode } from '../types/document'
+import { useDocumentFavoriteStore } from '../store/documentFavoriteStore'
 import { documentCollaborationApi, type DocumentCollaborationSession } from '../services/api/documentCollaboration'
 import { warmKnownCollaborationSocket, warmSharedCollaborationSocket } from '../composables/sharedCollaborationSocket'
 import { projectApi } from '../services/api/project'
@@ -29,7 +34,17 @@ const headerActionsTarget = ref<HTMLElement | null>(null)
 const projectStore = useProjectStore()
 const authStore = useAuthStore()
 const tabsStore = useDocumentTabsStore()
-const currentProjectTabs = computed(() => tabsStore.getTabs(projectId.value))
+const ReadOnlyDocument = defineAsyncComponent(() => import('../components/StructuredDocumentEditor.vue'))
+const HtmlPreview = defineAsyncComponent(() => import('../components/documents/HtmlDocumentPreview.vue'))
+const workspaceTabs = computed(() => tabsStore.tabs)
+const indexPanel = ref<InstanceType<typeof DocumentWorkspaceIndex> | null>(null)
+const moveTarget = ref<ProjectDocumentTreeNode | null>(null)
+const globalWorkspace = computed(() => route.name === 'global-documents')
+const selectedProjectId = ref<number | null>(null)
+const unavailable = ref(false)
+const spaceNames = computed(() => new Map(projectStore.projects.map(space =>
+  [space.id, space.kind === 'PERSONAL' ? t('sidebar.private') : space.name])))
+const favorites = useDocumentFavoriteStore()
 const dirtyDocumentIds = computed<number[]>(() => {
   const result: number[] = []
   const userId = authStore.currentUser?.id
@@ -46,7 +61,7 @@ const dirtyDocumentIds = computed<number[]>(() => {
   }
 
   if (userId != null) {
-    for (const tab of currentProjectTabs.value) {
+    for (const tab of workspaceTabs.value) {
       if (result.includes(tab.id)) continue
       const drafts = listDocumentDrafts(userId, tab.id)
       if (drafts.length > 0) {
@@ -102,7 +117,7 @@ let createdDocument: Awaited<ReturnType<typeof store.createDocument>> | null = n
 const collaborationPrefetch = shallowRef<{ documentId: number; promise: Promise<DocumentCollaborationSession> } | null>(null)
 
 function prefetchCollaboration(documentId: number | null) {
-  if (documentId == null) {
+  if (documentId == null || readOnly.value) {
     collaborationPrefetch.value = null
     return
   }
@@ -122,24 +137,38 @@ let documentSearchTimer: ReturnType<typeof setTimeout> | null = null
 const DOCUMENT_SEARCH_DEBOUNCE_MS = 250
 
 function refreshAfterTabFocus() {
-  void store.loadTree(projectId.value).catch(() => undefined)
+  if (Number.isInteger(projectId.value)) void store.loadTree(projectId.value).catch(() => undefined)
+  const doc = store.activeDocument
+  // HTML 预览和历史面板没有协同连接，重新聚焦时主动检查文档是否已被移走。
+  if (doc && (doc.contentFormat === 'HTML' || historyOpen.value)) void verifyDocumentAccess(doc.id, false)
+  indexPanel.value?.refresh()
   refreshDraftCandidates()
 }
 onMounted(() => window.addEventListener('focus', refreshAfterTabFocus))
 onBeforeUnmount(() => window.removeEventListener('focus', refreshAfterTabFocus))
 
-const projectId = computed(() => Number(route.params.projectId))
+const projectId = computed(() => {
+  if (globalWorkspace.value) return selectedProjectId.value == null ? Number.NaN : selectedProjectId.value
+  if (route.name === 'personal-documents') return Number(projectStore.personalProject?.id)
+  return Number(route.params.projectId)
+})
+// 切换项目后目录请求可能仍在进行，不能让上一项目出现在提及和移动选项中。
+const currentTreeNodes = computed(() => store.treeNodes.filter(node => node.projectId === projectId.value))
+const directoryPath = computed(() => globalWorkspace.value ? '/documents' : projectStore.spacePath(projectId.value) + '/documents')
 const documentId = computed(() => {
   const raw = route.params.documentId
-  if (typeof raw !== 'string') return null
+  if (typeof raw !== 'string' || !raw) return null
   const id = Number(raw)
   return Number.isInteger(id) ? id : null
 })
 const activeProject = computed(() => projectStore.projects.find((project) => project.id === projectId.value) ?? null)
+const readOnly = computed(() => projectStore.isArchived(projectId.value))
+const canMoveProject = computed(() => activeProject.value != null && !readOnly.value &&
+  activeProject.value.creatorId === authStore.currentUser?.id && projectStore.activeProjects.length > 1)
 const hasDocumentSearch = computed(() => documentSearchQuery.value.trim().length > 0)
 const isArticleTab = computed(() => route.query.documentView === 'article')
 const showWorkspaceHeader = computed(() =>
-  (!isArticleTab.value && currentProjectTabs.value.length > 0) ||
+  (!isArticleTab.value && workspaceTabs.value.length > 0) ||
   (!archiveOpen.value && !historyOpen.value && store.activeDocument?.contentFormat === 'BLOCKNOTE')
 )
 
@@ -191,7 +220,10 @@ function scheduleDocumentSearch(value: string) {
 watch(documentSearchQuery, scheduleDocumentSearch)
 
 function documentRoute(id: number) {
-  const path = `/projects/${projectId.value}/documents/${id}`
+  const tab = workspaceTabs.value.find(item => item.id === id)
+  const directory = !globalWorkspace.value && tab && tab.projectId !== projectId.value
+    ? projectStore.spacePath(tab.projectId) + '/documents' : directoryPath.value
+  const path = directory + '/' + id
   return route.query.documentView === 'directory' ? `${path}?documentView=directory` : path
 }
 
@@ -201,113 +233,196 @@ function firstRootDocumentId(): number | null {
   return roots[0]?.id ?? null
 }
 
-async function loadWorkspace() {
-  const sequence = ++workspaceLoadSequence
-  const id = projectId.value
-  const requestedDocumentId = documentId.value
-  if (!Number.isInteger(id)) {
-    await router.replace('/')
-    return
-  }
-  projectStore.setActiveProject(id)
+function closePanels() {
   historyOpen.value = false
   archiveOpen.value = false
-  prefetchCollaboration(requestedDocumentId)
-  // 路由已明确文档 ID 时立即加载正文，禁止被树或成员接口串行阻塞。
-  const routedDocumentPromise = requestedDocumentId == null
-    ? Promise.resolve(null)
-    : store.loadDocument(requestedDocumentId)
-  const [, memberList, routedDocument] = await Promise.all([
-    store.loadTree(id),
-    projectApi.listMembers(id),
-    routedDocumentPromise
-  ])
-  if (sequence !== workspaceLoadSequence) return
-  members.value = memberList.map((member) => ({ id: member.id, label: member.username }))
-  if (requestedDocumentId == null) {
-    const existingTabs = tabsStore.getTabs(id)
-    if (existingTabs.length > 0) {
-      store.activeDocument = null
-      await router.replace(documentRoute(existingTabs[0]!.id))
-      return
-    }
-    const firstId = firstRootDocumentId()
-    store.activeDocument = null
-    if (firstId != null) await router.replace(documentRoute(firstId))
-    return
-  }
-  if (routedDocument != null && routedDocument.projectId !== id) {
-    await router.replace(`/projects/${id}/documents`)
-    return
-  }
-  if (routedDocument != null) {
-    tabsStore.openTab({
-      id: routedDocument.id,
-      projectId: routedDocument.projectId,
-      title: routedDocument.title,
-      contentFormat: routedDocument.contentFormat
-    })
+  moveTarget.value = null
+}
+
+function openTab(node: ProjectDocumentTreeNode) {
+  if (!projectStore.isArchived(node.projectId)) tabsStore.openTab(node)
+}
+
+async function loadMembers(id: number, sequence: number) {
+  members.value = []
+  if (projectStore.isArchived(id)) return
+  const list = await projectApi.listMembers(id)
+  if (sequence === workspaceLoadSequence) {
+    members.value = list.map(member => ({ id: member.id, label: member.username }))
   }
 }
 
-async function loadDocumentRoute(created: typeof createdDocument) {
+function hasLostAccess(cause: unknown) {
+  return isAxiosError(cause) && [401, 403, 404].includes(cause.response?.status ?? 0)
+}
+
+function hideUnavailable(id: number | null) {
+  workspaceLoadSequence++
+  if (id != null) {
+    tabsStore.closeTab(id)
+    favorites.removeDocument(id)
+  }
+  bodyEditor.value?.cachePendingBody()
+  closePanels()
+  clearDocumentSearch()
+  collaborationPrefetch.value = null
+  members.value = []
+  selectedProjectId.value = null
+  unavailable.value = true
+  store.clear()
+  indexPanel.value?.refresh()
+}
+
+// 全局详情由 ID 查询真实归属，直到确认成员身份和归档状态才进入协同房间。
+async function loadGlobalDocument(id: number | null, sequence: number) {
+  selectedProjectId.value = null
+  members.value = []
+  if (id == null) {
+    store.clear()
+    return
+  }
+  const doc = await store.loadDocument(id, undefined, { includeContent: true })
+  if (sequence !== workspaceLoadSequence) return
+  selectedProjectId.value = doc.projectId
+  if (projectStore.isArchived(doc.projectId)) {
+    await router.replace(projectStore.spacePath(doc.projectId) + '/documents/' + id)
+    return
+  }
+  openTab(doc)
+  if (doc.contentFormat === 'BLOCKNOTE') {
+    prefetchCollaboration(doc.id)
+    await Promise.all([store.loadTree(doc.projectId), loadMembers(doc.projectId, sequence)])
+  }
+}
+
+async function loadWorkspace(reloadTree = true, created: typeof createdDocument = null) {
   const sequence = ++workspaceLoadSequence
-  const id = projectId.value
   const requestedDocumentId = documentId.value
-  if (created != null) {
-    const { document, collaborationSession } = created
-    collaborationPrefetch.value = { documentId: document.id, promise: Promise.resolve(collaborationSession) }
-    await store.loadDocument(document.id, { document, ownerId: collaborationSession.user.id })
+  const id = projectId.value
+  closePanels()
+  unavailable.value = false
+  collaborationPrefetch.value = null
+  if (!projectStore.loaded || projectStore.loadFailed) return
+  if (!globalWorkspace.value && activeProject.value == null) {
+    hideUnavailable(requestedDocumentId)
     return
   }
-  prefetchCollaboration(requestedDocumentId)
-  if (requestedDocumentId == null) {
-    const existingTabs = tabsStore.getTabs(id)
-    if (existingTabs.length > 0) {
-      store.activeDocument = null
-      await router.replace(documentRoute(existingTabs[0]!.id))
+  try {
+    if (globalWorkspace.value) {
+      await loadGlobalDocument(requestedDocumentId, sequence)
       return
     }
-    const firstId = firstRootDocumentId()
-    store.activeDocument = null
-    if (firstId != null) await router.replace(documentRoute(firstId))
-    return
+    // 同一项目切换文档时保留目录和成员。详情与项目加载并发，不能等待大目录返回。
+    const metadata = reloadTree
+      ? Promise.all([store.loadTree(id), loadMembers(id, sequence)]) : Promise.resolve()
+    if (requestedDocumentId == null) {
+      store.activeDocument = null
+      await metadata
+      if (sequence !== workspaceLoadSequence) return
+      const tab = workspaceTabs.value.find(item => item.projectId === id && store.treeNodes.some(node => node.id === item.id))
+      const nextId = tab ? tab.id : firstRootDocumentId()
+      if (nextId != null) await router.replace(documentRoute(nextId))
+      return
+    }
+    const fresh = created?.document.id === requestedDocumentId && created.document.projectId === id && !readOnly.value
+      ? created : null
+    if (fresh) {
+      collaborationPrefetch.value = { documentId: requestedDocumentId, promise: Promise.resolve(fresh.collaborationSession) }
+    } else prefetchCollaboration(requestedDocumentId)
+    const detail = store.loadDocument(requestedDocumentId,
+      fresh ? { document: fresh.document, ownerId: fresh.collaborationSession.user.id } : undefined,
+      { projectId: id, includeContent: readOnly.value })
+    const [doc] = await Promise.all([detail, metadata])
+    if (sequence !== workspaceLoadSequence) return
+    if (doc.projectId !== id) {
+      tabsStore.relocate([doc.id], doc.projectId)
+      await router.replace(projectStore.spacePath(doc.projectId) + '/documents/' + doc.id)
+      return
+    }
+    openTab(doc)
+  } catch (cause) {
+    if (sequence !== workspaceLoadSequence) return
+    if (hasLostAccess(cause)) hideUnavailable(requestedDocumentId)
+    else if (!store.treeError && !store.error) unavailable.value = true
   }
-  const document = await store.loadDocument(requestedDocumentId)
-  if (sequence !== workspaceLoadSequence) return
-  if (document.projectId !== id) {
-    await router.replace(`/projects/${id}/documents`)
-    return
-  }
-  tabsStore.openTab({
-    id: document.id,
-    projectId: document.projectId,
-    title: document.title,
-    contentFormat: document.contentFormat
-  })
 }
 
-watch(
-  () => [route.params.projectId, route.params.documentId] as const,
-  async (next, previous) => {
-    const created = createdDocument
-    const nextDocument = created?.document.id === documentId.value && created?.document.projectId === projectId.value
-      ? created
-      : null
-    if (nextDocument != null) createdDocument = null
-    if (previous) await store.flushSaves()
-    // 保存旧标题期间，用户可能已经切换到另一条路由。
-    if (next[0] !== route.params.projectId || next[1] !== route.params.documentId) return
-    try {
-      // 项目切换才重载树和成员；项目内文档跳转只加载目标正文。
-      if (!previous || next[0] !== previous[0]) await loadWorkspace()
-      else if (next[1] !== previous[1]) await loadDocumentRoute(nextDocument)
-    } catch {
-      // 页面保留各请求自己的明确错误态，用户可原地重试。
+// 路由复用同一实例。监听空间及权限，不能把全局文档的查询结果当作选中的项目。
+const workspaceKey = computed(() => {
+  if (!projectStore.loaded || projectStore.loadFailed) return 'pending'
+  if (globalWorkspace.value) return 'global'
+  return activeProject.value == null ? 'denied' : projectId.value + '/' + readOnly.value
+})
+watch([workspaceKey, documentId, () => authStore.currentUser?.id], async ([key, id], previous) => {
+  const seq = ++workspaceLoadSequence
+  const created = createdDocument
+  createdDocument = null
+  if (previous?.[0] != null) await store.flushSaves()
+  if (seq !== workspaceLoadSequence || workspaceDisposed || key !== workspaceKey.value || id !== documentId.value) return
+  const reset = previous?.[0] !== key
+  if (reset) {
+    store.clear()
+    members.value = []
+    selectedProjectId.value = null
+  }
+  await loadWorkspace(reset, created)
+}, { immediate: true })
+
+watch(() => [activeProject.value?.id, readOnly.value] as const, ([id, archived]) => {
+  if (!globalWorkspace.value || selectedProjectId.value == null || documentId.value == null) return
+  if (id == null) hideUnavailable(documentId.value)
+  else if (archived) void router.replace(projectStore.spacePath(id) + '/documents/' + documentId.value)
+})
+
+async function verifyDocumentAccess(id: number, refreshProjects = true): Promise<boolean> {
+  if (workspaceDisposed || documentId.value !== id) return false
+  const seq = workspaceLoadSequence
+  try {
+    const doc = await documentApi.get(id, { includeContent: false })
+    if (seq !== workspaceLoadSequence || workspaceDisposed) return false
+    if (doc.projectId !== projectId.value) {
+      if (!projectStore.projects.some(p => p.id === doc.projectId)) await projectStore.fetchProjects()
+      if (seq !== workspaceLoadSequence || workspaceDisposed) return false
+      tabsStore.relocate([id], doc.projectId)
+      favorites.removeDocument(id)
+      void favorites.fetchFavorites().catch(() => undefined)
+      await onMovedTo(doc.projectId, id)
+    } else {
+      if (refreshProjects) await projectStore.fetchProjects()
+      return seq === workspaceLoadSequence && !projectStore.isArchived(doc.projectId) && projectStore.projects.some(p => p.id === doc.projectId)
     }
-  },
-  { immediate: true }
-)
+  } catch (cause) {
+    if (seq === workspaceLoadSequence && hasLostAccess(cause)) hideUnavailable(id)
+  }
+  return false
+}
+
+async function reloadCurrentDocument() {
+  collaborationPrefetch.value = null
+  await store.reloadAfterConflict()
+}
+
+async function beforeMove() {
+  await store.flushSaves()
+  return !['failed', 'invalid', 'conflict', 'dirty', 'saving'].includes(store.saveState) &&
+    bodyEditor.value?.cachePendingBody() !== false && !bodyEditor.value?.hasUnsavedBody
+}
+
+async function onMovedTo(targetId: number, id: number) {
+  closePanels()
+  clearDocumentSearch()
+  store.clear()
+  members.value = []
+  indexPanel.value?.refresh()
+  const path = globalWorkspace.value ? '/documents/' + id : projectStore.spacePath(targetId) + '/documents/' + id
+  if (route.path === path) await loadWorkspace()
+  else await router.replace(path)
+}
+
+async function movedDocument(result: DocumentMoveResult) {
+  if (workspaceDisposed) return
+  await onMovedTo(result.targetProjectId, result.documentId)
+}
 
 watch(projectId, () => {
   clearDocumentSearch()
@@ -324,7 +439,7 @@ function onFileDragOver(event: DragEvent) {
   // 文件导入与树节点移动分流，阻止浏览器打开本地文件和节点移动事件。
   event.preventDefault()
   event.stopPropagation()
-  const blocked = importing.value || moving.value || creating.value || store.loadingTree || store.treeError != null
+  const blocked = readOnly.value || importing.value || moving.value || creating.value || store.loadingTree || store.treeError != null
   if (event.dataTransfer) event.dataTransfer.dropEffect = blocked ? 'none' : 'copy'
   fileDragging.value = !blocked
   const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-document-drop-id]') : null
@@ -442,7 +557,7 @@ async function finishMarkdownImport(requestedProjectId: number, documentIdToOpen
 }
 
 async function importMarkdownFiles(files: File[], parentDocumentId: number | null) {
-  if (importing.value || creating.value || moving.value || files.length === 0) return
+  if (readOnly.value || importing.value || creating.value || moving.value || files.length === 0) return
   importing.value = true
   const requestedProjectId = projectId.value
   importWorkspaceError.value = false
@@ -480,14 +595,8 @@ async function openDocument(id: number) {
     window.open(htmlDocumentPath(projectId.value, id), '_blank', 'noopener,noreferrer')
     return
   }
-  if (node) {
-    tabsStore.openTab({
-      id: node.id,
-      projectId: node.projectId,
-      title: node.title,
-      contentFormat: node.contentFormat
-    })
-  }
+  closePanels()
+  if (node) openTab(node)
   if (id === documentId.value) return
   await store.flushSaves()
   await router.push(documentRoute(id))
@@ -504,6 +613,7 @@ function openDocumentSearchResult(result: ProjectContentSearchResult) {
 }
 
 async function onSelectTab(targetId: number) {
+  closePanels()
   if (targetId === documentId.value) return
   await store.flushSaves()
   await router.push(documentRoute(targetId))
@@ -511,24 +621,24 @@ async function onSelectTab(targetId: number) {
 
 async function onCloseTab(tabId: number) {
   if (documentId.value === tabId && bodyEditor.value?.cachePendingBody() === false) return
-  const nextId = tabsStore.closeTab(projectId.value, tabId)
+  const nextId = tabsStore.closeTab(tabId)
   if (documentId.value === tabId) {
     await store.flushSaves()
     if (nextId != null) {
       await router.push(documentRoute(nextId))
     } else {
       store.activeDocument = null
-      await router.push(`/projects/${projectId.value}/documents`)
+      await router.push(directoryPath.value)
     }
   }
 }
 
 function onCloseOtherTabs(tabId: number) {
-  const activeTab = currentProjectTabs.value.find(t => t.id === documentId.value)
+  const activeTab = workspaceTabs.value.find(t => t.id === documentId.value)
   if (activeTab && !activeTab.pinned && activeTab.id !== tabId && bodyEditor.value?.cachePendingBody() === false) return
-  tabsStore.closeOtherTabs(projectId.value, tabId)
+  tabsStore.closeOtherTabs(tabId)
   if (documentId.value !== tabId) {
-    const isCurrentStillOpen = currentProjectTabs.value.some((t) => t.id === documentId.value)
+    const isCurrentStillOpen = workspaceTabs.value.some((t) => t.id === documentId.value)
     if (!isCurrentStillOpen) {
       void onSelectTab(tabId)
     }
@@ -536,14 +646,14 @@ function onCloseOtherTabs(tabId: number) {
 }
 
 async function onCloseToRightTabs(tabId: number) {
-  const projectTabs = currentProjectTabs.value
+  const projectTabs = workspaceTabs.value
   const index = projectTabs.findIndex((t) => t.id === tabId)
   if (index === -1) return
   const closedTabs = projectTabs.slice(index + 1).filter((t) => !t.pinned)
   const isActiveInClosed = closedTabs.some((t) => t.id === documentId.value)
   if (isActiveInClosed && bodyEditor.value?.cachePendingBody() === false) return
 
-  tabsStore.closeTabsToRight(projectId.value, tabId)
+  tabsStore.closeTabsToRight(tabId)
   if (isActiveInClosed) {
     await store.flushSaves()
     await router.push(documentRoute(tabId))
@@ -551,26 +661,26 @@ async function onCloseToRightTabs(tabId: number) {
 }
 
 function onTogglePinTab(tabId: number) {
-  tabsStore.togglePinTab(projectId.value, tabId)
+  tabsStore.togglePinTab(tabId)
 }
 
 function onReorderTabs(sourceId: number, targetId: number, place: 'before' | 'after') {
-  tabsStore.moveTab(projectId.value, sourceId, targetId, place)
+  tabsStore.moveTab(sourceId, targetId, place)
 }
 
 async function onCloseAllTabs() {
-  const activeTab = currentProjectTabs.value.find(t => t.id === documentId.value)
+  const activeTab = workspaceTabs.value.find(t => t.id === documentId.value)
   if (activeTab && !activeTab.pinned && bodyEditor.value?.cachePendingBody() === false) return
-  const remainingId = tabsStore.closeAllTabs(projectId.value)
+  const remainingId = tabsStore.closeAllTabs()
   await store.flushSaves()
   if (remainingId != null) {
-    const isCurrentStillOpen = currentProjectTabs.value.some((t) => t.id === documentId.value)
+    const isCurrentStillOpen = workspaceTabs.value.some((t) => t.id === documentId.value)
     if (!isCurrentStillOpen) {
       await router.push(documentRoute(remainingId))
     }
   } else {
     store.activeDocument = null
-    await router.push(`/projects/${projectId.value}/documents`)
+    await router.push(directoryPath.value)
   }
 }
 
@@ -597,7 +707,7 @@ function onDocumentTabsKeydown(event: KeyboardEvent) {
     !event.shiftKey &&
     (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
   ) {
-    const tabs = currentProjectTabs.value
+    const tabs = workspaceTabs.value
     if (tabs.length <= 1 || documentId.value == null) return
     const currentIndex = tabs.findIndex((t) => t.id === documentId.value)
     if (currentIndex === -1) return
@@ -619,13 +729,13 @@ watch(
   (newTitle) => {
     const active = store.activeDocument
     if (active && newTitle != null) {
-      tabsStore.updateTabTitle(projectId.value, active.id, newTitle)
+      tabsStore.updateTabTitle(active.id, newTitle)
     }
   }
 )
 
 watch(
-  () => store.treeNodes,
+  currentTreeNodes,
   (nodes) => {
     if (nodes.length > 0) {
       tabsStore.syncTabsWithTree(projectId.value, nodes)
@@ -635,7 +745,7 @@ watch(
 )
 
 async function createDocument(parentDocumentId: number | null) {
-  if (creating.value || importing.value || bodyEditor.value?.cachePendingBody() === false) return
+  if (readOnly.value || creating.value || importing.value || bodyEditor.value?.cachePendingBody() === false) return
   creating.value = true
   try {
     const id = projectId.value
@@ -659,7 +769,7 @@ async function createDocument(parentDocumentId: number | null) {
 }
 
 async function moveDocument(payload: { documentId: number; parentDocumentId: number | null; previousSiblingId: number | null }) {
-  if (moving.value || importing.value) return
+  if (readOnly.value || moving.value || importing.value) return
   moving.value = true
   try {
     await store.moveDocument(projectId.value, payload.documentId, payload.parentDocumentId, payload.previousSiblingId)
@@ -669,22 +779,25 @@ async function moveDocument(payload: { documentId: number; parentDocumentId: num
 }
 
 async function archiveDocument(id: number) {
-  const node = store.treeNodes.find((candidate) => candidate.id === id)
-  if (!node || !window.confirm(t('documents.archiveConfirm', { title: node.title }))) return
-  const wasActive = store.activeDocument?.id === id
-  if (wasActive && bodyEditor.value?.cachePendingBody() === false) return
-  const nextTabId = tabsStore.closeTab(projectId.value, id)
-  await store.archiveDocument(id)
-  if (wasActive) {
-    historyOpen.value = false
-    await store.flushSaves()
-    if (nextTabId != null) {
-      await router.push(documentRoute(nextTabId))
-    } else {
-      store.activeDocument = null
-      await router.replace(`/projects/${projectId.value}/documents`)
-    }
+  const node = currentTreeNodes.value.find(candidate => candidate.id === id) ??
+    (store.activeDocument?.id === id ? store.activeDocument : null)
+  if (readOnly.value || !node || !window.confirm(t('documents.archiveConfirm', { title: node.title }))) return
+  if (bodyEditor.value?.cachePendingBody() === false) return
+  const sequence = workspaceLoadSequence
+  await store.flushSaves()
+  if (workspaceDisposed || sequence !== workspaceLoadSequence) return
+  const archived = await store.archiveDocument(id)
+  const activeId = documentId.value
+  for (const archivedId of archived) {
+    if (archivedId !== activeId) tabsStore.closeTab(archivedId)
   }
+  const nextId = activeId != null && archived.has(activeId) ? tabsStore.closeTab(activeId) : null
+  if (workspaceDisposed || sequence !== workspaceLoadSequence) return
+  indexPanel.value?.refresh()
+  if (activeId == null || !archived.has(activeId)) return
+  closePanels()
+  if (nextId != null) await router.push(documentRoute(nextId))
+  else await router.replace(directoryPath.value)
 }
 
 async function openArchive() {
@@ -706,6 +819,10 @@ async function restoreArchived(id: number) {
 }
 
 async function retryWorkspace() {
+  if (projectStore.loadFailed) {
+    await projectStore.fetchProjects().catch(() => undefined)
+    return
+  }
   await loadWorkspace()
 }
 
@@ -730,13 +847,15 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="documents-view">
-    <div class="documents-view__workspace">
-      <aside v-if="!isArticleTab" class="documents-sidebar" :aria-label="t('documents.title')">
+    <div class="documents-view__workspace" :class="{ 'documents-view__workspace--index': globalWorkspace && !documentId }">
+      <DocumentWorkspaceIndex v-if="globalWorkspace" ref="indexPanel" :active-id="documentId" :space-names="spaceNames" @open="onSelectTab" />
+      <aside v-else-if="!isArticleTab && activeProject && !projectStore.loadFailed" class="documents-sidebar" :aria-label="t('documents.title')">
         <header>
           <div>
-            <span class="documents-sidebar__project" :title="activeProject?.name">{{ activeProject?.name }}</span>
+            <span class="documents-sidebar__project" :title="spaceNames.get(projectId)">{{ spaceNames.get(projectId) }}</span>
             <h1>{{ t('documents.title') }}</h1>
           </div>
+          <template v-if="!readOnly">
           <a class="documents-sidebar__new" :href="`/projects/${projectId}/documents/html/new`" target="_blank" rel="noopener noreferrer" :aria-label="t('documents.html.new')" :title="t('documents.html.new')"><Code2 aria-hidden="true" /> HTML</a>
           <button type="button" class="documents-sidebar__new" :disabled="importing || creating || moving || store.loadingTree || !!store.treeError"
             :aria-label="t('documents.markdown.import')" :title="t('documents.markdown.requirements')" @click="openMarkdownPicker(null)">
@@ -756,9 +875,11 @@ onBeforeUnmount(() => {
             <Loader2 v-if="creating" class="spin" aria-hidden="true" />
             <Plus v-else aria-hidden="true" />
           </button>
+          </template>
         </header>
 
         <div class="documents-sidebar__tray">
+        <template v-if="!readOnly">
         <label class="documents-sidebar__search">
           <span class="sr-only">{{ t('documents.searchLabel') }}</span>
           <Search aria-hidden="true" />
@@ -811,13 +932,14 @@ onBeforeUnmount(() => {
           <p v-if="importWorkspaceError" role="alert">{{ t('documents.markdown.refreshFailed') }} <button type="button" @click="store.loadTree(projectId).then(() => { importWorkspaceError = false }).catch(() => undefined)">{{ t('common.retry') }}</button></p>
         </div>
 
+        </template>
         <div class="documents-sidebar__tree-scroll" :class="{ 'documents-sidebar__tree-scroll--file-drop': fileDragging && fileDropParentId == null }"
           @dragover.capture="onFileDragOver" @dragleave="onFileDragLeave" @drop.capture="onFileDrop">
           <DocumentSearchResults
             v-if="hasDocumentSearch"
             :query="documentSearchQuery"
             :results="documentSearchResults"
-            :tree-nodes="store.treeNodes"
+            :tree-nodes="currentTreeNodes"
             :loading="documentSearchLoading"
             :error="documentSearchError"
             @select="openDocumentSearchResult"
@@ -830,18 +952,21 @@ onBeforeUnmount(() => {
             <span>{{ t('documents.loadFailed') }}</span>
             <button type="button" @click="retryWorkspace">{{ t('common.retry') }}</button>
           </div>
-          <div v-else-if="!hasDocumentSearch && store.treeNodes.length === 0" class="documents-sidebar__empty">
+          <div v-else-if="!hasDocumentSearch && currentTreeNodes.length === 0" class="documents-sidebar__empty">
             <FilePlus2 aria-hidden="true" />
             <p>{{ t('documents.emptyTree') }}</p>
-            <button type="button" :disabled="creating || importing" @click="createDocument(null)">{{ t('documents.createFirst') }}</button>
+            <button v-if="!readOnly" type="button" :disabled="creating || importing" @click="createDocument(null)">{{ t('documents.createFirst') }}</button>
           </div>
           <DocumentTree
             v-else-if="!hasDocumentSearch"
             :key="store.treeSnapshotVersion"
             :project-id="projectId"
-            :nodes="store.treeNodes"
+            :nodes="currentTreeNodes"
             :active-id="documentId"
             :moving="moving || importing"
+            :read-only="readOnly"
+            :can-move-project="canMoveProject"
+            @move-project="moveTarget = $event"
             :file-drop-parent-id="fileDragging ? fileDropParentId : null"
             @select="openDocument"
             @create-child="createDocument"
@@ -852,7 +977,7 @@ onBeforeUnmount(() => {
           />
         </div>
 
-        <footer>
+        <footer v-if="!readOnly">
           <button type="button" :class="{ active: archiveOpen }" @click="openArchive">
             <Inbox aria-hidden="true" />{{ t('documents.archived') }}
           </button>
@@ -860,7 +985,7 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <main class="documents-content">
+      <main v-if="!globalWorkspace || documentId || workspaceTabs.length" class="documents-content">
         <header
           v-if="showWorkspaceHeader"
           class="documents-content__header"
@@ -868,7 +993,8 @@ onBeforeUnmount(() => {
         >
           <DocumentTabs
             v-if="!isArticleTab"
-            :tabs="currentProjectTabs"
+            :tabs="workspaceTabs"
+            :space-names="spaceNames"
             :active-id="documentId"
             :dirty-ids="dirtyDocumentIds"
             @select="onSelectTab"
@@ -880,11 +1006,24 @@ onBeforeUnmount(() => {
             @reorder="onReorderTabs"
           />
           <div v-else class="documents-content__header-spacer" />
+          <span v-if="globalWorkspace && store.activeDocument" class="document-space" :title="spaceNames.get(store.activeDocument.projectId)">
+            {{ spaceNames.get(store.activeDocument.projectId) }}
+          </span>
+          <span v-if="readOnly" class="document-space">{{ t('documentWorkspace.readOnly') }}</span>
+          <button v-else-if="canMoveProject && store.activeDocument && !archiveOpen && !historyOpen"
+            class="move-project-action" type="button" :title="t('documentWorkspace.move')" :aria-label="t('documentWorkspace.move')"
+            @click="moveTarget = store.activeDocument">
+            <FolderInput aria-hidden="true" />
+          </button>
           <div ref="headerActionsTarget" class="documents-content__header-actions" />
         </header>
 
-        <div class="documents-content__body">
-          <div v-if="store.loadingDocument" class="documents-content__state">
+        <div v-if="!globalWorkspace || documentId" class="documents-content__body">
+          <div v-if="unavailable || projectStore.loadFailed" class="documents-content__state" role="alert">
+            <span>{{ t(projectStore.loadFailed ? 'documentWorkspace.loadFailed' : 'documentWorkspace.unavailable') }}</span>
+            <button type="button" @click="retryWorkspace">{{ t('common.retry') }}</button>
+          </div>
+          <div v-else-if="store.loadingDocument || !projectStore.loaded" class="documents-content__state">
             <Loader2 class="spin" aria-hidden="true" />{{ t('documents.loadingDocument') }}
           </div>
           <div v-else-if="store.error && !store.activeDocument" class="documents-content__state" role="alert">
@@ -914,19 +1053,27 @@ onBeforeUnmount(() => {
             @close="historyOpen = false"
             @restored="historyOpen = false"
           />
+          <article v-else-if="readOnly && store.activeDocument?.contentFormat === 'BLOCKNOTE'" class="document-read-only">
+            <h1>{{ store.activeDocument.title }}</h1>
+            <ReadOnlyDocument :key="store.activeDocument.id" :document-id="store.activeDocument.id" :model-value="store.activeDocument.content"
+              :image-assets="store.activeDocument.imageAssets" readonly />
+          </article>
           <div v-else-if="store.activeDocument?.contentFormat === 'HTML'" class="documents-content__state">
+            <HtmlPreview v-if="globalWorkspace || readOnly" :project-id="store.activeDocument.projectId"
+              :title="store.activeDocument.title" :content="store.activeDocument.content" />
             <a class="documents-content__open" :href="htmlDocumentPath(projectId, store.activeDocument.id)" target="_blank" rel="noopener noreferrer">
               <ExternalLink aria-hidden="true" />{{ t('documents.html.open') }}
             </a>
           </div>
           <DocumentEditor
-            v-else-if="store.activeDocument?.contentFormat === 'BLOCKNOTE'"
+            v-else-if="store.activeDocument?.contentFormat === 'BLOCKNOTE' && store.activeDocument.projectId === projectId && !readOnly"
+            :verify-access="verifyDocumentAccess"
             ref="bodyEditor"
             :key="store.activeDocument.id"
             :header-actions-target="headerActionsTarget"
             :document="store.activeDocument"
             :initial-session="collaborationPrefetch?.documentId === store.activeDocument.id ? collaborationPrefetch.promise : undefined"
-            :tree-nodes="store.treeNodes"
+            :tree-nodes="currentTreeNodes"
             :save-state="store.saveState"
             :conflict-version="store.conflictVersion"
             :has-restored-draft="store.hasRestoredDraft"
@@ -936,7 +1083,7 @@ onBeforeUnmount(() => {
             :draft-candidates="draftCandidates"
             :draft-owner-id="authStore.currentUser?.id"
             :mention-members="members"
-            :mention-documents="store.treeNodes.map((node) => ({ id: node.id, title: node.title, projectId: node.projectId }))"
+            :mention-documents="currentTreeNodes.map((node) => ({ id: node.id, title: node.title, projectId: node.projectId }))"
             :favorite-pending="store.favoritePendingIds.has(store.activeDocument.id)"
             @update-title="store.updateDraft({ title: $event })"
             @commit-title="store.saveNow"
@@ -946,7 +1093,7 @@ onBeforeUnmount(() => {
             @drafts-changed="refreshDraftCandidates"
             @archive="archiveDocument(store.activeDocument.id)"
             @history="openHistory"
-            @reload="store.reloadAfterConflict"
+            @reload="reloadCurrentDocument"
             @retry="store.saveNow"
             @toggle-favorite="store.toggleFavorite(store.activeDocument)"
           />
@@ -957,11 +1104,22 @@ onBeforeUnmount(() => {
         </div>
 
       </main>
+      <MoveDocumentDialog v-if="moveTarget && canMoveProject" :document="moveTarget" :before-move="beforeMove"
+        @close="moveTarget = null" @moved="movedDocument" />
     </div>
   </div>
 </template>
 
 <style scoped>
+.documents-view__workspace--index { flex-direction: column-reverse; }
+.documents-view__workspace--index .documents-content { flex: none; }
+.document-space { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--font-size-caption); }
+.move-project-action { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: var(--radius-sm); color: var(--color-text-secondary); }
+.move-project-action:hover { background: var(--color-bg-hover); }
+.move-project-action:focus-visible { outline: 2px solid var(--color-accent); }
+.move-project-action svg { width: 16px; height: 16px; }
+.document-read-only { overflow: auto; min-width: 0; margin: auto; width: min(100%, 900px); height: 100%; padding: 32px; }
+.document-read-only h1 { overflow-wrap: anywhere; }
 .documents-view { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; background: var(--color-bg-base); }
 .documents-view__workspace { display: flex; min-height: 0; flex: 1; gap: 14px; padding: 0 18px 18px 14px; }
 .documents-sidebar {

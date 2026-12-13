@@ -1,12 +1,15 @@
 import { computed, onBeforeUnmount, readonly, ref, shallowReadonly, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import * as Y from 'yjs'
+import { Awareness } from 'y-protocols/awareness'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
 import { YSyncConfig } from 'y-codemirror.next'
 import { ySyncPluginKey } from 'y-prosemirror'
 import { documentCollaborationApi, type DocumentCollaborationRenewal, type DocumentCollaborationSession } from '../services/api/documentCollaboration'
 import { acquireSharedCollaborationSocket, resetSharedCollaborationSocket } from './sharedCollaborationSocket'
 import { useAuthStore } from '../store/authStore'
+import { useDocumentTabsStore } from '../store/documentTabsStore'
+import type { DocumentEditingState } from '../utils/documentTabEditing'
 import {
   clearDocumentDraft,
   createDocumentDraftId,
@@ -25,6 +28,11 @@ export type CollaborationSaveState = 'connecting' | 'saved' | 'saving' | 'offlin
 const ROOM_JOIN_TIMEOUT_MS = 8_000
 
 export interface DocumentCollaborationOptions {
+  tab?: {
+    projectId: number
+    capture: () => DocumentEditingState | undefined
+    resume: (editing: DocumentEditingState | undefined) => void
+  }
   /** 可选纯内容投影获取器（BlockNote 编辑器 JSON），用于支持跨 epoch 草稿恢复。 */
   getContentSnapshot?: () => string | undefined
   /** 草稿列表因自动清理或源草稿落盘删除而变化时触发。 */
@@ -55,7 +63,8 @@ interface EpochChangedEvent {
 type CollaborationEvent = SavedEvent | EpochChangedEvent
 
 export function isDocumentBodyTransaction(transaction: Y.Transaction): boolean {
-  return transaction.origin === ySyncPluginKey || transaction.origin instanceof YSyncConfig
+  return transaction.origin === ySyncPluginKey || transaction.origin instanceof YSyncConfig ||
+    transaction.origin instanceof Y.UndoManager
 }
 
 export function acknowledgeCounters(
@@ -120,6 +129,7 @@ export function useDocumentCollaboration(
   options: DocumentCollaborationOptions = {},
 ) {
   const auth = useAuthStore()
+  const tabs = options.tab ? useDocumentTabsStore() : null
   const ownerId = auth.currentUser?.id ?? null
   const hasOwner = () => ownerId != null && auth.getConsistentAccessToken() != null && auth.currentUser?.id === ownerId
   const ydoc = shallowRef(new Y.Doc())
@@ -152,6 +162,7 @@ export function useDocumentCollaboration(
   let sessionPromise: Promise<DocumentCollaborationSession> | null = null
   let refreshPromise: { sessionId: string; promise: Promise<DocumentCollaborationRenewal> } | null = null
   let releaseSocket: (() => void) | null = null
+  let presenceDoc: Y.Doc | undefined
   let generation = 0
   const restoredSourceDraftIds = new Set<string>()
 
@@ -302,7 +313,7 @@ export function useDocumentCollaboration(
   }
 
   function trackLocalEdits(doc: Y.Doc) {
-    attachSessionCounterTracking(doc, () => session.value, () => !epochChanged.value && doc === ydoc.value, (sessionId, next) => {
+    return attachSessionCounterTracking(doc, () => session.value, () => !epochChanged.value && doc === ydoc.value, (sessionId, next) => {
       localCounter.value = next
       const pending = new Map(pendingCounters.value)
       pending.set(sessionId, next)
@@ -315,7 +326,15 @@ export function useDocumentCollaboration(
       }
     })
   }
-  trackLocalEdits(ydoc.value)
+  let stopTracking = trackLocalEdits(ydoc.value)
+
+  function replaceDoc(doc: Y.Doc) {
+    const previous = ydoc.value
+    stopTracking()
+    ydoc.value = doc
+    stopTracking = trackLocalEdits(doc)
+    return previous
+  }
 
   function setAwareness(providerValue: HocuspocusProvider, current: DocumentCollaborationSession) {
     providerValue.awareness?.setLocalStateField('user', current.user)
@@ -344,6 +363,19 @@ export function useDocumentCollaboration(
     const promise = documentCollaborationApi.refreshSession(documentId, sessionId).then((renewed) => {
       if (renewed.sessionId !== sessionId) throw new Error('Collaboration refresh changed the session identity')
       return renewed
+    }).catch((cause) => {
+      // 排空旧房间后，续期可能先于 WebSocket 的 epochChanged 到达。
+      if (!disposed && session.value?.sessionId === sessionId && isAxiosError(cause)) {
+        const status = cause.response?.status
+        if (status === 401 || status === 403 || status === 404) {
+          authFailed.value = true
+          connectionState.value = 'error'
+        } else if (status === 409) {
+          epochChanged.value = true
+          connectionState.value = 'offline'
+        }
+      }
+      throw cause
     }).finally(() => {
       if (refreshPromise?.promise === promise) refreshPromise = null
     })
@@ -409,6 +441,8 @@ export function useDocumentCollaboration(
     const previous = provider.value
     provider.value = null
     previous?.destroy()
+    presenceDoc?.destroy()
+    presenceDoc = undefined
     releaseSocket?.()
     releaseSocket = null
   }
@@ -455,6 +489,7 @@ export function useDocumentCollaboration(
       // 同一文档重开时，旧会话的鉴权或关闭消息可能滞留在共享连接上。
       sessionAwareness: true,
       document: ydoc.value,
+      awareness: presenceDoc ? new Awareness(presenceDoc) : undefined,
       token: resolveToken,
       onStatus: ({ status }) => {
         if (!isCurrent()) return
@@ -585,6 +620,16 @@ export function useDocumentCollaboration(
       }
 
       const state = decodeState(current.stateBase64)
+      // 先取得当前账号的新会话，再合并同一归属、同一 epoch 的本地编辑状态。
+      if (options.tab && tabs) {
+        const previous = tabs.takeEditor(documentId, options.tab.projectId, current.epoch)
+        if (previous) {
+          // 新连接的在线时钟从零起步。使用本次挂载的临时 Doc 承载在线状态，避免旧时钟压住新光标。
+          presenceDoc = replaceDoc(previous.doc)
+          previous.doc.clientID = presenceDoc.clientID
+        }
+        options.tab.resume(previous?.editing)
+      }
       const preview = contentFormat === 'HTML' ? new Y.Doc() : null
       if (preview != null) Y.applyUpdate(preview, state)
       Y.applyUpdate(ydoc.value, state)
@@ -636,7 +681,10 @@ export function useDocumentCollaboration(
         }
         destroyProvider()
         connectionState.value = draft?.ydocUpdate ? 'offline' : 'error'
-        if (isAxiosError(cause) && (cause.response?.status === 401 || cause.response?.status === 403)) authFailed.value = true
+        if (isAxiosError(cause) && [401, 403, 404, 409].includes(cause.response?.status ?? 0)) {
+          tabs?.forgetEditor(documentId)
+          authFailed.value = true
+        }
       }
     }
   }
@@ -766,9 +814,7 @@ export function useDocumentCollaboration(
     generation += 1
     destroyProvider()
     retirePreview()
-    ydoc.value.destroy()
-    ydoc.value = new Y.Doc()
-    trackLocalEdits(ydoc.value)
+    replaceDoc(new Y.Doc()).destroy()
     session.value = null
     localCounter.value = 0
     savedCounter.value = 0
@@ -793,9 +839,7 @@ export function useDocumentCollaboration(
       resetSharedCollaborationSocket(previousSession.websocketUrl, previousSession.user.id)
     }
     retirePreview()
-    ydoc.value.destroy()
-    ydoc.value = new Y.Doc()
-    trackLocalEdits(ydoc.value)
+    replaceDoc(new Y.Doc()).destroy()
     session.value = null
     localCounter.value = 0
     savedCounter.value = 0
@@ -859,6 +903,7 @@ export function useDocumentCollaboration(
   }
 
   function dispose() {
+    if (disposed) return
     flushLocalDraft()
     disposed = true
     generation += 1
@@ -866,6 +911,12 @@ export function useDocumentCollaboration(
     draftSaveTimer = null
     destroyProvider()
     retirePreview()
+    stopTracking()
+    const current = session.value
+    if (options.tab && tabs && current && !authFailed.value && !epochChanged.value && hasOwner() &&
+        tabs.suspendEditor(documentId, {
+          projectId: options.tab.projectId, epoch: current.epoch, doc: ydoc.value, editing: options.tab.capture(),
+        })) return
     ydoc.value.destroy()
   }
 

@@ -18,6 +18,7 @@ export function resolveWorkspaceSourceLabel(
 <script setup lang="ts">
 import {
   computed,
+  inject,
   ref,
   watch,
   nextTick,
@@ -43,8 +44,10 @@ import type { User } from '../types/domain'
 import type { Status, Task } from '../types/domain'
 import { getPriorityLabel, getStatusLabel } from '../utils/enumLabels'
 import { buildTaskGroups, filterVisibleTaskRows, getAdjacentTaskIds } from '../utils/taskView'
-import { buildTaskRoute, getRouteTaskId } from '../utils/taskRoute'
+import { buildTaskRoute, displayTaskKey, getRouteTaskId } from '../utils/taskRoute'
 import { tryRecoverDynamicImport } from '../utils/dynamicImportRecovery'
+import { taskApi, type TaskMoveResult } from '../services/api/task'
+import MoveProjectDialog from '../components/MoveProjectDialog.vue'
 import { preloadTaskDetail } from '../utils/taskDetailPreload'
 
 function resilientAsyncComponent<T extends Component>(loader: () => Promise<T>) {
@@ -95,12 +98,43 @@ const statusFeedback = ref<(TaskStatusUpdate & { summary?: BulkStatusSummary }) 
 const bulkStatusTaskIds = new Set<string>()
 let feedbackTimer: ReturnType<typeof setTimeout> | null = null
 const taskEditorRef = ref<
-  ComponentPublicInstance & { flushPendingSave?: () => Promise<void> }
+  ComponentPublicInstance & { flushPendingSave?: (requireSaved?: boolean) => Promise<void> }
  | null
 >(null)
 
 const DRAWER_OVERLAY_ID = 'task-editor-drawer'
 const COMPOSER_OVERLAY_ID = 'issue-composer'
+
+const global = computed(() => route.name === 'global-tasks')
+const readOnly = computed(() => projectStore.isArchived(projectStore.activeProjectId))
+const newPersonalTask = inject<(() => void) | undefined>('newPersonalTask', undefined)
+const moving = ref<{ id: string; title: string; projectId: number } | null>(null)
+
+async function beginMove() {
+  const task = store.currentTask
+  if (task?.projectId == null || readOnly.value) return
+  try {
+    await taskEditorRef.value?.flushPendingSave?.(true)
+    if (task.id !== store.currentTask?.id) return
+    moving.value = { id: task.id, title: store.currentTask.title, projectId: task.projectId }
+  } catch {
+    // 编辑器负责显示保存失败状态，不允许将未确认的修改带入移动事务。
+  }
+}
+
+function previewMove(targetId: number) {
+  return taskApi.previewMove(moving.value!.id, targetId)
+}
+
+function moveTask(targetId: number) {
+  return store.moveTask(moving.value!.id, targetId)
+}
+
+function finishMove(result: TaskMoveResult) {
+  moving.value = null
+  const root = result.tasks[0]!
+  void router.replace(buildTaskRoute(root.newTaskKey, root.projectId, projectStore.personalProject?.id))
+}
 
 const routeTaskId = computed(() => getRouteTaskId(route))
 const isEditorOpen = computed(() => routeTaskId.value != null)
@@ -126,10 +160,11 @@ const taskGroups = computed(() =>
   buildTaskGroups(store.filteredTasks, viewModeStore.effectiveViewConfig, props.users, {
     searchActive: store.searchQuery.trim().length > 0,
     taskFiltersActive:
+      global.value ||
       store.filterStatusList.length > 0 ||
       store.filterPriorityList.length > 0 ||
       store.filterAssigneeList.length > 0 ||
-      store.filterLabelIds.length > 0
+      store.labelFilterCount > 0
   })
 )
 const localizedTaskGroups = computed(() =>
@@ -146,7 +181,7 @@ const localizedTaskGroups = computed(() =>
         if (group.key === 'unassigned') label = t('common.unassigned')
         break
       case 'project':
-        if (group.key === 'none') label = t('common.noProject')
+        if (group.tasks[0]?.projectKind === 'PERSONAL') label = t('sidebar.private')
         break
       case 'none':
         label = t({
@@ -162,11 +197,11 @@ const localizedTaskGroups = computed(() =>
   })
 )
 const flatTaskIds = computed(() =>
-  taskGroups.value.flatMap((group) => {
+  [...new Set(taskGroups.value.flatMap((group) => {
     const rows = group.rows ?? group.tasks.map((t) => ({ task: t, depth: 0 }))
     const visible = filterVisibleTaskRows(rows, listSubtaskExpanded.value)
     return visible.map((r) => r.task.id)
-  })
+  }))]
 )
 const adjacentTaskIds = computed(() =>
   getAdjacentTaskIds(flatTaskIds.value, store.currentTaskId)
@@ -190,10 +225,11 @@ const statusFeedbackMessage = computed(() => {
       status: getStatusLabel(summary.status)
     })
   }
-  if (feedback.outcome === 'saving') return t('taskList.statusSaving', { key: feedback.task.id })
-  if (feedback.outcome === 'failed') return t('taskList.statusSaveFailed', { key: feedback.task.id })
+  const key = displayTaskKey(feedback.task.id, feedback.task.projectKind === 'PERSONAL')
+  if (feedback.outcome === 'saving') return t('taskList.statusSaving', { key })
+  if (feedback.outcome === 'failed') return t('taskList.statusSaveFailed', { key })
   return t(feedbackTaskInView.value ? 'taskList.statusSaved' : 'taskList.statusSavedOutsideView', {
-    key: feedback.task.id,
+    key,
     status: getStatusLabel(feedback.task.status)
   })
 })
@@ -204,15 +240,17 @@ function dismissStatusFeedback() {
   feedbackTimer = null
 }
 
-watch(() => projectStore.activeProjectId, dismissStatusFeedback)
+watch(() => route.fullPath, () => { moving.value = null })
+watch([() => projectStore.activeProjectId, () => store.globalScope, () => store.globalProjectIds], dismissStatusFeedback)
 watch(() => store.lastStatusUpdate, (update) => {
-  if (!update || update.task.projectId !== projectStore.activeProjectId) return
+  if (!update) return
+  if (global.value ? !store.tasks.some(row => row.id === update.task.id) : update.task.projectId !== projectStore.activeProjectId) return
   if (bulkStatusTaskIds.has(update.task.id)) return
   statusFeedback.value = update
 })
 
 async function changeBulkStatus(taskIds: string[], status: Status) {
-  const projectId = projectStore.activeProjectId
+  const context = route.fullPath
   const tasks = store.tasks.filter(task => taskIds.includes(task.id))
   const first = tasks[0]
   if (!first) return
@@ -223,7 +261,7 @@ async function changeBulkStatus(taskIds: string[], status: Status) {
   // 保存 lane 在回写确认状态后发布逐项结果；汇总在同轮更新结束后替代它们。
   await nextTick()
   tasks.forEach(task => bulkStatusTaskIds.delete(task.id))
-  if (projectStore.activeProjectId !== projectId) return
+  if (route.fullPath !== context) return
   const failedTasks: Task[] = []
   const savedTasks: Task[] = []
   results.forEach((result, index) => {
@@ -262,19 +300,24 @@ const emptyFilterHint = computed(() => {
     store.filterStatusList.length > 0 ||
     store.filterPriorityList.length > 0 ||
     store.filterAssigneeList.length > 0 ||
-    store.filterLabelIds.length > 0
+    store.labelFilterCount > 0
   if (hasSearch && hasIssueFilters) return t('boardView.noTasksMatchSearchAndFilters')
   if (hasSearch) return t('boardView.noTasksMatchSearchOnly')
   if (!hasIssueFilters) return t('boardView.noTasksMatchFilters')
   return t('boardView.noTasksMatchIssueFiltersOnly')
 })
 
-function openCreateEditor(defaultStatus?: Status, parentNumericId?: number) {
-  issuePanelStore.openComposer({
-    status: defaultStatus,
-    projectId: projectStore.activeProjectId ?? undefined,
-    parentNumericId
-  })
+function openCreateEditor(defaultStatus?: Status, parent?: Task) {
+  if (!parent && global.value) return newPersonalTask?.()
+  const projectId = parent ? parent.projectId : projectStore.activeProjectId
+  if (projectId == null || readOnly.value || (parent && parent.numericId == null)) return
+  issuePanelStore.openComposer({ status: defaultStatus, projectId, parentNumericId: parent?.numericId })
+}
+
+function taskLocation(taskId: string, projectId?: number) {
+  const path = buildTaskRoute(taskId, projectId, projectStore.personalProject?.id)
+  if (global.value || route.query.from === 'tasks') return { path, query: { ...route.query, from: 'tasks' } }
+  return { path }
 }
 
 function findWorkspaceSourceLabel(taskId: string) {
@@ -300,7 +343,7 @@ async function openEditEditor(task: { id: string }, sourceLabel?: string | null)
     const detailTask = store.tasks.find((candidate) => candidate.id === task.id)
       ?? await store.fetchTaskByKey(task.id)
     store.currentTaskId = task.id
-    router.push(buildTaskRoute(task.id, projectStore.activeProjectId))
+    await router.push(taskLocation(task.id, detailTask.projectId))
     // 先挂载任务主体，详情附属数据在后台预取；编辑器自身也会按任务上下文加载它们。
     void preloadTaskDetail(detailTask, store.fetchSubIssues).catch((error) => {
       console.error(`Failed to preload task detail ${task.id}:`, error)
@@ -320,7 +363,12 @@ async function closeEditor() {
     return
   }
   issuePanelStore.closeWorkspace()
-  router.push('/')
+  if (route.query.from === 'tasks') {
+    const { scope, projectIds } = route.query
+    await router.push({ path: '/tasks', query: { scope, projectIds } })
+    return
+  }
+  if (projectStore.activeProjectId != null) router.push(projectStore.spacePath(projectStore.activeProjectId) + '/tasks')
 }
 
 function closeComposer() {
@@ -328,9 +376,10 @@ function closeComposer() {
 }
 
 function handleCreated(taskId: string) {
-  store.fetchTasks()
+  const projectId = issuePanelStore.composerDefaults.projectId
+  void store.fetchTasks()
   issuePanelStore.openWorkspace(taskId)
-  router.push(buildTaskRoute(taskId, projectStore.activeProjectId))
+  void router.push(taskLocation(taskId, projectId))
 }
 
 function createStatusDefault(groupKey: string): Status | undefined {
@@ -338,7 +387,7 @@ function createStatusDefault(groupKey: string): Status | undefined {
 }
 
 function startStatusDrag(event: DragEvent, task: Task) {
-  if (viewModeStore.groupBy !== 'status' || !event.dataTransfer) return
+  if (readOnly.value || viewModeStore.groupBy !== 'status' || !event.dataTransfer) return
   draggedTask.value = task
   event.dataTransfer.effectAllowed = 'move'
   event.dataTransfer.setData('text/plain', task.id)
@@ -367,7 +416,7 @@ function onColumnDrop(event: DragEvent, key: string) {
   const task = draggedTask.value
   const target = dropColumn.value
   endStatusDrag()
-  if (!task || target !== key || target === task.status) return
+  if (readOnly.value || !task || target !== key || target === task.status) return
   event.preventDefault()
   changeBoardStatus(task.id, target)
 }
@@ -473,6 +522,9 @@ watch(
 function clearFilters() {
   store.searchQuery = ''
   store.clearIssueFilters()
+  if (global.value && store.globalProjectIds.length) {
+    void router.push({ path: '/tasks', query: store.globalScope === 'all' ? { scope: 'all' } : {} })
+  }
   viewModeStore.setScope('all')
 }
 
@@ -488,7 +540,7 @@ onUnmounted(() => {
     class="board-content"
     :class="{ 'board-content--list': viewType === 'list', 'board-content--inline-editor': isEditorOpen }"
   >
-    <div v-if="store.error" class="error-state">
+    <div v-if="!isEditorOpen && store.error" class="error-state">
       <p>{{ store.error }}</p>
       <button class="btn-retry" @click="store.fetchTasks()">{{ t('common.retry') }}</button>
     </div>
@@ -510,6 +562,7 @@ onUnmounted(() => {
         :total="adjacentTaskIds.total"
         @close="closeEditor"
         @navigate="navigateWorkspace"
+        @move="beginMove"
       />
     </div>
 
@@ -519,7 +572,7 @@ onUnmounted(() => {
 
     <div v-else-if="store.isEmpty" class="empty-state">
       <p>{{ t('boardView.noTasks') }}</p>
-      <button class="btn-create" @click="() => openCreateEditor()">{{ t('boardView.createFirstTask') }}</button>
+      <button v-if="!readOnly" class="btn-create" :disabled="global && !projectStore.personalProject" @click="() => openCreateEditor()">{{ t('boardView.createFirstTask') }}</button>
     </div>
     <div v-else-if="store.isFilterEmpty || (viewType === 'list' && !taskGroups.some(group => group.tasks.length > 0))" class="empty-state">
       <p>{{ emptyFilterHint }}</p>
@@ -547,6 +600,8 @@ onUnmounted(() => {
               </h3>
               <button
                 type="button"
+                v-if="!readOnly"
+                :disabled="global && !projectStore.personalProject"
                 class="column-add-btn"
                 :title="t('boardView.addIssue')"
                 :aria-label="t('boardView.addIssueToColumn')"
@@ -564,12 +619,15 @@ onUnmounted(() => {
                 :today="workspaceToday"
               >
                 <TaskCard
+                  :personal="task.projectKind === 'PERSONAL'"
+                  :read-only="readOnly"
+                  :show-project="global"
                   :task="task"
                   :today="workspaceToday"
                   :visible-properties="viewModeStore.visibleProperties"
                   :selected="issuePanelStore.selectedTaskId === task.id"
                   :opening="openingTaskId === task.id"
-                  :draggable="viewModeStore.groupBy === 'status'"
+                  :draggable="!readOnly && viewModeStore.groupBy === 'status'"
                   @dragstart="startStatusDrag($event, task)"
                   @dragend="endStatusDrag"
                   @click="openEditEditor"
@@ -586,18 +644,19 @@ onUnmounted(() => {
             :project-id="projectStore.activeProjectId"
             :groups="localizedTaskGroups"
             :grouped="viewModeStore.groupBy !== 'none'"
-            :expand-groups-on-entry="viewModeStore.viewConfig.scope === 'active'"
+            :global="global"
+            :expand-groups-on-entry="global || viewModeStore.viewConfig.scope === 'active'"
             :visible-properties="viewModeStore.visibleProperties"
             :selected-task-id="issuePanelStore.selectedTaskId"
             :opening-task-id="openingTaskId"
             @row-click="openEditEditor"
             @create-in-status="openCreateEditor"
-            @add-sub-issue="(task) => openCreateEditor(undefined, task.numericId)"
+            @add-sub-issue="(task) => openCreateEditor(undefined, task)"
             @bulk-status-change="changeBulkStatus"
           />
         </div>
         <div v-else-if="viewType === 'gantt'" class="gantt-wrap">
-          <GanttChart :today="workspaceToday" />
+          <GanttChart :today="workspaceToday" :global="global" :read-only="readOnly" @open="openEditEditor" />
         </div>
       </section>
     </div>
@@ -614,7 +673,19 @@ onUnmounted(() => {
     </div>
   </main>
 
+  <MoveProjectDialog
+    v-if="moving"
+    kind="task"
+    :title="moving.title"
+    :source-project-id="moving.projectId"
+    :preview="previewMove"
+    :move="moveTask"
+    @close="moving = null"
+    @moved="finishMove"
+  />
   <IssueComposer
+    v-if="!readOnly && issuePanelStore.isComposerOpen && issuePanelStore.composerDefaults.projectId != null"
+    :project-id="issuePanelStore.composerDefaults.projectId"
     :open="issuePanelStore.isComposerOpen"
     :default-status="issuePanelStore.composerDefaults.status"
     :parent-numeric-id="issuePanelStore.composerDefaults.parentNumericId"

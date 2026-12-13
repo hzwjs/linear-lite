@@ -58,7 +58,7 @@ class MarkdownDocumentImportServiceTest {
         var blocks = json.readTree(savedContent);
         assertThat(blocks.findValuesAsText("type")).contains("heading", "paragraph", "bulletListItem", "codeBlock", "table");
         assertThat(blocks.get(0).path("content").get(0).path("text").asText()).isEqualTo("标题");
-        verify(access).requireMember(3L, 7L);
+        verify(access).requireActiveMember(3L, 7L);
     }
 
     @Test void createsRootAndEmptyMarkdownWithoutBlankTitle() {
@@ -134,7 +134,7 @@ class MarkdownDocumentImportServiceTest {
     }
 
     @Test void checksMembershipBeforeReadingFile() {
-        doThrow(new ForbiddenOperationException("无权限")).when(access).requireMember(3L, 9L);
+        doThrow(new ForbiddenOperationException("无权限")).when(access).requireActiveMember(3L, 9L);
         var file = mock(MultipartFile.class);
         assertThatThrownBy(() -> imports.inspect(3L, file, 9L)).isInstanceOf(ForbiddenOperationException.class);
         verifyNoInteractions(file, documents);

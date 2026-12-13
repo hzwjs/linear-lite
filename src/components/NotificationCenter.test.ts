@@ -1,15 +1,18 @@
 import { createApp, nextTick } from 'vue'
+import { createPinia } from 'pinia'
+import { useProjectStore } from '../store/projectStore'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '../i18n'
 import NotificationCenter from './NotificationCenter.vue'
 import MobileNotificationsView from '../mobile/views/MobileNotificationsView.vue'
 
 const notificationData = vi.hoisted(() => ({ items: [] as Array<{
-  id: number; type: string; taskKey: string; commentId: number | null; summary: string | null; readAt: string | null; createdAt: string
+  id: number; projectId: number; type: string; taskKey: string; commentId: number | null; summary: string | null; readAt: string | null; createdAt: string
 }> }))
 
+const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ push: vi.fn() })
+  useRouter: () => ({ push })
 }))
 
 vi.mock('../store/notificationStore', () => ({
@@ -33,14 +36,14 @@ describe('NotificationCenter', () => {
 
   it('shows assignment and mention notifications with their own labels on desktop and mobile', async () => {
     notificationData.items.push(
-      { id: 1, type: 'assignment', taskKey: 'ENG-1', commentId: null, summary: 'Review <draft>', readAt: null, createdAt: '2026-10-30T10:00:00Z' },
-      { id: 2, type: 'mention', taskKey: 'ENG-2', commentId: 4, summary: 'Please review', readAt: null, createdAt: '2026-10-30T10:00:00Z' }
+      { id: 1, projectId: 5, type: 'assignment', taskKey: 'ENG-1', commentId: null, summary: 'Review <draft>', readAt: null, createdAt: '2026-10-30T10:00:00Z' },
+      { id: 2, projectId: 5, type: 'mention', taskKey: 'ENG-2', commentId: 4, summary: 'Please review', readAt: null, createdAt: '2026-10-30T10:00:00Z' }
     )
     const desktop = document.createElement('div')
     const mobile = document.createElement('div')
     document.body.append(desktop, mobile)
-    const desktopApp = createApp(NotificationCenter).use(i18n)
-    const mobileApp = createApp(MobileNotificationsView).use(i18n)
+    const desktopApp = createApp(NotificationCenter).use(createPinia()).use(i18n)
+    const mobileApp = createApp(MobileNotificationsView).use(createPinia()).use(i18n)
     desktopApp.mount(desktop)
     mobileApp.mount(mobile)
     ;(desktop.querySelector('.notification-bell') as HTMLButtonElement).click()
@@ -56,12 +59,27 @@ describe('NotificationCenter', () => {
     mobileApp.unmount()
   })
 
+  it('opens a private notification in its real space and keeps its internal prefix out of the label', async () => {
+    const pinia = createPinia()
+    useProjectStore(pinia).projects = [{ id: 11, kind: 'PERSONAL', creatorId: 7, name: 'Private', identifier: 'PER0000000000007', createdAt: '', pinned: false, archivedAt: null }]
+    notificationData.items.push({ id: 10, projectId: 11, type: 'mention', taskKey: 'PER0000000000007-3', commentId: 5, summary: 'Hello', readAt: null, createdAt: '2026-12-13T12:00:00Z' })
+    const host = document.createElement('div')
+    const app = createApp(NotificationCenter).use(pinia).use(i18n)
+    app.mount(host)
+    host.querySelector<HTMLButtonElement>('.notification-bell')!.click()
+    await nextTick()
+    expect(host.textContent).toContain('Mentioned you on #3')
+    host.querySelector<HTMLElement>('.notification-item-type')!.click()
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith('/personal/tasks/PER0000000000007-3'))
+    app.unmount()
+  })
+
   it('removes document click listener when unmounted while open', async () => {
     const removeSpy = vi.spyOn(document, 'removeEventListener')
     const host = document.createElement('div')
     document.body.appendChild(host)
     const app = createApp(NotificationCenter)
-    app.use(i18n)
+    app.use(createPinia()).use(i18n)
     app.mount(host)
     await nextTick()
 

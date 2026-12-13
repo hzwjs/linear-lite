@@ -6,7 +6,7 @@ FIRST VIEWPORT: 健康结论占主位，四个可下钻指标在同一水平证�
 FORM: Operating review ledger；结构候选 5；surface seed 5e74e645。
 -->
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { AlertTriangle, CheckCircle2, TrendingUp } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import AnalyticsFilters from '../components/analytics/AnalyticsFilters.vue'
@@ -14,6 +14,7 @@ import AssigneeBreakdownChart from '../components/analytics/AssigneeBreakdownCha
 import StatusBreakdownChart from '../components/analytics/StatusBreakdownChart.vue'
 import TaskSnapshotList from '../components/analytics/TaskSnapshotList.vue'
 import TrendChart from '../components/analytics/TrendChart.vue'
+import CustomSelect from '../components/ui/CustomSelect.vue'
 import { useAnalyticsStore } from '../store/analyticsStore'
 import { useProjectStore } from '../store/projectStore'
 import type { Granularity, TaskListScope } from '../types/analytics'
@@ -62,8 +63,15 @@ const activeMetric = ref<TaskListScope>('completed')
 const fromISO = computed(() => `${fromDate.value}T00:00:00`)
 const toISO = computed(() => `${toDate.value}T23:59:59`)
 const activeProject = computed(() =>
-  projectStore.projects.find((project) => project.id === projectStore.activeProjectId)
+  projectStore.standardProjects.find((project) => project.id === projectStore.activeProjectId)
 )
+const projectOptions = computed(() =>
+  projectStore.standardProjects.map((project) => ({ value: project.id, label: project.name }))
+)
+
+function selectProject(projectId: string | number | null) {
+  if (typeof projectId === 'number') projectStore.setActiveProject(projectId)
+}
 
 /** 趋势桶是所有区间指标的唯一前端来源，保证卡片、结论和图表口径一致。 */
 const periodTotals = computed(() => {
@@ -138,13 +146,14 @@ const metricItems = computed(() => [
 ])
 
 function fetchTasks(page = 1) {
-  const projectId = projectStore.activeProjectId
+  const projectId = activeProject.value?.id
   if (projectId == null) return
   analyticsStore.fetchTasks(projectId, fromISO.value, toISO.value, page, activeMetric.value)
 }
 
 function fetchAll() {
-  const projectId = projectStore.activeProjectId
+  analyticsStore.$reset()
+  const projectId = activeProject.value?.id
   if (projectId == null) return
   analyticsStore.fetchSummary(projectId, fromISO.value, toISO.value)
   fetchTasks(1)
@@ -202,8 +211,11 @@ function shiftPeriod(direction: -1 | 1) {
   fetchAll()
 }
 
-onMounted(fetchAll)
-watch(() => projectStore.activeProjectId, fetchAll)
+watch(() => activeProject.value?.id, () => {
+  activeMetric.value = 'completed'
+  fetchAll()
+}, { immediate: true })
+onBeforeUnmount(() => analyticsStore.$reset())
 </script>
 
 <template>
@@ -212,10 +224,19 @@ watch(() => projectStore.activeProjectId, fetchAll)
       <div class="analytics-heading">
         <div class="analytics-title-row">
           <h1 class="analytics-title">{{ t('analytics.title') }}</h1>
-          <span v-if="activeProject" class="project-context">{{ activeProject.name }}</span>
+          <CustomSelect
+            v-if="projectOptions.length"
+            class="project-picker"
+            :model-value="activeProject?.id ?? null"
+            :options="projectOptions"
+            :placeholder="t('analytics.selectProject')"
+            :aria-label="t('analytics.selectProject')"
+            @update:model-value="selectProject"
+          />
         </div>
       </div>
       <AnalyticsFilters
+        v-if="activeProject"
         :granularity="analyticsStore.granularity"
         :from="fromDate"
         :to="toDate"
@@ -227,7 +248,13 @@ watch(() => projectStore.activeProjectId, fetchAll)
       />
     </header>
 
-    <div v-if="analyticsStore.summaryLoading && !analyticsStore.summary" class="analytics-loading" role="status">
+    <p v-if="!projectOptions.length && projectStore.loadFailed" class="analytics-error" role="alert">
+      {{ t('projectDirectory.loadFailed') }}
+    </p>
+    <p v-else-if="!projectOptions.length" class="analytics-project-state" role="status">
+      {{ t(projectStore.loaded ? 'emptyState.noProjects' : 'common.loading') }}
+    </p>
+    <div v-else-if="analyticsStore.summaryLoading && !analyticsStore.summary" class="analytics-loading" role="status">
       <span class="loading-line loading-line--wide" />
       <span class="loading-line" />
       <span class="sr-only">{{ t('analytics.loading') }}</span>
@@ -359,26 +386,26 @@ watch(() => projectStore.activeProjectId, fetchAll)
 .analytics-heading { min-width: 0; }
 .analytics-title-row { display: flex; align-items: center; gap: 10px; }
 .analytics-title { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.025em; }
-.project-context {
-  max-width: 240px;
+.project-picker { min-width: 0; }
+.project-picker :deep(.custom-select-trigger) { max-width: 100%; }
+.project-picker :deep(.trigger-label) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-left: 10px;
-  border-left: 1px solid var(--color-border);
-  color: var(--color-text-muted);
-  font-size: 12px;
 }
 
 .health-ledger,
 .analysis-section,
 .risk-section,
 .action-section,
+.analytics-project-state,
 .analytics-loading,
 .analytics-error {
   max-width: 1240px;
   margin-inline: auto;
 }
+
+.analytics-project-state { color: var(--color-text-muted); }
 
 .health-ledger {
   display: grid;

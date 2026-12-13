@@ -1,5 +1,7 @@
 package com.linearlite.server.service;
 
+import com.linearlite.server.dto.TaskAssignee;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.linearlite.server.dto.TaskActivityResponse;
@@ -167,12 +169,13 @@ class TaskActivityServiceTest {
 
     @Test
     void recordAssigneeChangeStoresResolvedNames() {
-        taskActivityService.recordAssigneeChange(9L, 2L, "user:4", "external:8", "alice", "bob");
+        taskActivityService.recordAssigneeChange(9L, 2L, List.of(new TaskAssignee("user:4", "alice")),
+                List.of(new TaskAssignee("external:8", "bob"), new TaskAssignee("user:9", "charlie")));
 
         ArgumentCaptor<TaskActivity> captor = ArgumentCaptor.forClass(TaskActivity.class);
         verify(taskActivityMapper).insert(captor.capture());
-        assertEquals("assigneeKey", captor.getValue().getFieldName());
+        assertEquals("assignees", captor.getValue().getFieldName());
         assertEquals("alice", captor.getValue().getOldValue());
-        assertEquals("bob", captor.getValue().getNewValue());
+        assertEquals("bob、charlie", captor.getValue().getNewValue());
     }
 }

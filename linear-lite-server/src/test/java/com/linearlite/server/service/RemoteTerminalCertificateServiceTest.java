@@ -242,6 +242,21 @@ class RemoteTerminalCertificateServiceTest {
     }
 
     @Test
+    void personalOrArchivedProjectCannotUseTerminalEvenWithMembershipAndGrants() {
+        Project personal = new Project();
+        personal.setId(1L);
+        personal.setIdentifier("PER0000000000007");
+        personal.setKind(Project.Kind.PERSONAL);
+        when(projectMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(personal);
+        assertThrows(ForbiddenOperationException.class, () -> service.catalog(personal.getIdentifier(), USER));
+        personal.setKind(Project.Kind.STANDARD);
+        personal.setIdentifier("ENG");
+        personal.setArchivedAt(java.time.LocalDateTime.now());
+        assertThrows(ConflictOperationException.class, () -> service.catalog("ENG", USER));
+        verify(grantMapper, never()).selectList(any(LambdaQueryWrapper.class));
+    }
+
+    @Test
     void catalogIsEmptyWhenTheMemberHasNoGrants() {
         when(grantMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
         assertTrue(service.catalog("ENG", USER).targets().isEmpty());

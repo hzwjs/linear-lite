@@ -26,11 +26,21 @@ async function flush() {
   await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-async function mountBoard() {
+async function mountBoard(path = '/') {
   const pinia = createPinia()
   setActivePinia(pinia)
   const projectStore = useProjectStore()
-  projectStore.setActiveProject(7)
+  const newPersonalTask = vi.fn()
+  if (path.startsWith('/tasks')) {
+    const base = { pinned: false, creatorId: 1, createdAt: '2026-01-01', archivedAt: null }
+    projectStore.projects = [
+      { ...base, id: 1, name: 'Personal', identifier: 'PER', kind: 'PERSONAL' },
+      { ...base, id: 7, name: '研发', identifier: 'ENG', kind: 'STANDARD' },
+      { ...base, id: 8, name: '存档', identifier: 'OLD', kind: 'STANDARD', archivedAt: '2026-01-02' }
+    ]
+  } else {
+    projectStore.setActiveProject(7)
+  }
   const taskStore = useTaskStore()
   taskStore.fetchTasks = vi.fn().mockResolvedValue(undefined)
   const viewStore = useViewModeStore()
@@ -39,18 +49,22 @@ async function mountBoard() {
 
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/', component: { template: '<div />' } }]
+    routes: [
+      { path: '/', component: { template: '<div />' } },
+      { path: '/tasks', name: 'global-tasks', component: { template: '<div />' } }
+    ]
   })
-  await router.push('/')
+  await router.push(path)
   await router.isReady()
   const host = document.createElement('div')
   document.body.appendChild(host)
   const app = createApp(BoardView)
   app.use(pinia).use(i18n).use(router)
+  app.provide('newPersonalTask', newPersonalTask)
   app.mount(host)
   cleanup = () => { app.unmount(); host.remove() }
   await flush()
-  return { host, taskStore, viewStore }
+  return { host, taskStore, viewStore, projectStore, router, newPersonalTask }
 }
 
 function openDisplay(host: HTMLElement) {
@@ -68,6 +82,41 @@ describe('BoardView display controls', () => {
     cleanup = undefined
     document.body.innerHTML = ''
     vi.clearAllMocks()
+  })
+
+  it('opens in mine, keeps the project filter in the URL and creates in personal space', async () => {
+    const { host, taskStore, viewStore, projectStore, router, newPersonalTask } = await mountBoard('/tasks')
+    const tabs = Array.from(host.querySelectorAll<HTMLButtonElement>('.scope-tab'))
+    expect(tabs.map(tab => tab.textContent?.trim())).toEqual(['我的任务', '全部任务'])
+    expect(tabs[0]?.getAttribute('aria-pressed')).toBe('true')
+    expect(taskStore.globalScope).toBe('mine')
+    expect(viewStore.viewConfig.scope).toBe('all')
+    host.querySelector<HTMLButtonElement>('.command-btn-filter')!.click()
+    await flush()
+    const project = [...host.querySelectorAll<HTMLButtonElement>('.filter-menu-item')]
+      .find(item => item.textContent?.trim() === '项目')!
+    project.focus()
+    project.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    await flush()
+    const panel = document.querySelector('[data-filter-submenu]')!
+    expect(panel.textContent).not.toContain('存档')
+    const option = [...panel.querySelectorAll('button')].find(item => item.textContent?.trim() === '研发')!
+    option.click()
+    await flush()
+    expect(taskStore.globalProjectIds).toEqual([7])
+    expect(router.currentRoute.value.query).toEqual({ projectIds: '7' })
+    tabs[1]!.click()
+    await flush()
+    expect(taskStore.globalScope).toBe('all')
+    expect(router.currentRoute.value.query).toEqual({ scope: 'all', projectIds: '7' })
+    expect(host.querySelector('.filter-condition-value')?.textContent).toBe('研发')
+    host.querySelector<HTMLButtonElement>('.btn-create')!.click()
+    expect(newPersonalTask).toHaveBeenCalledTimes(1)
+    expect(projectStore.activeProjectId).toBeNull()
+    host.querySelector<HTMLButtonElement>('.filter-condition-remove')!.click()
+    await flush()
+    expect(router.currentRoute.value.query).toEqual({ scope: 'all' })
+    expect(taskStore.globalProjectIds).toEqual([])
   })
 
   it('keeps status grouping available and applies it to the list preference', async () => {
@@ -147,7 +196,7 @@ describe('BoardView display controls', () => {
     const { host, taskStore, viewStore } = await mountBoard()
     taskStore.tasks = ['todo', 'in_progress', 'in_review'].map((status, index) => ({
       id: `ENG-${index}`, title: 'Release', projectId: 7, status: status as 'todo' | 'in_progress' | 'in_review',
-      priority: 'high', assigneeKey: 'external:1', assigneeName: 'Sam', labels: [{ id: 1, name: 'Product' }],
+      priority: 'high', assignees: [{ key: 'external:1', name: 'Sam' }], labels: [{ id: 1, name: 'Product' }],
       createdAt: index, updatedAt: index
     }))
     taskStore.searchQuery = 'Release'

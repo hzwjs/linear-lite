@@ -51,7 +51,8 @@ public final class DocumentCollaborationTransitionCoordinator {
                                 operation, prepared.transitionId(), deadlineEpochMs.get()));
                 if (closed == null || !document.epoch().equals(closed.epoch())
                         || !prepared.transitionId().equals(closed.transitionId())
-                        || closed.commitSeq() == null || closed.version() == null) {
+                        || closed.commitSeq() == null || closed.version() == null
+                        || closed.commitSeq() < document.commitSeq() || closed.version() < document.version()) {
                     throw new ConflictOperationException("协作房间 drain 状态与文档状态不一致: "
                             + document.documentId());
                 }

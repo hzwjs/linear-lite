@@ -1,6 +1,10 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
-import type { DocumentContentFormat } from '../types/document'
+import { onScopeDispose, ref, watch } from 'vue'
+import type { Doc } from 'yjs'
+import type { DocumentEditingState } from '../utils/documentTabEditing'
+import { useAuthStore } from './authStore'
+import { useProjectStore } from './projectStore'
+import type { DocumentContentFormat, ProjectDocumentTreeNode } from '../types/document'
 
 export interface DocumentTabItem {
   id: number
@@ -10,235 +14,204 @@ export interface DocumentTabItem {
   pinned?: boolean
 }
 
-const STORAGE_KEY_PREFIX = 'linear-lite:doc-tabs:'
-
-function getStorageKey(projectId: number): string {
-  return `${STORAGE_KEY_PREFIX}${projectId}`
+interface SuspendedEditor {
+  projectId: number
+  epoch: string
+  doc: Doc
+  editing?: DocumentEditingState
 }
 
-function loadTabsFromStorage(projectId: number): DocumentTabItem[] {
+// 旧键按项目存储，无法确认所属账户，不读取也不迁移。
+function storageKey(userId: number) {
+  return `linear-lite:account-document-tabs:${userId}`
+}
+
+function readTabs(userId: number): DocumentTabItem[] {
   try {
-    const raw = localStorage.getItem(getStorageKey(projectId))
+    const raw = localStorage.getItem(storageKey(userId))
     if (!raw) return []
-    const parsed = JSON.parse(raw)
+    const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed
-      .filter((item): item is DocumentTabItem =>
-        typeof item === 'object' &&
-        item != null &&
-        Number.isInteger(item.id) &&
-        Number.isInteger(item.projectId) &&
-        item.projectId === projectId &&
-        typeof item.title === 'string' &&
-        (item.contentFormat === 'BLOCKNOTE' || item.contentFormat === 'HTML')
-      )
-      .map((item) => ({
-        ...item,
-        pinned: Boolean(item.pinned)
-      }))
+    const valid = new Map<number, DocumentTabItem>()
+    for (const tab of parsed) {
+      if (!Number.isSafeInteger(tab?.id) || tab.id <= 0 || !Number.isSafeInteger(tab.projectId) || tab.projectId <= 0 ||
+          typeof tab.title !== 'string' || !['BLOCKNOTE', 'HTML'].includes(tab.contentFormat)) continue
+      valid.set(tab.id, {
+        id: tab.id, projectId: tab.projectId, title: tab.title, contentFormat: tab.contentFormat, pinned: Boolean(tab.pinned)
+      })
+    }
+    return [...valid.values()]
   } catch {
     return []
   }
 }
 
-function saveTabsToStorage(projectId: number, tabs: DocumentTabItem[]) {
-  try {
-    localStorage.setItem(getStorageKey(projectId), JSON.stringify(tabs))
-  } catch {
-    // 忽略配额超限或私密模式错误
-  }
-}
-
 export const useDocumentTabsStore = defineStore('documentTabsStore', () => {
-  const tabsByProject = ref<Record<number, DocumentTabItem[]>>({})
+  const auth = useAuthStore()
+  const projects = useProjectStore()
+  const tabs = ref<DocumentTabItem[]>([])
+  let loadedFor: number | null = null
+  // 只持有已断开连接的页签。Yjs 的撤销记录依赖原 Doc 中保留的删除项，不能序列化到标签偏好。
+  const suspended = new Map<number, SuspendedEditor>()
 
-  function getTabs(projectId: number): DocumentTabItem[] {
-    const existing = tabsByProject.value[projectId]
-    if (!existing) {
-      const loaded = loadTabsFromStorage(projectId)
-      tabsByProject.value[projectId] = loaded
-      return loaded
-    }
-    return existing
+  function forgetEditor(id: number) {
+    suspended.get(id)?.doc.destroy()
+    suspended.delete(id)
   }
+
+  function clearEditors() {
+    suspended.forEach((_, id) => forgetEditor(id))
+  }
+  onScopeDispose(clearEditors)
+
+  function ownsTab(id: number, projectId: number) {
+    return loadedFor != null && loadedFor === auth.currentUser?.id &&
+      tabs.value.some(tab => tab.id === id && tab.projectId === projectId && tab.contentFormat === 'BLOCKNOTE')
+  }
+
+  function suspendEditor(id: number, editor: SuspendedEditor) {
+    if (!ownsTab(id, editor.projectId)) return false
+    forgetEditor(id)
+    suspended.set(id, editor)
+    return true
+  }
+
+  function takeEditor(id: number, projectId: number, epoch: string) {
+    const editor = suspended.get(id)
+    if (!editor) return
+    if (!ownsTab(id, projectId) || editor.projectId !== projectId || editor.epoch !== epoch) {
+      forgetEditor(id)
+      return
+    }
+    suspended.delete(id)
+    return editor
+  }
+
+  function persist() {
+    suspended.forEach(({ projectId }, id) => {
+      if (!ownsTab(id, projectId)) forgetEditor(id)
+    })
+    if (loadedFor == null || loadedFor !== auth.currentUser?.id) return
+    try {
+      localStorage.setItem(storageKey(loadedFor), JSON.stringify(tabs.value))
+    } catch {
+      // 本地存储不可用时仍允许当前会话管理标签。
+    }
+  }
+
+  watch(() => auth.currentUser?.id, () => {
+    clearEditors()
+    loadedFor = null
+    tabs.value = []
+  }, { flush: 'sync' })
+
+  // 切换账号后必须等待新账号的项目列表，不能用旧账号的权限删改新账号的页签。
+  watch([() => projects.loaded && !projects.loadFailed, () => projects.activeProjects.map(project => project.id)],
+    ([ready, ids]) => {
+      const userId = auth.currentUser?.id
+      if (userId == null || !ready) return
+      const allowed = new Set(ids)
+      const queue = loadedFor === userId ? tabs.value : readTabs(userId)
+      loadedFor = userId
+      tabs.value = queue.filter(tab => allowed.has(tab.projectId))
+      if (queue.length !== tabs.value.length) persist()
+    }, { immediate: true, flush: 'sync' })
 
   function openTab(tab: DocumentTabItem) {
-    const projectTabs = getTabs(tab.projectId)
-    const existingIndex = projectTabs.findIndex((t) => t.id === tab.id)
-    if (existingIndex !== -1) {
-      const current = projectTabs[existingIndex]
-      if (current) {
-        projectTabs[existingIndex] = {
-          ...current,
-          title: tab.title || current.title,
-          contentFormat: tab.contentFormat || current.contentFormat,
-          pinned: tab.pinned !== undefined ? tab.pinned : current.pinned
-        }
-      }
-    } else {
-      if (tab.pinned) {
-        let lastPinnedIndex = -1
-        for (let i = projectTabs.length - 1; i >= 0; i--) {
-          if (projectTabs[i]?.pinned) {
-            lastPinnedIndex = i
-            break
-          }
-        }
-        projectTabs.splice(lastPinnedIndex + 1, 0, { ...tab, pinned: true })
-      } else {
-        projectTabs.push({ ...tab, pinned: Boolean(tab.pinned) })
-      }
-    }
-    saveTabsToStorage(tab.projectId, projectTabs)
+    if (loadedFor == null || !projects.activeProjects.some(project => project.id === tab.projectId)) return
+    const index = tabs.value.findIndex(item => item.id === tab.id)
+    // 只保存页签字段，禁止把文档正文、附件或会话写入本地偏好。
+    const { id, projectId, title, contentFormat } = tab
+    const pinned = tab.pinned ?? tabs.value[index]?.pinned ?? false
+    const item = { id, projectId, title, contentFormat, pinned }
+    if (index >= 0) tabs.value.splice(index, 1, item)
+    else if (pinned) tabs.value.splice(tabs.value.filter(t => t.pinned).length, 0, item)
+    else tabs.value.push(item)
+    persist()
   }
 
-  function togglePinTab(projectId: number, documentId: number): boolean {
-    const projectTabs = getTabs(projectId)
-    const index = projectTabs.findIndex((t) => t.id === documentId)
-    if (index === -1) return false
-    const target = projectTabs[index]!
-    const nextPinned = !target.pinned
-    target.pinned = nextPinned
-
-    const pinnedList = projectTabs.filter((t) => t.pinned)
-    const unpinnedList = projectTabs.filter((t) => !t.pinned)
-    tabsByProject.value[projectId] = [...pinnedList, ...unpinnedList]
-    saveTabsToStorage(projectId, tabsByProject.value[projectId])
-    return nextPinned
+  function togglePinTab(documentId: number): boolean {
+    const target = tabs.value.find(tab => tab.id === documentId)
+    if (!target) return false
+    target.pinned = !target.pinned
+    tabs.value = [...tabs.value.filter(tab => tab.pinned), ...tabs.value.filter(tab => !tab.pinned)]
+    persist()
+    return target.pinned
   }
 
-  function moveTab(
-    projectId: number,
-    sourceId: number,
-    targetId: number,
-    place: 'before' | 'after' = 'before'
-  ) {
+  function moveTab(sourceId: number, targetId: number, place: 'before' | 'after' = 'before') {
     if (sourceId === targetId) return
-    const projectTabs = getTabs(projectId)
-    const fromIndex = projectTabs.findIndex((t) => t.id === sourceId)
-    const toIndex = projectTabs.findIndex((t) => t.id === targetId)
-    if (fromIndex === -1 || toIndex === -1) return
-
-    const sourceTab = projectTabs[fromIndex]!
-    const targetTab = projectTabs[toIndex]!
-
-    // 拖动时保持固定区域与普通区域的一致性
-    if (sourceTab.pinned !== targetTab.pinned) {
-      sourceTab.pinned = targetTab.pinned
-    }
-
-    projectTabs.splice(fromIndex, 1)
-    const newTargetIndex = projectTabs.findIndex((t) => t.id === targetId)
-    const insertIndex = place === 'before' ? newTargetIndex : newTargetIndex + 1
-    projectTabs.splice(insertIndex, 0, sourceTab)
-
-    saveTabsToStorage(projectId, projectTabs)
+    const index = tabs.value.findIndex(tab => tab.id === sourceId)
+    const target = tabs.value.find(tab => tab.id === targetId)
+    if (index < 0 || !target) return
+    const source = tabs.value.splice(index, 1)[0]!
+    source.pinned = target.pinned
+    const position = tabs.value.indexOf(target)
+    tabs.value.splice(position + (place === 'after' ? 1 : 0), 0, source)
+    persist()
   }
 
-  function closeTab(projectId: number, documentId: number): number | null {
-    const projectTabs = getTabs(projectId)
-    const index = projectTabs.findIndex((t) => t.id === documentId)
-    if (index === -1) return null
-
-    projectTabs.splice(index, 1)
-    saveTabsToStorage(projectId, projectTabs)
-
-    if (projectTabs.length === 0) return null
-    const nextIndex = Math.min(index, projectTabs.length - 1)
-    return projectTabs[nextIndex]?.id ?? null
+  function closeTab(documentId: number): number | null {
+    const index = tabs.value.findIndex(tab => tab.id === documentId)
+    if (index < 0) return null
+    tabs.value.splice(index, 1)
+    persist()
+    return tabs.value[Math.min(index, tabs.value.length - 1)]?.id ?? null
   }
 
-  function closeOtherTabs(projectId: number, documentId: number) {
-    const projectTabs = getTabs(projectId)
-    const current = projectTabs.find((t) => t.id === documentId)
-    if (!current) return
-    // 保留当前右击/聚焦的页签以及所有已固定的页签
-    tabsByProject.value[projectId] = projectTabs.filter((t) => t.id === documentId || t.pinned)
-    saveTabsToStorage(projectId, tabsByProject.value[projectId])
+  function closeOtherTabs(documentId: number) {
+    if (!tabs.value.some(tab => tab.id === documentId)) return
+    tabs.value = tabs.value.filter(tab => tab.id === documentId || tab.pinned)
+    persist()
   }
 
-  function closeTabsToRight(projectId: number, documentId: number): number | null {
-    const projectTabs = getTabs(projectId)
-    const index = projectTabs.findIndex((t) => t.id === documentId)
-    if (index === -1) return null
-
-    // 仅关闭目标右侧的未固定页签；保留所有固定页签和目标左侧页签
-    const retained: DocumentTabItem[] = []
-    for (let i = 0; i < projectTabs.length; i++) {
-      const tab = projectTabs[i]!
-      if (i <= index || tab.pinned) {
-        retained.push(tab)
-      }
-    }
-
-    tabsByProject.value[projectId] = retained
-    saveTabsToStorage(projectId, retained)
-    return documentId
+  function closeTabsToRight(documentId: number) {
+    const index = tabs.value.findIndex(tab => tab.id === documentId)
+    if (index < 0) return
+    tabs.value = tabs.value.filter((tab, position) => position <= index || tab.pinned)
+    persist()
   }
 
-  function closeAllTabs(projectId: number): number | null {
-    const projectTabs = getTabs(projectId)
-    // 关闭所有未固定页签，保留已固定页签
-    const retained = projectTabs.filter((t) => t.pinned)
-    tabsByProject.value[projectId] = retained
-    saveTabsToStorage(projectId, retained)
-    return retained[0]?.id ?? null
+  function closeAllTabs(): number | null {
+    tabs.value = tabs.value.filter(tab => tab.pinned)
+    persist()
+    return tabs.value[0]?.id ?? null
   }
 
-  function updateTabTitle(projectId: number, documentId: number, title: string) {
-    const projectTabs = getTabs(projectId)
-    const target = projectTabs.find((t) => t.id === documentId)
+  function updateTabTitle(documentId: number, title: string) {
+    const target = tabs.value.find(tab => tab.id === documentId)
     if (target && target.title !== title) {
       target.title = title
-      saveTabsToStorage(projectId, projectTabs)
+      persist()
     }
   }
 
-  function syncTabsWithTree(
-    projectId: number,
-    treeNodes: Array<{ id: number; title: string; contentFormat: DocumentContentFormat }>
-  ) {
-    const projectTabs = getTabs(projectId)
-    const nodeMap = new Map(treeNodes.map((n) => [n.id, n]))
+  function syncTabsWithTree(projectId: number, nodes: Pick<ProjectDocumentTreeNode, 'id' | 'title' | 'contentFormat'>[]) {
+    const byId = new Map(nodes.map(node => [node.id, node]))
     let changed = false
-
-    for (const tab of projectTabs) {
-      const node = nodeMap.get(tab.id)
-      if (node) {
-        if (tab.title !== node.title || tab.contentFormat !== node.contentFormat) {
-          tab.title = node.title
-          tab.contentFormat = node.contentFormat
-          changed = true
-        }
+    for (const tab of tabs.value) {
+      if (tab.projectId !== projectId) continue
+      const node = byId.get(tab.id)
+      if (node && (tab.title !== node.title || tab.contentFormat !== node.contentFormat)) {
+        tab.title = node.title
+        tab.contentFormat = node.contentFormat
+        changed = true
       }
     }
-
-    if (changed) {
-      saveTabsToStorage(projectId, projectTabs)
-    }
+    if (changed) persist()
   }
 
-  function removeTab(projectId: number, documentId: number) {
-    const projectTabs = getTabs(projectId)
-    const index = projectTabs.findIndex((t) => t.id === documentId)
-    if (index !== -1) {
-      projectTabs.splice(index, 1)
-      saveTabsToStorage(projectId, projectTabs)
+  function relocate(documentIds: number[], projectId: number) {
+    const moved = new Set(documentIds)
+    for (const tab of tabs.value) {
+      if (moved.has(tab.id)) tab.projectId = projectId
     }
+    persist()
   }
 
   return {
-    tabsByProject,
-    getTabs,
-    openTab,
-    togglePinTab,
-    moveTab,
-    closeTab,
-    closeOtherTabs,
-    closeTabsToRight,
-    closeAllTabs,
-    updateTabTitle,
-    syncTabsWithTree,
-    removeTab
+    suspendEditor, takeEditor, forgetEditor,
+    tabs, openTab, togglePinTab, moveTab, closeTab, closeOtherTabs, closeTabsToRight,
+    closeAllTabs, updateTabTitle, syncTabsWithTree, relocate
   }
 })

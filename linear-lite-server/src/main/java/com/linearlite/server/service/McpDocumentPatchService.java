@@ -49,12 +49,7 @@ public class McpDocumentPatchService {
     public JsonNode patch(
             Long documentId, Long expectedVersion, String operationId, String requestSha256,
             String title, Long callerId, BiFunction<String, Long, String> contentFactory) {
-        accessible(documentId, callerId);
-        ProjectDocument current = documentMapper.selectById(documentId);
-        if (current == null || current.getArchivedAt() != null) {
-            throw new ResourceNotFoundException("项目文档不存在: " + documentId);
-        }
-        accessGuard.requireMember(current.getProjectId(), callerId);
+        ProjectDocument current = accessible(documentId, callerId);
 
         McpDocumentPatchOperation previous = operationMapper.selectForUpdate(documentId, callerId, operationId);
         if (previous != null) {
@@ -123,7 +118,7 @@ public class McpDocumentPatchService {
     private ProjectDocument accessible(Long documentId, Long callerId) {
         ProjectDocument document = documentMapper.selectById(documentId);
         if (document == null) throw new ResourceNotFoundException("项目文档不存在: " + documentId);
-        accessGuard.requireMember(document.getProjectId(), callerId);
+        accessGuard.requireActiveMember(document.getProjectId(), callerId);
         if (document.getArchivedAt() != null) throw new ResourceNotFoundException("项目文档不存在: " + documentId);
         return document;
     }

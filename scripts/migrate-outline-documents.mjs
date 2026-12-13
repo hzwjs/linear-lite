@@ -256,7 +256,7 @@ export function createHttpApi({
       return (await request('/projects')).data
     },
     async listDocumentTree(projectId) {
-      return (await request(`/projects/${projectId}/documents/tree`)).data
+      return (await request(`/documents?view=tree&projectIds=${projectId}`)).data.items
     },
     async getDocument(documentId) {
       return (await request(`/project-documents/${documentId}`)).data

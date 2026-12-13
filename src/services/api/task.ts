@@ -21,6 +21,22 @@ export interface TaskAncestorStateChange {
   updatedAt: number
 }
 
+export interface TaskListQuery {
+  scope: 'mine' | 'all'
+  projectIds?: number[]
+  topLevelOnly?: boolean
+  parentId?: number
+}
+
+export interface TaskMoveResult {
+  sourceProjectId: number
+  targetProjectId: number
+  descendantCount: number
+  attachmentCount: number
+  removedAssignees: string[]
+  tasks: Array<{ id: number; oldTaskKey: string; newTaskKey: string; projectId: number }>
+}
+
 export interface TaskMutationResult {
   task: Task
   autoCompletedAncestors: TaskAncestorStateChange[]
@@ -35,9 +51,12 @@ function toTask(t: ApiTask): Task {
     status: t.status as Task['status'],
     priority: t.priority as Task['priority'],
     projectId: t.projectId,
+    projectKind: t.projectKind,
+    projectName: t.projectName,
+    projectIdentifier: t.projectIdentifier,
+    parentTaskKey: t.parentTaskKey,
     creatorId: t.creatorId ?? undefined,
-    assigneeKey: t.assigneeKey ?? null,
-    assigneeName: t.assigneeName ?? undefined,
+    assignees: t.assignees,
     dueDate: t.dueDate ? parseDateInputValue(t.dueDate) : undefined,
     plannedStartDate: t.plannedStartDate ? parseDateInputValue(t.plannedStartDate) : undefined,
     progressPercent: t.progressPercent != null ? t.progressPercent : 0,
@@ -81,13 +100,22 @@ export const taskApi = {
       .then((res) => toTask(unwrap(res)))
   },
 
-  list(projectId: number, params?: { topLevelOnly?: boolean; parentId?: number }): Promise<Task[]> {
-    const query: Record<string, unknown> = { projectId }
-    if (params?.topLevelOnly != null) query.topLevelOnly = params.topLevelOnly
-    if (params?.parentId != null) query.parentId = params.parentId
+  list({ scope, projectIds, parentId, topLevelOnly }: TaskListQuery): Promise<Task[]> {
+    const query: Record<string, unknown> = { scope }
+    if (projectIds?.length) query.projectIds = projectIds.join(',')
+    if (topLevelOnly != null) query.topLevelOnly = topLevelOnly
+    if (parentId != null) query.parentId = parentId
     return api
       .get<ApiResponse<ApiTask[]>>('/tasks', { params: query })
       .then((res) => asArray(unwrap(res)).map(toTask))
+  },
+
+  previewMove(taskKey: string, targetProjectId: number): Promise<TaskMoveResult> {
+    return api.post<ApiResponse<TaskMoveResult>>(`/tasks/${taskKey}/move-project/preview`, { targetProjectId }).then(unwrap)
+  },
+
+  move(taskKey: string, targetProjectId: number): Promise<TaskMoveResult> {
+    return api.post<ApiResponse<TaskMoveResult>>(`/tasks/${taskKey}/move-project`, { targetProjectId }).then(unwrap)
   },
 
   create(body: CreateTaskRequest): Promise<TaskMutationResult> {

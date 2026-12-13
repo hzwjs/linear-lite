@@ -191,7 +191,7 @@ public class DocumentCollaborationService {
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public ArchiveTransitionPrepared prepareArchiveTransition(Long projectId, Long rootDocumentId,
                                                                List<Long> documentIds, String operation) {
-        if (!"archive".equals(operation) && !"unarchive".equals(operation) && !"delete".equals(operation)) {
+        if (operation == null || !Set.of("archive", "unarchive", "delete", "move_project", "archive_project").contains(operation)) {
             throw new IllegalArgumentException("文档 transition operation 无效");
         }
         List<Long> ids = documentIds.stream().distinct().sorted().toList();
@@ -199,11 +199,14 @@ public class DocumentCollaborationService {
             throw new IllegalArgumentException("文档 transition 子树不能为空且不能包含重复项");
         }
         documentMapper.lockProjectDocumentMutations(projectId);
-        List<Long> currentScope = "delete".equals(operation)
+        if (documentMapper.projectArchived(projectId)) {
+            throw new ConflictOperationException("已归档项目只允许查看");
+        }
+        List<Long> currentScope = "delete".equals(operation) || "archive_project".equals(operation)
                 ? documentMapper.selectProjectDocumentIds(projectId)
                 : documentMapper.selectSubtreeIds(projectId, rootDocumentId).stream().sorted().toList();
         if (!ids.equals(currentScope)) throw new ConflictOperationException(
-                "delete".equals(operation) ? "删除期间项目文档集合发生变化" : "归档期间文档子树发生变化");
+                "delete".equals(operation) ? "删除期间项目文档集合发生变化" : "切换期间文档子树发生变化");
         List<ProjectDocument> documents = new ArrayList<>(ids.size());
         List<ProjectDocumentCollabState> states = new ArrayList<>(ids.size());
         for (Long id : ids) {
@@ -212,7 +215,7 @@ public class DocumentCollaborationService {
                 throw new ResourceNotFoundException("项目文档不存在: " + id);
             }
             boolean isArchived = document.getArchivedAt() != null;
-            if (("archive".equals(operation) && isArchived) || ("unarchive".equals(operation) && !isArchived)) {
+            if ((("archive".equals(operation) || "move_project".equals(operation)) && isArchived) || ("unarchive".equals(operation) && !isArchived)) {
                 throw new ConflictOperationException("文档归档状态已变化: " + id);
             }
             documents.add(document);
@@ -235,7 +238,7 @@ public class DocumentCollaborationService {
             String nextEpoch = UUID.randomUUID().toString();
             if (stateMapper.beginTransitionIfClear(documentId, transitionId) != 1) {
                 throw new CollaborationTransitionFenceException(
-                        "TRANSITION_FENCE_ACTIVE", "文档已处于归档 transition: " + documentId);
+                        "TRANSITION_FENCE_ACTIVE", "文档已处于切换中: " + documentId);
             }
             ProjectDocumentCollabTransitionItem item = new ProjectDocumentCollabTransitionItem();
             item.setTransitionId(transitionId);
@@ -273,27 +276,13 @@ public class DocumentCollaborationService {
                 context.transition().getRootDocumentId()).stream().sorted().toList();
         if (!context.items().stream().map(ProjectDocumentCollabTransitionItem::getDocumentId)
                 .toList().equals(currentSubtree)) {
-            throw new ConflictOperationException("归档期间文档子树发生变化");
+            throw new ConflictOperationException("切换期间文档子树发生变化");
         }
-        Map<Long, DrainedTransitionDocument> drainedById = uniqueDrainedDocuments(transitionId, drained,
-                context.items().size());
-        for (int index = 0; index < context.items().size(); index++) {
-            ProjectDocumentCollabTransitionItem item = context.items().get(index);
-            ProjectDocument document = context.documents().get(index);
-            ProjectDocumentCollabState state = context.states().get(index);
-            DrainedTransitionDocument result = drainedById.get(item.getDocumentId());
-            if (result == null || !transitionId.equals(result.transitionId())
-                    || !item.getEpoch().equals(result.epoch())
-                    || !item.getEpoch().equals(state.getEpoch())
-                    || !transitionId.equals(state.getTransitionId())
-                    || !Objects.equals(result.commitSeq(), state.getCommitSeq())
-                    || !Objects.equals(result.version(), document.getVersion())
-                    || document.getVersion() < item.getVersion()
-                    || state.getCommitSeq() < item.getCommitSeq()) {
-                throw new ConflictOperationException("文档 drain 状态与数据库不一致: " + item.getDocumentId());
-            }
-        }
+        validateDrained(transitionId, drained, context);
         String operation = context.transition().getOperation();
+        if (!"archive".equals(operation) && !"unarchive".equals(operation)) {
+            throw new ConflictOperationException("文档归档操作类型不匹配");
+        }
         for (int index = 0; index < context.items().size(); index++) {
             ProjectDocumentCollabTransitionItem item = context.items().get(index);
             if (stateMapper.finalizeTransition(item.getDocumentId(), item.getEpoch(),
@@ -318,6 +307,77 @@ public class DocumentCollaborationService {
                     ProjectContentType.DOCUMENT, id)));
         }
         return transitionState(transitionId);
+    }
+
+    private void validateDrained(String transitionId, List<DrainedTransitionDocument> drained,
+                                 TransitionContext context) {
+        Map<Long, DrainedTransitionDocument> drainedById = uniqueDrainedDocuments(transitionId, drained,
+                context.items().size());
+        for (int index = 0; index < context.items().size(); index++) {
+            ProjectDocumentCollabTransitionItem item = context.items().get(index);
+            ProjectDocument document = context.documents().get(index);
+            ProjectDocumentCollabState state = context.states().get(index);
+            DrainedTransitionDocument result = drainedById.get(item.getDocumentId());
+            if (result == null || !transitionId.equals(result.transitionId())
+                    || !item.getEpoch().equals(result.epoch())
+                    || !item.getEpoch().equals(state.getEpoch())
+                    || !transitionId.equals(state.getTransitionId())
+                    || !Objects.equals(result.commitSeq(), state.getCommitSeq())
+                    || !Objects.equals(result.version(), document.getVersion())
+                    || document.getVersion() < item.getVersion()
+                    || state.getCommitSeq() < item.getCommitSeq()) {
+                throw new ConflictOperationException("文档 drain 状态与数据库不一致: " + item.getDocumentId());
+            }
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public TransitionState finalizeProjectArchiveTransition(String transitionId,
+            List<DrainedTransitionDocument> drained, Runnable archiveProject) {
+        return finalizeProjectChange(transitionId, drained, "archive_project", archiveProject);
+    }
+
+    /** 两端项目已按 ID 顺序锁定。归属写入和 epoch 轮转必须在同一事务内完成。 */
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public TransitionState finalizeMoveTransition(String transitionId,
+            List<DrainedTransitionDocument> drained, Runnable moveSubtree) {
+        return finalizeProjectChange(transitionId, drained, "move_project", moveSubtree);
+    }
+
+    private TransitionState finalizeProjectChange(String transitionId, List<DrainedTransitionDocument> drained,
+                                                   String operation, Runnable applyChange) {
+        TransitionContext context = lockTransitionContext(transitionId);
+        ProjectDocumentCollabTransition transition = context.transition();
+        requireActiveTransition(transitionId, transition);
+        if (!operation.equals(transition.getOperation())) {
+            throw new ConflictOperationException("项目切换操作类型不匹配");
+        }
+        boolean archive = "archive_project".equals(operation);
+        List<Long> scope = archive ? documentMapper.selectProjectDocumentIds(transition.getProjectId())
+                : documentMapper.selectSubtreeIds(transition.getProjectId(), transition.getRootDocumentId())
+                        .stream().sorted().toList();
+        if (!scope.equals(context.items().stream().map(ProjectDocumentCollabTransitionItem::getDocumentId).toList())) {
+            throw new ConflictOperationException("切换期间项目文档集合发生变化");
+        }
+        validateDrained(transitionId, drained, context);
+        applyChange.run();
+        List<TransitionDocumentState> released = new ArrayList<>(scope.size());
+        for (int i = 0; i < scope.size(); i++) {
+            ProjectDocumentCollabTransitionItem item = context.items().get(i);
+            Long seq = context.states().get(i).getCommitSeq();
+            Long version = context.documents().get(i).getVersion();
+            boolean advanced = !seq.equals(item.getCommitSeq()) || !version.equals(item.getVersion());
+            if (stateMapper.finalizeTransition(item.getDocumentId(), item.getEpoch(), seq, transitionId,
+                    item.getNextEpoch()) != 1 || (advanced && transitionItemMapper.updateDrained(transitionId,
+                    item.getDocumentId(), item.getEpoch(), item.getNextEpoch(), seq, version) != 1)) {
+                throw new ConflictOperationException("文档协同版本已变化: " + item.getDocumentId());
+            }
+            released.add(new TransitionDocumentState(item.getDocumentId(), item.getNextEpoch(), seq, version, archive));
+        }
+        if (transitionMapper.finishIfActive(transitionId, "FINALIZED") != 1) {
+            throw new CollaborationTransitionFenceException("TRANSITION_EXPIRED", "项目切换超时");
+        }
+        return new TransitionState(transitionId, "FINALIZED", List.copyOf(released));
     }
 
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
@@ -386,11 +446,11 @@ public class DocumentCollaborationService {
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public TransitionState transitionState(String transitionId) {
         ProjectDocumentCollabTransition observed = transitionMapper.selectById(transitionId);
-        if (observed != null && "delete".equals(observed.getOperation())
-                && "FINALIZED".equals(observed.getStatus())) {
+        if (observed != null && "FINALIZED".equals(observed.getStatus())
+                && Set.of("delete", "move_project", "archive_project").contains(observed.getOperation())) {
             List<TransitionDocumentState> documents = transitionItemMapper.selectByTransition(transitionId).stream()
                     .map(item -> new TransitionDocumentState(item.getDocumentId(), item.getNextEpoch(),
-                            item.getCommitSeq(), item.getVersion(), true)).toList();
+                            item.getCommitSeq(), item.getVersion(), !"move_project".equals(observed.getOperation()))).toList();
             return new TransitionState(transitionId, "FINALIZED", documents);
         }
         TransitionContext context = lockTransitionContext(transitionId);
@@ -451,6 +511,10 @@ public class DocumentCollaborationService {
         ProjectDocument observed = requireActiveDocument(documentId, request.editorId());
         documentMapper.lockProjectDocumentMutations(observed.getProjectId());
         ProjectDocument document = documentMapper.selectByIdForUpdate(documentId);
+        if (document == null || !observed.getProjectId().equals(document.getProjectId())) {
+            throw new ConflictOperationException("文档已移动，请重新打开");
+        }
+        accessGuard.requireWritable(document.getProjectId(), request.editorId());
         ProjectDocumentCollabState state = stateMapper.selectByDocumentIdForUpdate(documentId);
         requireCurrentEpochAndSequence(documentId, state, request.epoch(), request.expectedCommitSeq());
         requireCommitTransitionFence(state, request.transitionId());
@@ -493,6 +557,10 @@ public class DocumentCollaborationService {
         ProjectDocument observed = requireActiveDocument(documentId, request.editorId());
         documentMapper.lockProjectDocumentMutations(observed.getProjectId());
         ProjectDocument document = documentMapper.selectByIdForUpdate(documentId);
+        if (document == null || !observed.getProjectId().equals(document.getProjectId())) {
+            throw new ConflictOperationException("文档已移动，请重新打开");
+        }
+        accessGuard.requireWritable(document.getProjectId(), request.editorId());
         ProjectDocumentCollabState state = stateMapper.selectByDocumentIdForUpdate(documentId);
         requireCurrentEpochAndSequence(documentId, state, request.expectedEpoch(), request.expectedCommitSeq());
         requireNoTransitionFence(state);
@@ -548,7 +616,10 @@ public class DocumentCollaborationService {
         if (current == null || current.getArchivedAt() != null) {
             throw new ResourceNotFoundException("项目文档不存在: " + documentId);
         }
-        accessGuard.requireMember(current.getProjectId(), editorId);
+        if (!projectId.equals(current.getProjectId())) {
+            throw new ConflictOperationException("文档已移动，请重新打开");
+        }
+        accessGuard.requireWritable(projectId, editorId);
         if (!snapshot.epoch().equals(state.getEpoch()) || snapshot.version() == null
                 || !snapshot.version().equals(current.getVersion())
                 || !snapshot.contentFormat().equals(current.getContentFormat())) {
@@ -597,6 +668,7 @@ public class DocumentCollaborationService {
         if (!Objects.equals(candidate.getVersion(), snapshot.version())) return;
         transactionTemplate.executeWithoutResult(status -> {
             documentMapper.lockProjectDocumentMutations(candidate.getProjectId());
+            if (documentMapper.mutationBlocked(id, candidate.getProjectId())) return;
             ProjectDocument current = documentMapper.selectByIdForUpdate(id);
             ProjectDocumentCollabState state = stateMapper.selectByDocumentIdForUpdate(id);
             if (current == null || current.getArchivedAt() != null || state == null
@@ -725,7 +797,7 @@ public class DocumentCollaborationService {
 
     private void requireNoTransitionFence(ProjectDocumentCollabState state) {
         if (state.getTransitionId() != null) {
-            throw new CollaborationTransitionFenceException("TRANSITION_FENCE_ACTIVE", "文档正在归档或恢复");
+            throw new CollaborationTransitionFenceException("TRANSITION_FENCE_ACTIVE", "文档正在移动、归档或恢复");
         }
     }
 
@@ -738,7 +810,7 @@ public class DocumentCollaborationService {
             return;
         }
         if (transitionId == null || !activeId.equals(transitionId)) {
-            throw new CollaborationTransitionFenceException("TRANSITION_FENCE_ACTIVE", "文档正在归档或恢复");
+            throw new CollaborationTransitionFenceException("TRANSITION_FENCE_ACTIVE", "文档正在移动、归档或恢复");
         }
         if (!Boolean.TRUE.equals(transitionMapper.selectActiveAndUnexpired(activeId))) {
             throw new CollaborationTransitionFenceException("TRANSITION_EXPIRED", "文档 transition 已超时");
@@ -753,7 +825,7 @@ public class DocumentCollaborationService {
             return;
         }
         if (transitionId == null || !state.getTransitionId().equals(transitionId)) {
-            throw new CollaborationTransitionFenceException("TRANSITION_FENCE_ACTIVE", "文档正在归档或恢复");
+            throw new CollaborationTransitionFenceException("TRANSITION_FENCE_ACTIVE", "文档正在移动、归档或恢复");
         }
         if (!Boolean.TRUE.equals(transitionMapper.selectActiveAndUnexpired(transitionId))) {
             throw new CollaborationTransitionFenceException("TRANSITION_EXPIRED", "文档 transition 已超时");
@@ -821,7 +893,7 @@ public class DocumentCollaborationService {
 
     private ProjectDocument requireActiveDocument(Long documentId, Long userId) {
         ProjectDocument document = requireDocument(documentId);
-        accessGuard.requireMember(document.getProjectId(), userId);
+        accessGuard.requireActiveMember(document.getProjectId(), userId);
         if (document.getArchivedAt() != null) throw new ResourceNotFoundException("项目文档不存在: " + documentId);
         return document;
     }

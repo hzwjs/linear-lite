@@ -103,6 +103,17 @@ export function getGanttRows(
   flatRoots: boolean
 ): GanttRow[] {
   const source = applyTaskScope(tasks, config.scope)
+  if (config.groupBy === 'project') {
+    const groups = new Map<number | undefined, Task[]>()
+    for (const task of source) {
+      const group = groups.get(task.projectId)
+      if (group) group.push(task)
+      else groups.set(task.projectId, [task])
+    }
+    return [...groups.values()]
+      .sort((a, b) => (a[0]?.projectName ?? '').localeCompare(b[0]?.projectName ?? ''))
+      .flatMap(group => getGanttRows(group, { ...config, groupBy: 'none' }, flatRoots))
+  }
   return orderedTasksForGanttWithDepth(source, config, flatRoots)
     .map(({ task, depth }) => {
       const row = taskToGanttRow(task)

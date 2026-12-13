@@ -2,23 +2,21 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { Check, Search, UserRound, X } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
-import type { AssigneeOption } from '../../types/domain'
+import type { AssigneeOption, Task } from '../../types/domain'
 import { getAvatarColorByUsername, getInitials } from '../../utils/avatar'
 
-type AssigneeValue = string | null
+type AssigneeValue = Task['assignees']
 
 const props = withDefaults(
   defineProps<{
     modelValue: AssigneeValue
     assignees: AssigneeOption[]
-    selectedName?: { key: string; name: string }
     placeholder?: string
     ariaLabel?: string
     triggerClass?: string
     disabled?: boolean
     variant?: 'default' | 'compact'
     triggerMode?: 'full' | 'avatar'
-    tooltip?: string
   }>(),
   {
     placeholder: '',
@@ -26,13 +24,12 @@ const props = withDefaults(
     triggerClass: '',
     disabled: false,
     variant: 'default',
-    triggerMode: 'full',
-    tooltip: ''
+    triggerMode: 'full'
   }
 )
 
 const emit = defineEmits<{
-  'update:modelValue': [value: string]
+  'update:modelValue': [value: AssigneeValue]
   'open-change': [open: boolean]
 }>()
 
@@ -47,23 +44,35 @@ const query = ref('')
 const highlightedIndex = ref(0)
 const popoverStyle = ref({ top: '0px', left: '0px' })
 const listboxId = `${useId()}-assignee-listbox`
-const selectedAssignee = computed(() =>
-  props.modelValue == null || props.modelValue === ''
-    ? undefined
-    : props.assignees.find((assignee) => assignee.key === props.modelValue)
-)
+const selectedByKey = computed(() => new Map(props.modelValue.map((assignee) => [assignee.key, assignee])))
+const optionsByKey = computed(() => new Map(props.assignees.map((assignee) => [assignee.key, assignee])))
+const displayLabel = computed(() => props.modelValue.length > 0
+  ? props.modelValue.map((assignee) => assignee.name).join(', ')
+  : props.placeholder || t('common.unassigned'))
+const visibleAvatars = computed(() => props.modelValue.slice(0, props.triggerMode === 'avatar' ? 2 : 1).map((assignee) => ({
+  ...assignee,
+  avatarUrl: optionsByKey.value.get(assignee.key)?.avatarUrl
+})))
+const hiddenAvatarCount = computed(() => props.modelValue.length - visibleAvatars.value.length)
 
-const displayLabel = computed(() => {
-  if (props.modelValue == null || props.modelValue === '') return props.placeholder || t('common.unassigned')
-  if (selectedAssignee.value) return selectedAssignee.value.name
-  if (props.selectedName?.key === props.modelValue) return props.selectedName.name
-  return ''
+const allOptions = computed<AssigneeOption[]>(() => {
+  const directoryOptions = props.assignees.flatMap((option) => {
+    const selected = selectedByKey.value.get(option.key)
+    if (selected) return [{ ...option, name: selected.name }]
+    return option.principalType === 'agent' ? [] : [option]
+  })
+  // A task may retain an assignment whose member is no longer in the project directory.
+  const existingOnly = props.modelValue.filter(({ key }) => !optionsByKey.value.has(key))
+    .map((assignee) => ({
+      ...assignee,
+      principalType: assignee.key.startsWith('external:') ? 'external' as const : undefined
+    }))
+  return [
+    { key: '', name: t('common.unassigned') },
+    ...directoryOptions,
+    ...existingOnly
+  ]
 })
-
-const allOptions = computed<AssigneeOption[]>(() => [
-  { key: '', name: t('common.unassigned') },
-  ...props.assignees.filter((assignee) => assignee.principalType !== 'agent')
-])
 
 const visibleOptions = computed(() => {
   const keyword = query.value.trim().toLocaleLowerCase()
@@ -74,11 +83,11 @@ const visibleOptions = computed(() => {
 const showUnassignedDivider = computed(() => !query.value.trim() && visibleOptions.value.length > 1)
 
 function optionIsSelected(option: AssigneeOption): boolean {
-  return option.key === (props.modelValue ?? '')
+  return option.key === '' ? props.modelValue.length === 0 : selectedByKey.value.has(option.key)
 }
 
 function avatarStyle(assignee?: AssigneeOption): { background: string; color: string } | undefined {
-  return assignee && assignee.key !== '' && assignee.principalType !== 'external'
+  return assignee && assignee.key !== '' && !assignee.key.startsWith('external:')
     ? getAvatarColorByUsername(assignee.name)
     : undefined
 }
@@ -151,8 +160,13 @@ function close(options?: { restoreFocus?: boolean }) {
 }
 
 function selectOption(option: AssigneeOption) {
-  if (!optionIsSelected(option)) emit('update:modelValue', option.key)
-  close({ restoreFocus: true })
+  if (option.key === '') {
+    if (props.modelValue.length > 0) emit('update:modelValue', [])
+    return
+  }
+  emit('update:modelValue', optionIsSelected(option)
+    ? props.modelValue.filter((assignee) => assignee.key !== option.key)
+    : [...props.modelValue, { key: option.key, name: option.name }])
 }
 
 function moveHighlight(delta: number) {
@@ -170,12 +184,6 @@ function onTriggerKeydown(event: KeyboardEvent) {
 }
 
 function onSearchKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    event.stopPropagation()
-    close({ restoreFocus: true })
-    return
-  }
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     moveHighlight(1)
@@ -205,9 +213,6 @@ function handleViewportChange() {
 }
 
 watch(query, syncHighlight)
-watch(() => props.modelValue, () => {
-  if (isOpen.value) syncHighlight()
-})
 
 onMounted(() => {
   document.addEventListener('mousedown', handlePointerDown)
@@ -238,28 +243,28 @@ onBeforeUnmount(() => {
       class="assignee-trigger"
       :class="triggerClass"
       :disabled="disabled"
-      :aria-label="ariaLabel || t('common.assignee')"
+      :aria-label="`${ariaLabel || t('common.assignee')}: ${displayLabel}`"
       :aria-expanded="isOpen"
       aria-haspopup="listbox"
       :aria-controls="listboxId"
-      :title="tooltip || undefined"
+      :title="displayLabel"
       @click="isOpen ? close() : open()"
       @keydown="onTriggerKeydown"
     >
-      <span
-        v-if="selectedAssignee"
-        class="assignee-avatar"
-        :class="{ 'assignee-avatar--photo': Boolean(selectedAssignee.avatarUrl) }"
-        :style="selectedAssignee.avatarUrl ? undefined : avatarStyle(selectedAssignee)"
-        aria-hidden="true"
-      >
-        <img
-          v-if="selectedAssignee?.avatarUrl"
-          :src="selectedAssignee.avatarUrl"
-          alt=""
-          class="assignee-avatar-image"
-        />
-        <span v-else>{{ avatarInitial(displayLabel) }}</span>
+      <span v-if="visibleAvatars.length > 0" class="assignee-avatar-stack" aria-hidden="true">
+        <span
+          v-for="assignee in visibleAvatars"
+          :key="assignee.key"
+          class="assignee-avatar"
+          :class="{ 'assignee-avatar--photo': Boolean(assignee.avatarUrl) }"
+          :style="assignee.avatarUrl ? undefined : avatarStyle(assignee)"
+        >
+          <img v-if="assignee.avatarUrl" :src="assignee.avatarUrl" alt="" class="assignee-avatar-image" />
+          <span v-else>{{ avatarInitial(assignee.name) }}</span>
+        </span>
+        <span v-if="triggerMode === 'avatar' && hiddenAvatarCount > 0" class="assignee-avatar assignee-avatar--neutral">
+          +{{ hiddenAvatarCount }}
+        </span>
       </span>
       <span v-else class="assignee-avatar assignee-avatar--placeholder" aria-hidden="true">
         <UserRound class="assignee-trigger-icon" aria-hidden="true" />
@@ -275,6 +280,7 @@ onBeforeUnmount(() => {
         :style="popoverStyle"
         role="dialog"
         :aria-label="t('common.assignee')"
+        @keydown.esc.stop.prevent="close({ restoreFocus: true })"
       >
       <label class="assignee-search">
         <Search class="assignee-search-icon" aria-hidden="true" />
@@ -304,6 +310,7 @@ onBeforeUnmount(() => {
         ref="optionsRef"
         class="assignee-options"
         role="listbox"
+        aria-multiselectable="true"
         :aria-label="t('common.assignee')"
       >
         <template v-for="(option, index) in visibleOptions" :key="option.key">
@@ -317,6 +324,7 @@ onBeforeUnmount(() => {
             role="option"
             :aria-selected="optionIsSelected(option)"
             @mouseenter="highlightedIndex = index"
+            @mousedown.prevent
             @click="selectOption(option)"
           >
             <span
@@ -403,7 +411,6 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-full);
 }
 .assignee-select--avatar .assignee-trigger {
-  width: 28px;
   min-width: 28px;
   min-height: 28px;
   height: 28px;
@@ -431,6 +438,14 @@ onBeforeUnmount(() => {
 .assignee-trigger-label {
   flex: 1;
   text-align: left;
+}
+.assignee-avatar-stack {
+  --assignee-avatar-overlap: 8px;
+  display: inline-flex;
+  align-items: center;
+}
+.assignee-avatar-stack .assignee-avatar + .assignee-avatar {
+  margin-inline-start: calc(-1 * var(--assignee-avatar-overlap));
 }
 .assignee-avatar {
   display: inline-flex;

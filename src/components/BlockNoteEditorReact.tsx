@@ -22,6 +22,8 @@ import {
 import { createCodeBlockSpec } from '@blocknote/core/blocks'
 import { blockToNode } from '@blocknote/core'
 import { Fragment, Slice } from '@tiptap/pm/model'
+import type { EditorView } from '@tiptap/pm/view'
+import { activateDocumentHistory } from '../utils/documentTabEditing'
 import type * as Y from 'yjs'
 import type { Awareness } from 'y-protocols/awareness'
 import { i18n } from '../i18n'
@@ -854,6 +856,7 @@ export interface EditorApi {
 }
 
 export interface BlockNoteCollaboration {
+  onViewReady?: (view: EditorView) => void
   fragment: Y.XmlFragment
   user: { name: string; color: string }
   provider?: { awareness?: Awareness }
@@ -1342,6 +1345,11 @@ export default function BlockNoteEditorReact(props: BlockNoteEditorReactProps) {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Expose imperative API to Vue wrapper via onInit callback
+  useEffect(() => {
+    if (collaborationResolved && editable) activateDocumentHistory(editor.prosemirrorView)
+    collaborationResolved?.onViewReady?.(editor.prosemirrorView)
+  }, [editor, editable, collaborationResolved?.onViewReady])
+
   useEffect(() => {
     const fn = onInitRef.current
     if (!fn) return

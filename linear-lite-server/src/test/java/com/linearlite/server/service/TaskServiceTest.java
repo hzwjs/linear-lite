@@ -33,18 +33,14 @@ class TaskServiceTest {
         TaskImportRequest importRequest = new TaskImportRequest();
         TaskImportResponse importResponse = new TaskImportResponse();
         UpdateTaskRequest updateTaskRequest = new UpdateTaskRequest();
-        List<Task> tasks = List.of(task);
 
-        when(taskQueryService.listByProjectId(1L, true, null, 9L)).thenReturn(tasks);
         when(taskCommandService.update("ENG-1", updateTaskRequest, 9L))
                 .thenReturn(new TaskMutationResponse(task, List.of()));
         when(taskImportService.importTasks(importRequest, 9L)).thenReturn(importResponse);
 
-        assertEquals(tasks, service.listByProjectId(1L, true, null, 9L));
         assertEquals(task, service.update("ENG-1", updateTaskRequest, 9L));
         assertEquals(importResponse, service.importTasks(importRequest, 9L));
 
-        verify(taskQueryService).listByProjectId(1L, true, null, 9L);
         verify(taskCommandService).update("ENG-1", updateTaskRequest, 9L);
         verify(taskImportService).importTasks(importRequest, 9L);
     }

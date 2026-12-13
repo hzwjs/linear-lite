@@ -5,6 +5,7 @@ export interface InAppNotificationDto {
   id: number
   type: string
   taskKey: string
+  projectId: number
   commentId: number | null
   summary: string | null
   readAt: string | null

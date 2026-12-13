@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { displayTaskKey } from '../utils/taskRoute'
 import { computed } from 'vue'
+import { translate } from '../utils/i18n'
 import { ArrowRight, Calendar, Loader2 } from 'lucide-vue-next'
 import type { Task, Status, Priority } from '../types/domain'
 import type { VisibleProperty } from '../utils/viewPreference'
@@ -18,6 +20,9 @@ import {
 import UnassignedAvatarIcon from './icons/UnassignedAvatarIcon.vue'
 
 const props = defineProps<{
+  personal?: boolean
+  readOnly?: boolean
+  showProject?: boolean
   task: Task
   today: Date
   visibleProperties?: VisibleProperty[]
@@ -36,6 +41,7 @@ const priorityIcons: Record<Priority, typeof PriorityUrgentIcon> = {
   medium: PriorityMediumIcon,
   low: PriorityLowIcon
 }
+const projectLabel = computed(() => props.personal ? translate('sidebar.private') : props.task.projectName)
 const priorityLabel = computed(() => getPriorityLabel(props.task.priority))
 const statusLabel = computed(() => getStatusLabel(props.task.status))
 
@@ -43,11 +49,9 @@ const assigneeDisplay = computed(() =>
   assigneeDisplayLabel(props.task, 'Unassigned')
 )
 
-const assigneeInitial = computed(() => getInitials(assigneeDisplay.value))
-
-const assigneeAvatarStyle = computed(() => props.task.assigneeKey?.startsWith('user:')
-  ? getAvatarColorByUsername(assigneeDisplay.value)
-  : undefined)
+const assigneeAvatarLimit = 3
+const visibleAssignees = computed(() => props.task.assignees.slice(0, assigneeAvatarLimit))
+const assigneeOverflow = computed(() => props.task.assignees.length - visibleAssignees.value.length)
 
 const show = (property: VisibleProperty) => props.visibleProperties?.includes(property) ?? false
 
@@ -103,7 +107,7 @@ const handleTransition = (e: Event) => {
     @keydown.enter.self.prevent="emit('click', task)"
     @keydown.space.self.prevent="emit('click', task)"
   >
-    <div v-if="show('id') || show('priority') || show('assignee') || opening" class="card-header">
+    <div v-if="showProject || show('project') || show('id') || show('priority') || show('assignee') || opening" class="card-header">
       <span
         v-if="show('priority')"
         class="priority"
@@ -113,18 +117,25 @@ const handleTransition = (e: Event) => {
         <component :is="priorityIcons[task.priority]" :size="14" />
         <span v-if="task.priority === 'urgent' || task.priority === 'high'" class="priority-text">{{ priorityLabel }}</span>
       </span>
-      <span v-if="show('id')" class="taskId">{{ task.id }}</span>
+      <span v-if="show('id')" class="taskId">{{ displayTaskKey(task.id, personal) }}</span>
+      <span v-if="(showProject || show('project')) && projectLabel" class="meta-label card-project" :title="projectLabel">{{ projectLabel }}</span>
       <Loader2 v-if="opening" class="task-opening-spinner" :size="14" aria-label="正在打开任务" />
       <span
         v-if="show('assignee')"
-        class="avatar"
-        :class="{ placeholder: !task.assigneeKey }"
-        :style="assigneeAvatarStyle"
+        class="avatar-group"
+        role="img"
         :title="assigneeDisplay"
         :aria-label="assigneeDisplay"
       >
-        <span v-if="task.assigneeKey">{{ assigneeInitial }}</span>
-        <UnassignedAvatarIcon v-else />
+        <span v-if="!visibleAssignees.length" class="avatar placeholder" aria-hidden="true"><UnassignedAvatarIcon /></span>
+        <span
+          v-for="assignee in visibleAssignees"
+          :key="assignee.key"
+          class="avatar"
+          :style="assignee.key.startsWith('user:') ? getAvatarColorByUsername(assignee.name) : undefined"
+          aria-hidden="true"
+        >{{ getInitials(assignee.name) }}</span>
+        <span v-if="assigneeOverflow > 0" class="avatar" aria-hidden="true">+{{ assigneeOverflow }}</span>
       </span>
     </div>
     <div class="card-title-row">
@@ -153,7 +164,7 @@ const handleTransition = (e: Event) => {
       </span>
     </div>
     <button
-      v-if="getNextStatus(task.status)"
+      v-if="!readOnly && getNextStatus(task.status)"
       type="button"
       class="transition-btn no-tight"
       title="Move to next status"
@@ -166,6 +177,13 @@ const handleTransition = (e: Event) => {
 </template>
 
 <style scoped>
+.card-project {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 看板卡片：纯白浮起触感面 + 柔扩散阴影 + 编号胶囊 */
 .task-card {
   position: relative;
@@ -240,8 +258,13 @@ const handleTransition = (e: Event) => {
 .priority--urgent { color: var(--color-danger); }
 .priority--high { color: var(--color-attention); }
 
-.avatar {
+.avatar-group {
   margin-left: auto;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.avatar-group .avatar + .avatar { margin-left: -4px; }
+.avatar {
   width: 24px;
   height: 24px;
   min-width: 24px;

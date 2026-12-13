@@ -33,6 +33,7 @@ function makeTask(index: number, status: Task['status'] = 'todo'): Task {
     title: id,
     status,
     priority: 'medium',
+    assignees: [],
     projectId: 7,
     createdAt: index,
     updatedAt: index

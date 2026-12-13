@@ -41,6 +41,7 @@ public class DocumentImageMetadataBackfillService {
     public int backfill() {
         List<ProjectDocumentAttachment> images = attachmentMapper.selectList(
                 new LambdaQueryWrapper<ProjectDocumentAttachment>()
+                        .inSql(ProjectDocumentAttachment::getProjectId, "SELECT id FROM projects WHERE archived_at IS NULL")
                         .likeRight(ProjectDocumentAttachment::getContentType, "image/"));
         int updated = 0;
         for (ProjectDocumentAttachment attachment : images) {
@@ -67,6 +68,8 @@ public class DocumentImageMetadataBackfillService {
                 }
                 attachmentMapper.update(null, new UpdateWrapper<ProjectDocumentAttachment>()
                         .eq("id", attachment.getId())
+                        .eq("project_id", attachment.getProjectId())
+                        .inSql("project_id", "SELECT id FROM projects WHERE archived_at IS NULL")
                         .set("width", metadata.width())
                         .set("height", metadata.height())
                         .set("thumbnail_object_key", thumbnailKey)

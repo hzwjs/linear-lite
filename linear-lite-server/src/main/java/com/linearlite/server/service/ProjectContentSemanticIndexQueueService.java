@@ -64,6 +64,16 @@ public class ProjectContentSemanticIndexQueueService {
         enqueueDelete(event.contentType(), event.resourceIds());
     }
 
+    @EventListener
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void onProjectArchiveChanged(ProjectArchiveChangedEvent event) {
+        if (!properties.isEnabled()) return;
+        String operation = event.archived() ? DELETE : UPSERT;
+        LocalDateTime now = LocalDateTime.now();
+        jobMapper.enqueueProjectTasks(event.projectId(), operation, now);
+        jobMapper.enqueueProjectDocuments(event.projectId(), operation, now);
+    }
+
     @Scheduled(fixedDelayString = "${app.semantic-search.index-worker-delay-millis:1000}")
     public void processDueJobs() {
         if (!properties.isEnabled()) return;

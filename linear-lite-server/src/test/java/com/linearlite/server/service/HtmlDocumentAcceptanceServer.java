@@ -89,9 +89,8 @@ public class HtmlDocumentAcceptanceServer {
         when(mapper.selectById(anyLong())).thenAnswer(call -> copy(rows.get(call.getArgument(0))));
         when(mapper.selectByIdForUpdate(anyLong())).thenAnswer(call -> copy(rows.get(call.getArgument(0))));
         when(mapper.selectList(any())).thenAnswer(call -> rows.values().stream().map(this::copy).toList());
-        when(mapper.selectTreeNodes(anyLong(), anyLong(), eq(false))).thenAnswer(call -> tree());
+        when(mapper.selectIndex(any())).thenAnswer(call -> call.<ProjectDocumentMapper.IndexQuery>getArgument(0).archived() ? List.of() : tree());
         when(mapper.selectFavoriteTreeNodes(anyLong())).thenReturn(List.of());
-        when(mapper.selectTreeNodes(anyLong(), anyLong(), eq(true))).thenReturn(List.of());
         when(mapper.updatePosition(anyLong(), nullable(Long.class), anyInt())).thenAnswer(call -> {
             ProjectDocument row = rows.get(call.getArgument(0));
             row.setParentDocumentId(call.getArgument(1)); row.setSortOrder(call.getArgument(2)); return 1;

@@ -30,24 +30,6 @@ export function githubWebhookUrl(): string {
   return new URL(`${base}/webhooks/github`, window.location.origin).href
 }
 
-interface ApiProject {
-  id: number
-  name: string
-  identifier: string
-  creatorId: number
-  createdAt: string
-}
-
-function toProject(p: ApiProject): Project {
-  return {
-    id: p.id,
-    name: p.name,
-    identifier: p.identifier,
-    creatorId: p.creatorId,
-    createdAt: p.createdAt
-  }
-}
-
 function asArray<T>(value: T[] | null | undefined): T[] {
   return Array.isArray(value) ? value : []
 }
@@ -55,14 +37,22 @@ function asArray<T>(value: T[] | null | undefined): T[] {
 export const projectApi = {
   list(): Promise<Project[]> {
     return api
-      .get<ApiResponse<ApiProject[]>>('/projects')
-      .then((res) => asArray(unwrap(res)).map(toProject))
+      .get<ApiResponse<Project[]>>('/projects')
+      .then((res) => asArray(unwrap(res)))
   },
 
   create(body: { name: string; identifier: string }) {
     return api
-      .post<ApiResponse<ApiProject>>('/projects', body)
-      .then((res) => toProject(unwrap(res)))
+      .post<ApiResponse<Project>>('/projects', body)
+      .then((res) => unwrap(res))
+  },
+
+  async setPinned(id: number, pinned: boolean): Promise<void> {
+    unwrap(await api.put<ApiResponse<null>>(`/projects/${id}/pin`, { pinned }))
+  },
+
+  async setArchived(id: number, archived: boolean): Promise<void> {
+    unwrap(await api.put<ApiResponse<null>>(`/projects/${id}/archive`, { archived }))
   },
 
   reorder(projectIds: number[]): Promise<void> {
@@ -75,8 +65,8 @@ export const projectApi = {
 
   update(id: number, body: { name?: string; identifier?: string }) {
     return api
-      .put<ApiResponse<ApiProject>>(`/projects/${id}`, body)
-      .then((res) => toProject(unwrap(res)))
+      .put<ApiResponse<Project>>(`/projects/${id}`, body)
+      .then((res) => unwrap(res))
   },
 
   delete(id: number): Promise<void> {

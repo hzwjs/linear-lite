@@ -107,6 +107,14 @@ describe('documentStore title saves', () => {
     expect(store.activeDocument?.title).toBe('Local draft')
     store.updateDraft({ title: 'Blocked edit' })
     expect(documentCollaborationApi.updateTitle).toHaveBeenCalledTimes(1)
+    vi.mocked(documentApi.get).mockResolvedValue(document({ title: 'Updated title', version: 4 }))
+    await store.loadDocument(8)
+    expect(store.saveState).toBe('conflict')
+    expect(store.conflictVersion).toBe(4)
+    await store.reloadAfterConflict()
+    expect(store.activeDocument?.title).toBe('Updated title')
+    expect(store.saveState).toBe('idle')
+    expect(readDocumentDraft(7, 8, documentDraftId)?.title).toBe('Local draft')
   })
 
   it.each(['', '   '])('caches an empty title %j without committing or removing the body', async (title) => {
@@ -514,6 +522,20 @@ describe('documentStore title saves', () => {
     const draft = readDocumentDraft(7, 8, documentDraftId)
     expect(draft?.titleDirty).toBe(false)
     expect(draft?.ydocUpdate).toBe('body-update')
+  })
+
+  it('retains unsynced drafts while removing the archived subtree from view', async () => {
+    const store = useDocumentStore()
+    vi.mocked(documentApi.listTree).mockResolvedValueOnce([treeNode(), treeNode({ id: 9, parentDocumentId: 8 })])
+    vi.mocked(documentApi.get).mockResolvedValueOnce(document())
+    await store.loadTree(3)
+    await store.loadDocument(8)
+    store.updateDraft({ title: 'Offline title' })
+    const ids = await store.archiveDocument(8)
+    expect([...ids]).toEqual([8, 9])
+    expect(store.treeNodes).toEqual([])
+    expect(store.activeDocument).toBeNull()
+    expect(readDocumentDraft(7, 8, documentDraftId)?.title).toBe('Offline title')
   })
 
   it('ignores an archive response from an old account', async () => {

@@ -2,6 +2,8 @@
 import { Archive, Check, Clock3, Copy, Download, FileDown, HardDrive, Loader2, MoreHorizontal, RefreshCw, Star, Trash2, TriangleAlert } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { EditorView } from '@tiptap/pm/view'
+import { captureDocumentEditing, restoreDocumentEditing, type DocumentEditingState } from '../../utils/documentTabEditing'
 import StructuredDocumentEditor from '../StructuredDocumentEditor.vue'
 import DocumentMinimap from './DocumentMinimap.vue'
 import { documentApi } from '../../services/api/documents'
@@ -38,6 +40,7 @@ const props = withDefaults(defineProps<{
   titleDraftCacheFailed?: boolean
   draftCandidates?: Array<{ draftId: string; draft: DocumentLocalDraft }>
   draftOwnerId?: number | null
+  verifyAccess?: (id: number) => Promise<boolean>
 }>(), {
   headerActionsTarget: null,
   favoritePending: false,
@@ -65,11 +68,28 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const bodyEditorRef = ref<InstanceType<typeof StructuredDocumentEditor> | null>(null)
 const draftPreviewEditorRef = ref<InstanceType<typeof StructuredDocumentEditor> | null>(null)
+let activeView: EditorView | undefined
+let suspendedEditing: DocumentEditingState | undefined
+function onViewReady(view: EditorView) {
+  activeView = view
+  if (!suspendedEditing) return
+  restoreDocumentEditing(view, suspendedEditing)
+  if (documentPageRef.value) documentPageRef.value.scrollTop = suspendedEditing.scrollTop
+  suspendedEditing = undefined
+}
+
 const collaborationState = useDocumentCollaboration(props.document.id, 'BLOCKNOTE', {
+  tab: {
+    projectId: props.document.projectId,
+    capture: () => activeView && !activeView.isDestroyed
+      ? captureDocumentEditing(activeView, documentPageRef.value?.scrollTop ?? 0)
+      : suspendedEditing,
+    resume: editing => { suspendedEditing = editing },
+  },
   getContentSnapshot: () => bodyEditorRef.value?.getSerializedContent(),
   onDraftsChanged: () => emit('draftsChanged'),
 })
-defineExpose({ cachePendingBody: collaborationState.cachePendingBody })
+defineExpose({ cachePendingBody: collaborationState.cachePendingBody, hasUnsavedBody: collaborationState.hasUnsavedBody })
 const draftSelectionError = ref('')
 const selectedDraftPreview = shallowRef<Y.Doc | null>(null)
 const selectedDraftTitle = ref('')
@@ -216,6 +236,7 @@ const collaborationOptions = computed(() => {
     fragment: collaborationState.ydoc.value.getXmlFragment('document-store'),
     provider: collaborationPresence.value,
     user: current.user,
+    onViewReady,
   }
 })
 const showDraftBanner = ref(true)
@@ -349,8 +370,13 @@ onMounted(async () => {
   attachmentResizeObserver.observe(surface)
   syncAttachmentOverlays()
 })
-watch(collaborationState.epochChanged, (changed) => {
-  if (changed) void collaborationState.restartForEpoch().then(() => emit('draftsChanged'))
+watch([collaborationState.epochChanged, collaborationState.authFailed], async ([changed, denied]) => {
+  if (!changed && !denied) return
+  if (props.verifyAccess && !(await props.verifyAccess(props.document.id))) return
+  if (changed) {
+    await collaborationState.restartForEpoch()
+    emit('draftsChanged')
+  }
 })
 watch(
   () => [props.document.id, props.document.content] as const,
@@ -404,6 +430,13 @@ const updatedMetadata = computed(() => {
     time: relativeUpdatedTime(props.document.updatedAt)
   })
 })
+
+function focusNewDocument() {
+  const state = window.history.state
+  if (state?.focusBody !== props.document.id) return
+  window.history.replaceState({ ...state, focusBody: null }, '')
+  bodyEditorRef.value?.focus()
+}
 
 function handleTitleKeydown(event: KeyboardEvent) {
   if (event.key !== 'Enter' || event.isComposing) return
@@ -708,6 +741,7 @@ async function handleDocumentAttachmentDownload(documentId: number, attachmentId
           <StructuredDocumentEditor
             v-if="collaborationOptions"
             ref="bodyEditorRef"
+            @ready="focusNewDocument"
             :key="collaborationState.ydoc.value.clientID"
             :document-id="document.id"
             :image-assets="document.imageAssets"

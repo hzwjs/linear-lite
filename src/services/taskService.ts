@@ -7,7 +7,7 @@ import { taskApi } from './api/task'
  */
 export const taskService = {
   async listTasks(projectId: number): Promise<Task[]> {
-    return taskApi.list(projectId)
+    return taskApi.list({ scope: 'all', projectIds: [projectId] })
   },
 
   async getTask(projectId: number, taskKey: string): Promise<Task> {
@@ -25,7 +25,7 @@ export const taskService = {
       description: data.description,
       status: data.status,
       priority: data.priority,
-      assigneeKey: data.assigneeKey ?? null
+      assigneeKeys: data.assignees.map((assignee) => assignee.key)
     })
     return mutation.task
   },
@@ -39,7 +39,7 @@ export const taskService = {
       description: updates.description,
       status: updates.status,
       priority: updates.priority,
-      assigneeKey: updates.assigneeKey
+      assigneeKeys: updates.assignees?.map((assignee) => assignee.key)
     })
     return mutation.task
   },

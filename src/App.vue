@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, watch, onMounted, onUnmounted, ref } from 'vue'
+import { computed, provide, defineAsyncComponent, watch, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from './store/authStore'
 import { useProjectStore } from './store/projectStore'
-import { useTaskStore } from './store/taskStore'
+import { useSpaceContext } from './composables/useSpaceContext'
+import { documentApi } from './services/api/documents'
 import { useFavoriteStore } from './store/favoriteStore'
 import { useDocumentFavoriteStore } from './store/documentFavoriteStore'
 import { useOverlayStore } from './store/overlayStore'
@@ -71,7 +72,7 @@ const routeTaskId = computed(() => getRouteTaskId(route))
 const router = useRouter()
 const authStore = useAuthStore()
 const projectStore = useProjectStore()
-const taskStore = useTaskStore()
+const personalUnavailable = useSpaceContext()
 const favoriteStore = useFavoriteStore()
 const documentFavoriteStore = useDocumentFavoriteStore()
 const overlayStore = useOverlayStore()
@@ -112,8 +113,8 @@ function toggleProjectsCollapsed() {
 }
 
 function openProjectSettings(projectId: number) {
-  const project = projectStore.projects.find((item) => item.id === projectId)
-  if (project) void router.push(`/projects/${project.id}/settings`)
+  const project = projectStore.standardProjects.find((item) => item.id === projectId)
+  if (project?.kind === 'STANDARD') void router.push(`/projects/${project.id}/settings`)
 }
 
 function onLogout() {
@@ -124,13 +125,70 @@ function onLogout() {
 function openActiveProjectSettings() {
   const id = projectStore.activeProjectId
   if (id == null) return
-  const p = projectStore.projects.find((x) => x.id === id)
-  if (p) void router.push(`/projects/${p.id}/settings`)
+  const p = projectStore.standardProjects.find((x) => x.id === id)
+  if (p?.kind === 'STANDARD') void router.push(`/projects/${p.id}/settings`)
+}
+
+const IssueComposer = defineAsyncComponent(() => import('./components/IssueComposer.vue'))
+const quickTask = ref<number | null>(null)
+const creatingDocument = ref(false)
+const savedTask = ref('')
+const captureError = ref('')
+let toastTimer: number | undefined
+
+function personalCreationTarget() {
+  const space = projectStore.personalProject
+  captureError.value = space ? '' : t('sidebar.personalMissing')
+  return space
 }
 
 function triggerNewTask() {
-  window.dispatchEvent(new CustomEvent('command-palette:new-task'))
+  if (issuePanelStore.isComposerOpen || quickTask.value != null) return
+  const space = personalCreationTarget()
+  if (!space) return
+  quickTask.value = space.id
 }
+
+provide('newPersonalTask', triggerNewTask)
+
+function showSavedTask(key: string) {
+  captureError.value = ''
+  savedTask.value = key
+  window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => { savedTask.value = '' }, 6000)
+}
+
+async function newPersonalDocument() {
+  if (creatingDocument.value) return
+  const space = personalCreationTarget()
+  if (!space) return
+  creatingDocument.value = true
+  try {
+    // 不向当前团队的目录插入新节点，导航成功后由目标工作区加载。
+    const doc = await documentApi.create(space.id, {
+      parentDocumentId: null, title: t('documents.untitled'), contentFormat: 'BLOCKNOTE'
+    })
+    if (space.id !== projectStore.personalProject?.id) return
+    const failed = await router.push({ path: '/personal/documents/' + doc.id, state: { focusBody: doc.id } })
+    if (failed) captureError.value = t('sidebar.captureError')
+  } catch {
+    captureError.value = t('sidebar.captureError')
+  } finally {
+    creatingDocument.value = false
+  }
+}
+
+watch(quickTask, id => {
+  if (id != null) overlayStore.push('personal-composer', () => { quickTask.value = null })
+  else overlayStore.remove('personal-composer')
+})
+watch(() => authStore.jwtToken, () => {
+  favoriteStore.favorites = []
+  documentFavoriteStore.favorites = []
+  quickTask.value = null
+  savedTask.value = ''
+  captureError.value = ''
+})
 
 function triggerFocusSearch() {
   commandPaletteOpen.value = false
@@ -144,13 +202,10 @@ async function openGlobalSearchResult(result: ProjectContentSearchResult) {
       window.open(htmlDocumentPath(result.projectId, Number(result.resourceId)), '_blank', 'noopener,noreferrer')
       return
     }
-    projectStore.setActiveProject(result.projectId)
-    await router.push(`/projects/${result.projectId}/documents/${result.resourceId}`)
+    await router.push(projectStore.spacePath(result.projectId) + '/documents/' + result.resourceId)
     return
   }
-  projectStore.setActiveProject(result.projectId)
-  await taskStore.fetchTasks()
-  await router.push(buildTaskRoute(result.resourceId, result.projectId))
+  await router.push(buildTaskRoute(result.resourceId, result.projectId, projectStore.personalProject?.id))
 }
 
 const paletteCommands = computed<CommandItem[]>(() => [
@@ -209,24 +264,29 @@ const paletteCommands = computed<CommandItem[]>(() => [
 const isLoginRoute = computed(() => route.path === '/login')
 const isStandaloneRoute = computed(() => route.meta.standalone === true)
 const isDocumentTab = computed(() =>
-  route.name === 'html-document-read'
+  isStandaloneRoute.value
   || ((route.name === 'project-documents' || route.name === 'project-document-detail')
     && (route.query.documentView === 'directory' || route.query.documentView === 'article'))
 )
 
+const invalidProject = computed(() => route.params.projectId && projectStore.loaded &&
+  !projectStore.projects.some(p => p.id === Number(route.params.projectId)))
 const sidebarUserId = computed(() =>
   authStore.isLoggedIn && !isLoginRoute.value && !isDocumentTab.value ? authStore.currentUser?.id : null
 )
 
-watch([() => route.path, () => authStore.isLoggedIn], () => {
-  if (authStore.isLoggedIn && !isLoginRoute.value) void projectStore.fetchProjects()
-}, { immediate: true })
-
 watch([() => route.path, sidebarUserId], () => {
   if (sidebarUserId.value == null) return
-  void favoriteStore.fetchFavorites()
-  void documentFavoriteStore.fetchFavorites()
+  void favoriteStore.fetchFavorites().catch(() => {})
+  void documentFavoriteStore.fetchFavorites().catch(() => {})
 }, { immediate: true })
+
+watch(() => projectStore.activeProjects.map(p => p.id).sort((a, b) => a - b).join(','), (_, before) => {
+  if (before) globalSearchOpen.value = false
+  if (sidebarUserId.value == null || !before) return
+  void favoriteStore.fetchFavorites().catch(() => {})
+  void documentFavoriteStore.fetchFavorites().catch(() => {})
+})
 
 watch(sidebarUserId, (userId, _, onCleanup) => {
   if (userId != null) onCleanup(notifications.subscribe())
@@ -247,10 +307,7 @@ watch(
 )
 
 function selectProject(id: number) {
-  projectStore.setActiveProject(id)
-  if (route.path !== '/') {
-    router.push('/')
-  }
+  void router.push(projectStore.spacePath(id) + '/tasks')
 }
 
 function openProjectDocuments(id: number) {
@@ -261,14 +318,13 @@ async function reorderProjects(projectIds: number[]) {
   try {
     await projectStore.reorderProjects(projectIds)
   } catch (error) {
-    console.error('Failed to reorder projects:', error)
+    captureError.value = error instanceof Error ? error.message : t('projectDirectory.failed')
   }
 }
 
 function openFavoriteTask(taskId: string, projectId?: number) {
-  const targetProjectId = projectId ?? projectStore.activeProjectId
   // 先提交导航，让侧栏确认与右侧任务详情加载并行；详情附属数据由 BoardView 后台预取。
-  void router.push(buildTaskRoute(taskId, targetProjectId)).catch((error) => {
+  void router.push(buildTaskRoute(taskId, projectId, projectStore.personalProject?.id)).catch((error) => {
     console.error(`Failed to open favorite task ${taskId}:`, error)
   })
 }
@@ -279,40 +335,9 @@ async function openFavoriteDocument(documentId: number, projectId: number) {
     window.open(htmlDocumentPath(projectId, documentId), '_blank', 'noopener,noreferrer')
     return
   }
-  projectStore.setActiveProject(projectId)
-  await router.push(`/projects/${projectId}/documents/${documentId}`)
+  await router.push(projectStore.spacePath(projectId) + '/documents/' + documentId)
 }
 
-// 文档详情的项目由路由确定，项目列表只提供名称，文档接口负责鉴权。
-const needsProjectSelection = computed(() =>
-  !isLoginRoute.value && !isStandaloneRoute.value && route.name !== 'project-document-detail' && authStore.isLoggedIn
-)
-const showEmptyProjects = computed(
-  () =>
-    needsProjectSelection.value &&
-    projectStore.projects.length === 0
-)
-
-// 有项目但未选中任一：右侧显示「请选择项目」，避免空白
-const showSelectProject = computed(
-  () =>
-    needsProjectSelection.value &&
-    projectStore.projects.length > 0 &&
-    projectStore.activeProjectId == null
-)
-
-// 有项目列表时若当前未选中任一，自动选中第一项，避免主内容区长期处于「请选择项目」
-watch(
-  () =>
-    projectStore.projects.length > 0 && projectStore.activeProjectId == null,
-  (needsSelection) => {
-    if (needsSelection && projectStore.projects[0]) {
-      projectStore.setActiveProject(projectStore.projects[0].id)
-      taskStore.fetchTasks()
-    }
-  },
-  { immediate: true }
-)
 watch(globalSearchOpen, (open) => {
   if (open) {
     overlayStore.push('global-search-modal', () => {
@@ -338,11 +363,11 @@ watch(createProjectOpen, (open) => {
 function isInputElement(el: EventTarget | null): boolean {
   if (!el || !(el instanceof HTMLElement)) return false
   const tag = el.tagName.toLowerCase()
-  return tag === 'input' || tag === 'textarea' || (el as HTMLElement).isContentEditable
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || (el as HTMLElement).isContentEditable
 }
 
 function onGlobalKeydown(e: KeyboardEvent) {
-  if (isLoginRoute.value || e.defaultPrevented) return
+  if (isLoginRoute.value || e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return
   if (e.key === 'Escape') {
     if (overlayStore.stack.length > 0) {
       e.preventDefault()
@@ -356,10 +381,16 @@ function onGlobalKeydown(e: KeyboardEvent) {
     triggerFocusSearch()
     return
   }
-  if (e.key === 'c' && !e.metaKey && !e.ctrlKey && !e.altKey && !isInputElement(e.target)) {
+  if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || globalSearchOpen.value ||
+      isInputElement(e.target) || commandPaletteOpen.value || quickTask.value != null ||
+      overlayStore.stack.some(entry => entry.id !== 'task-editor-drawer') ||
+      document.querySelector('[role="dialog"][aria-modal="true"]')) return
+  if (!e.shiftKey && e.key === 'c') {
     e.preventDefault()
-    if (commandPaletteOpen.value) commandPaletteOpen.value = false
     triggerNewTask()
+  } else if (e.shiftKey && e.key.toLowerCase() === 'n') {
+    e.preventDefault()
+    void newPersonalDocument()
   }
 }
 
@@ -369,6 +400,8 @@ onMounted(() => {
 })
 watch(sidebarMode, persistSidebarMode)
 onUnmounted(() => {
+  window.clearTimeout(toastTimer)
+  overlayStore.remove('personal-composer')
   document.removeEventListener('keydown', onGlobalKeydown)
   window.removeEventListener('global-search:open', triggerFocusSearch)
 })
@@ -389,7 +422,16 @@ onUnmounted(() => {
       :projects-collapsed="sidebarCollapsed.projects"
       :favorites="favoriteStore.favorites"
       :favorite-documents="documentFavoriteStore.favorites"
-      :projects="projectStore.projects"
+      :projects="projectStore.pinnedProjects"
+      :spaces="projectStore.activeProjects"
+      :personal-project-id="projectStore.personalProject?.id"
+      @navigate-workspace="router.push($event)"
+      :personal-ready="!!projectStore.personalProject"
+      :creating-document="creatingDocument"
+      @quick-task="triggerNewTask"
+      @quick-document="newPersonalDocument"
+      @personal-tasks="router.push('/personal/tasks')"
+      @personal-documents="router.push('/personal/documents')"
       :route-path="route.path"
       :route-task-id="routeTaskId"
       :active-project-id="projectStore.activeProjectId"
@@ -413,6 +455,21 @@ onUnmounted(() => {
           <NotificationCenter />
       </template>
     </SidebarNavigation>
+    <IssueComposer
+      v-if="quickTask != null"
+      :project-id="quickTask"
+      open
+      @created="showSavedTask"
+      @close="quickTask = null"
+    />
+    <div v-if="savedTask || captureError" class="capture-toast" role="status">
+      <template v-if="captureError">{{ captureError }}</template>
+      <template v-else>
+        {{ t('sidebar.saved') }}
+        <router-link :to="'/personal/tasks/' + savedTask" @click="savedTask = ''">{{ t('taskList.openTask') }}</router-link>
+      </template>
+      <button type="button" :aria-label="t('common.close')" @click="captureError = ''; savedTask = ''">×</button>
+    </div>
     <CreateProjectModal
       :open="createProjectOpen"
       @close="createProjectOpen = false"
@@ -424,16 +481,19 @@ onUnmounted(() => {
       @close="commandPaletteOpen = false"
     />
     <GlobalSearchModal
+      :key="authStore.currentUser?.id"
+      :personal-project-id="projectStore.personalProject?.id"
       :open="globalSearchOpen"
       @close="globalSearchOpen = false"
       @select="openGlobalSearchResult"
     />
     <main class="main" :class="{ 'main--task-workspace': isTaskWorkspaceRoute }">
-      <div v-if="showEmptyProjects" class="empty-projects">
-        <p>{{ t('emptyState.noProjects') }}</p>
+      <div v-if="invalidProject || (projectStore.loadFailed && !projectStore.projects.length)" class="empty-projects" role="status">
+        <p>{{ t(projectStore.loadFailed ? 'projectDirectory.loadFailed' : 'projectDirectory.noAccess') }}</p>
+        <button type="button" @click="projectStore.fetchProjects().catch(() => {})">{{ t('common.retry') }}</button>
       </div>
-      <div v-else-if="showSelectProject" class="empty-projects">
-        <p>{{ t('emptyState.selectProject') }}</p>
+      <div v-else-if="personalUnavailable" class="empty-projects" role="status">
+        <p v-if="projectStore.loaded">{{ t('sidebar.personalMissing') }}</p>
       </div>
       <router-view v-else />
     </main>
@@ -441,6 +501,24 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.capture-toast {
+  position: fixed;
+  z-index: 1500;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  padding: 10px 14px;
+  border-radius: 10px;
+  box-shadow: var(--shadow-pill);
+}
+.capture-toast a { color: var(--color-accent); }
+.capture-toast button { background: transparent; border: 0; color: inherit; cursor: pointer; }
+
 .app-layout {
   display: flex;
   height: 100vh;
@@ -453,6 +531,7 @@ onUnmounted(() => {
 }
 .main {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
   display: flex;

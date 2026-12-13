@@ -5,7 +5,7 @@ import type { Task } from '../types/domain'
 import { taskApi } from '../services/api/task'
 import TaskCardPreview from './TaskCardPreview.vue'
 
-const task: Task = { id: 'ENG-1', title: '任务标题', status: 'in_progress', priority: 'high', progressPercent: 36, description: '**详情内容**', createdAt: 0, updatedAt: 0 }
+const task: Task = { id: 'ENG-1', title: '任务标题', status: 'in_progress', priority: 'high', assignees: [], progressPercent: 36, description: '**详情内容**', createdAt: 0, updatedAt: 0 }
 const today = new Date(2026, 10, 30)
 
 afterEach(() => {

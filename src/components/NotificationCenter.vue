@@ -4,11 +4,14 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Bell } from 'lucide-vue-next'
 import { useNotificationStore } from '../store/notificationStore'
+import { useProjectStore } from '../store/projectStore'
+import { buildTaskRoute, displayTaskKey } from '../utils/taskRoute'
 import { bodyToPlainText } from '../utils/blockNoteHtml'
 
 const { t } = useI18n()
 const router = useRouter()
 const store = useNotificationStore()
+const projectStore = useProjectStore()
 
 const open = ref(false)
 const rootRef = ref<HTMLElement | null>(null)
@@ -40,10 +43,10 @@ onUnmounted(() => {
   detachClickOutside()
 })
 
-async function onItemClick(id: number, taskKey: string) {
+async function onItemClick(id: number, taskKey: string, projectId: number) {
   await store.markRead(id)
   open.value = false
-  await router.push({ path: `/tasks/${encodeURIComponent(taskKey)}` })
+  await router.push(buildTaskRoute(taskKey, projectId, projectStore.personalProject?.id))
 }
 
 async function onMarkAll() {
@@ -78,10 +81,10 @@ async function onMarkAll() {
             type="button"
             class="notification-item"
             :class="{ unread: !n.readAt }"
-            @click="onItemClick(n.id, n.taskKey)"
+            @click="onItemClick(n.id, n.taskKey, n.projectId)"
           >
-            <span v-if="n.type === 'assignment'" class="notification-item-type">{{ t('notifications.assignedIssue', { key: n.taskKey }) }}</span>
-            <span v-else-if="n.type === 'mention'" class="notification-item-type">{{ t('notifications.mentionInIssue', { key: n.taskKey }) }}</span>
+            <span v-if="n.type === 'assignment'" class="notification-item-type">{{ t('notifications.assignedIssue', { key: displayTaskKey(n.taskKey, n.projectId === projectStore.personalProject?.id) }) }}</span>
+            <span v-else-if="n.type === 'mention'" class="notification-item-type">{{ t('notifications.mentionInIssue', { key: displayTaskKey(n.taskKey, n.projectId === projectStore.personalProject?.id) }) }}</span>
             <span v-if="n.summary" class="notification-item-summary">{{ n.type === 'mention' ? bodyToPlainText(n.summary) : n.summary }}</span>
           </button>
         </li>

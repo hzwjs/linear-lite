@@ -23,8 +23,10 @@ let instances: MockEventSource[] = []
 
 class MockEventSource {
   url: string
+  listeners = new Map<string, () => void>()
   onerror: ((ev: Event) => void) | null = null
   addEventListener(_type: string, cb: () => void) {
+    this.listeners.set(_type, cb)
     if (_type === 'open') {
       queueMicrotask(() => cb())
     }
@@ -79,6 +81,29 @@ describe('notificationStore SSE', () => {
     expect(instances[1]!.close).toHaveBeenCalledOnce()
     document.dispatchEvent(new Event('visibilitychange'))
     expect(instances).toHaveLength(2)
+  })
+
+  it('invalidates in-flight notification reads when project visibility changes', async () => {
+    const store = useNotificationStore()
+    store.connectStream()
+    const row = { id: 7, type: 'assignment', taskKey: 'T-1', projectId: 2, commentId: null,
+      summary: 'Archived', readAt: null, createdAt: '' }
+    let resolveCount!: (count: number) => void
+    let resolveList!: (rows: typeof row[]) => void
+    vi.mocked(notificationsApi.unreadCount).mockReturnValueOnce(new Promise(resolve => { resolveCount = resolve }))
+    vi.mocked(notificationsApi.list).mockReturnValueOnce(new Promise(resolve => { resolveList = resolve }))
+    store.items = [row]
+    store.unreadCount = 1
+    const stale = Promise.all([store.refreshUnread(), store.fetchList()])
+    instances[0]!.listeners.get('notification-visibility')!()
+    await Promise.resolve()
+    resolveCount(1)
+    resolveList([row])
+    await stale
+    expect(store.items).toEqual([])
+    expect(store.unreadCount).toBe(0)
+    expect(store.loading).toBe(false)
+    store.disconnectStream()
   })
 
   it('schedules reconnect after EventSource error', async () => {

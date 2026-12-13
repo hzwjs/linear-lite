@@ -163,7 +163,7 @@ class ProjectDocumentCommandServiceTest {
 
         assertEquals(session, response.collaborationSession());
         assertEquals(directResponse, response.document());
-        verify(accessGuard).requireMember(4L, 7L);
+        verify(accessGuard).requireWritable(4L, 7L);
         verify(queryService, org.mockito.Mockito.never()).toResponse(any(ProjectDocument.class), eq(false));
     }
 

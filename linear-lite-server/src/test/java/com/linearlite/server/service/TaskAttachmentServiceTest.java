@@ -1,7 +1,5 @@
 package com.linearlite.server.service;
 
-import com.linearlite.server.config.R2StorageProperties;
-import com.linearlite.server.dto.ImageUploadResponse;
 import com.linearlite.server.entity.Task;
 import com.linearlite.server.entity.TaskAttachment;
 import com.linearlite.server.exception.ForbiddenOperationException;
@@ -30,13 +28,11 @@ import static org.mockito.Mockito.when;
 class TaskAttachmentServiceTest {
 
     @Mock
-    private TaskQueryService taskQueryService;
+    private TaskPermissionGuard permissions;
     @Mock
     private TaskAttachmentMapper taskAttachmentMapper;
     @Mock
     private ObjectStorageService objectStorageService;
-    @Mock
-    private R2StorageProperties r2StorageProperties;
     @Mock
     private MultipartFile multipartFile;
 
@@ -45,7 +41,7 @@ class TaskAttachmentServiceTest {
     @BeforeEach
     void setUp() {
         taskAttachmentService = new TaskAttachmentService(
-                taskQueryService, taskAttachmentMapper, objectStorageService, r2StorageProperties, 10 * 1024 * 1024L);
+                permissions, taskAttachmentMapper, objectStorageService, 10 * 1024 * 1024L);
     }
 
     @Test
@@ -53,12 +49,12 @@ class TaskAttachmentServiceTest {
         Task task = new Task();
         task.setId(1L);
         task.setTaskKey("ENG-1");
-        when(taskQueryService.getByKeyOrThrow("ENG-1", 10L)).thenReturn(task);
+        when(permissions.requireTaskAccessByKey("ENG-1", 10L)).thenReturn(task);
         when(multipartFile.getOriginalFilename()).thenReturn("doc.pdf");
         when(multipartFile.getSize()).thenReturn(1024L);
         when(multipartFile.getContentType()).thenReturn("application/pdf");
         when(objectStorageService.uploadAttachment(multipartFile, 1L))
-                .thenReturn(new ImageUploadResponse("https://r2.example.com/attachments/1/uuid-doc.pdf", "attachments/1/uuid-doc.pdf"));
+                .thenReturn("attachments/1/uuid-doc.pdf");
 
         when(taskAttachmentMapper.insert(any(TaskAttachment.class))).thenAnswer(inv -> {
             TaskAttachment att = inv.getArgument(0);
@@ -84,7 +80,8 @@ class TaskAttachmentServiceTest {
         assertEquals(1L, response.getTaskId());
         assertEquals("doc.pdf", response.getFileName());
         assertEquals(1024L, response.getFileSize());
-        assertEquals("https://r2.example.com/attachments/1/uuid-doc.pdf", response.getUrl());
+        assertEquals("/api/tasks/ENG-1/attachments/100/download", response.getUrl());
+        verify(permissions).lockForWrite(task, 10L);
         verify(taskAttachmentMapper).insert(any(TaskAttachment.class));
         verify(objectStorageService).uploadAttachment(multipartFile, 1L);
     }
@@ -93,8 +90,8 @@ class TaskAttachmentServiceTest {
     void listByTaskKeyReturnsMappedList() {
         Task task = new Task();
         task.setId(1L);
-        when(taskQueryService.getByKeyOrThrow("ENG-1", 10L)).thenReturn(task);
-        when(r2StorageProperties.getPublicBaseUrl()).thenReturn("https://r2.example.com");
+        when(permissions.requireTaskAccessByKey("ENG-1", 10L)).thenReturn(task);
+        task.setTaskKey("ENG-1");
         TaskAttachment att = new TaskAttachment();
         att.setId(1L);
         att.setTaskId(1L);
@@ -109,14 +106,27 @@ class TaskAttachmentServiceTest {
 
         assertEquals(1, list.size());
         assertEquals("abc.pdf", list.get(0).getFileName());
-        assertEquals("https://r2.example.com/attachments/1/abc.pdf", list.get(0).getUrl());
+        assertEquals("/api/tasks/ENG-1/attachments/1/download", list.get(0).getUrl());
+    }
+
+    @Test
+    void movedTaskRejectsBothTheOldKeyAndANonMemberUsingTheNewKey() {
+        when(permissions.requireTaskAccessByKey("OLD-1", 10L)).thenThrow(new ResourceNotFoundException("任务不存在"));
+        when(permissions.requireTaskAccessByKey("NEW-5", 10L)).thenThrow(new ForbiddenOperationException("不是成员"));
+        assertThrows(ResourceNotFoundException.class,
+                () -> taskAttachmentService.getAttachmentForDownload("OLD-1", 5L, 10L));
+        assertThrows(ForbiddenOperationException.class,
+                () -> taskAttachmentService.getAttachmentForDownload("NEW-5", 5L, 10L));
+        assertThrows(ForbiddenOperationException.class,
+                () -> taskAttachmentService.listByTaskKey("NEW-5", 10L));
+        org.mockito.Mockito.verifyNoInteractions(taskAttachmentMapper, objectStorageService);
     }
 
     @Test
     void deleteRemovesFromDbAndCallsStorage() {
         Task task = new Task();
         task.setId(1L);
-        when(taskQueryService.getByKeyOrThrow("ENG-1", 10L)).thenReturn(task);
+        when(permissions.requireTaskAccessByKey("ENG-1", 10L)).thenReturn(task);
         TaskAttachment att = new TaskAttachment();
         att.setId(50L);
         att.setTaskId(1L);
@@ -133,7 +143,7 @@ class TaskAttachmentServiceTest {
     void deleteWhenAttachmentNotFoundThrows() {
         Task task = new Task();
         task.setId(1L);
-        when(taskQueryService.getByKeyOrThrow("ENG-1", 10L)).thenReturn(task);
+        when(permissions.requireTaskAccessByKey("ENG-1", 10L)).thenReturn(task);
         when(taskAttachmentMapper.selectByIdForUpdate(999L, 1L)).thenReturn(null);
 
         assertThrows(ResourceNotFoundException.class,
@@ -143,7 +153,7 @@ class TaskAttachmentServiceTest {
 
     @Test
     void uploadWhenNotMemberThrows() {
-        when(taskQueryService.getByKeyOrThrow(eq("ENG-1"), eq(10L))).thenThrow(new ForbiddenOperationException("你不是该项目成员"));
+        when(permissions.requireTaskAccessByKey(eq("ENG-1"), eq(10L))).thenThrow(new ForbiddenOperationException("你不是该项目成员"));
 
         assertThrows(ForbiddenOperationException.class,
                 () -> taskAttachmentService.upload("ENG-1", multipartFile, 10L));
@@ -154,7 +164,7 @@ class TaskAttachmentServiceTest {
     void downloadRejectsWhenFileSizeMissing() {
         Task task = new Task();
         task.setId(1L);
-        when(taskQueryService.getByKeyOrThrow("ENG-1", 10L)).thenReturn(task);
+        when(permissions.requireTaskAccessByKey("ENG-1", 10L)).thenReturn(task);
         TaskAttachment att = new TaskAttachment();
         att.setId(51L);
         att.setTaskId(1L);
@@ -173,7 +183,7 @@ class TaskAttachmentServiceTest {
     void downloadReturnsStreamWhenFileSizeValid() {
         Task task = new Task();
         task.setId(1L);
-        when(taskQueryService.getByKeyOrThrow("ENG-1", 10L)).thenReturn(task);
+        when(permissions.requireTaskAccessByKey("ENG-1", 10L)).thenReturn(task);
         TaskAttachment att = new TaskAttachment();
         att.setId(52L);
         att.setTaskId(1L);

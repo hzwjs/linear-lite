@@ -6,6 +6,7 @@ import type { TaskImportResponse } from '../services/api/types'
 import type { User } from '../types/domain'
 import { useI18n } from 'vue-i18n'
 import { getPriorityLabel, getStatusLabel } from '../utils/enumLabels'
+import { userAssigneeKey } from '../utils/assigneeKey'
 import TaskStatusIcon from './TaskStatusIcon.vue'
 import {
   autoMapTaskImportColumns,
@@ -144,13 +145,14 @@ function goBack() {
   emit('close')
 }
 
+const userNameByAssigneeKey = computed(() => new Map(props.users.map((user) => [userAssigneeKey(user.id), user.username])))
+
 function previewAssigneeLabel(row: TaskImportPreviewRow) {
-  if (row.assignee?.kind === 'reference') {
-    const userId = Number(row.assignee.key.slice('user:'.length))
-    return props.users.find((user) => user.id === userId)?.username ?? row.assignee.key
-  }
-  if (row.assignee?.kind === 'external') return row.assignee.displayName.trim()
-  return t('common.unassigned')
+  if (!row.assignees.length) return t('common.unassigned')
+  return row.assignees.map((assignee) => assignee.kind === 'external'
+    ? assignee.displayName
+    : userNameByAssigneeKey.value.get(assignee.key)!
+  ).join(', ')
 }
 
 function downloadTemplate() {

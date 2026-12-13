@@ -284,30 +284,29 @@ public class McpToolRegistry {
     private Object createTask(JsonNode rawArguments, Long userId) {
         JsonNode arguments = McpArgumentValidator.object(rawArguments);
         McpArgumentValidator.fields(arguments, "projectId", "parentId", "title", "description", "status",
-                "priority", "assigneeKey", "dueDate", "plannedStartDate", "progressPercent", "labels");
+                "priority", "assigneeKeys", "dueDate", "plannedStartDate", "progressPercent", "labels");
         Long projectId = requiredLong(arguments, "projectId");
         Long parentId = McpArgumentValidator.optionalLong(arguments, "parentId");
         String title = McpArgumentValidator.requiredText(arguments, "title", 256);
         String description = taskDescription(arguments);
         String status = optionalEnum(arguments, "status", STATUSES);
         String priority = optionalEnum(arguments, "priority", PRIORITIES);
-        String assigneeKey = McpArgumentValidator.optionalText(arguments, "assigneeKey", 64);
+        List<String> assigneeKeys = McpArgumentValidator.optionalStringList(arguments, "assigneeKeys", 64);
         LocalDate dueDate = McpArgumentValidator.optionalDate(arguments, "dueDate");
         LocalDate plannedStartDate = McpArgumentValidator.optionalDate(arguments, "plannedStartDate");
         Integer progress = McpArgumentValidator.optionalInteger(arguments, "progressPercent", 0, 100);
         List<TaskLabelItemRequest> labels = McpArgumentValidator.optionalLabels(arguments, "labels");
         return taskCommandService.create(
-                projectId, userId, parentId, title, description, status, priority, assigneeKey,
+                projectId, userId, parentId, title, description, status, priority, assigneeKeys,
                 dueDate, plannedStartDate, progress, labels);
     }
 
     private Object updateTask(JsonNode rawArguments, Long userId) {
         JsonNode arguments = McpArgumentValidator.object(rawArguments);
         McpArgumentValidator.fields(arguments, "taskKey", "title", "parentId", "clearParent", "description",
-                "status", "priority", "assigneeKey", "clearAssignee", "dueDate", "clearDueDate",
+                "status", "priority", "assigneeKeys", "dueDate", "clearDueDate",
                 "plannedStartDate", "clearPlannedStart", "progressPercent", "labels");
         rejectBoth(arguments, "parentId", "clearParent");
-        rejectBoth(arguments, "assigneeKey", "clearAssignee");
         rejectBoth(arguments, "dueDate", "clearDueDate");
         rejectBoth(arguments, "plannedStartDate", "clearPlannedStart");
 
@@ -319,8 +318,7 @@ public class McpToolRegistry {
         request.setDescription(taskDescription(arguments));
         request.setStatus(optionalEnum(arguments, "status", STATUSES));
         request.setPriority(optionalEnum(arguments, "priority", PRIORITIES));
-        request.setAssigneeKey(McpArgumentValidator.optionalText(arguments, "assigneeKey", 64));
-        request.setClearAssignee(McpArgumentValidator.optionalBoolean(arguments, "clearAssignee"));
+        request.setAssigneeKeys(McpArgumentValidator.optionalStringList(arguments, "assigneeKeys", 64));
         request.setDueDate(McpArgumentValidator.optionalDate(arguments, "dueDate"));
         request.setClearDueDate(McpArgumentValidator.optionalBoolean(arguments, "clearDueDate"));
         request.setPlannedStartDate(McpArgumentValidator.optionalDate(arguments, "plannedStartDate"));
@@ -441,8 +439,7 @@ public class McpToolRegistry {
             putNullable(task, "title", item.getTitle());
             putNullable(task, "status", item.getStatus());
             putNullable(task, "progressPercent", item.getProgressPercent());
-            putNullable(task, "assigneeKey", item.getAssigneeKey());
-            putNullable(task, "assigneeName", item.getAssigneeName());
+            task.set("assignees", objectMapper.valueToTree(item.getAssignees()));
             putNullable(task, "updatedAt", formatBeijingTime(item.getUpdatedAt()));
         }
         result.put("hasMore", hasMore);
@@ -880,7 +877,6 @@ public class McpToolRegistry {
         properties.put("taskKey", stringSchema("对外任务 ID，例如 ENG-1", 1, 32));
         properties.put("parentId", integerSchema("新的父任务数据库 ID"));
         properties.put("clearParent", booleanSchema("是否解除父子关系"));
-        properties.put("clearAssignee", booleanSchema("是否清空负责人"));
         properties.put("clearDueDate", booleanSchema("是否清空截止时间"));
         properties.put("clearPlannedStart", booleanSchema("是否清空计划开始时间"));
         properties.put("labels", labelsSchema());
@@ -921,7 +917,7 @@ public class McpToolRegistry {
 
     private ObjectNode uploadTaskAttachmentDefinition() {
         return tool("upload_task_attachment", "上传任务附件",
-                "将文件上传为任务附件；单文件大小为 1 字节至 10 MiB，支持图片、PDF 等文件。dataBase64 为文件内容的 Base64 编码，不带 data: 前缀。返回附件 id、taskId、fileName、fileSize、contentType、url 等字段。每次调用创建一个附件。",
+                "将文件上传为任务附件；单文件大小为 1 字节至 10 MiB，支持图片、PDF 等文件。dataBase64 为文件内容的 Base64 编码，不带 data: 前缀。返回附件 id、taskId、fileName、fileSize、contentType 和需登录鉴权的相对下载路径 url。每次调用创建一个附件。",
                 objectSchema(Map.of(
                         "taskKey", stringSchema("任务编号，如 ENG-1", 1, 32),
                         "fileName", stringSchema("附件文件名，含扩展名", 1, 255),
@@ -942,7 +938,7 @@ public class McpToolRegistry {
         properties.put("cursor", stringSchema("前页 nextCursor 值", 1, 20));
         properties.put("limit", integerRangeSchema("每页任务数；省略值为 100", 1, 200));
         properties.put("status", enumSchema("任务状态筛选；省略参数代表各状态", STATUSES));
-        properties.put("assigneeKey", stringSchema("负责人键筛选；省略参数代表全部负责人", 1, 64));
+        properties.put("assigneeKey", stringSchema("按负责人键筛选；任务包含该负责人即匹配，省略参数时返回全部任务", 1, 64));
         return tool("list_project_tasks", "枚举项目任务",
                 "项目任务分页快照，覆盖各状态、各负责人和 0% 任务；status 与 assigneeKey 参数控制筛选。游标按任务 ID 递增；hasMore=true 时传 nextCursor 读取后页，hasMore=false 表示终页。",
                 objectSchema(properties, "projectId"), true, true);
@@ -965,7 +961,7 @@ public class McpToolRegistry {
         properties.put("cursor", stringSchema("前页 nextCursor 值", 1, 20));
         properties.put("limit", integerRangeSchema("每页变化数；省略值为 100", 1, 200));
         return tool("list_task_changes", "读取任务状态变化",
-                "项目 progressPercent/status 活动查询；from 含边界、to 不含边界，时间转为 Asia/Shanghai。hasMore=true 时传 nextCursor 读取后页。日报规则：根据同项目当前快照，纳入 progressPercent 大于 0 且 status 或 progressPercent 存在变化的任务；当前 0% 任务排除，含 status 变化；0% 升至正数且存在进度变化记录时纳入。描述、assigneeKey、updatedAt 变化不代表进度变化。历史完整性见结果 historyNote。",
+                "项目 progressPercent/status 活动查询；from 含边界、to 不含边界，时间转为 Asia/Shanghai。hasMore=true 时传 nextCursor 读取后页。日报规则：根据同项目当前快照，纳入 progressPercent 大于 0 且 status 或 progressPercent 存在变化的任务；当前 0% 任务排除，含 status 变化；0% 升至正数且存在进度变化记录时纳入。描述、assignees、updatedAt 变化不代表进度变化。历史完整性见结果 historyNote。",
                 objectSchema(properties, "projectId", "from", "to"), true, true);
     }
 
@@ -1179,7 +1175,11 @@ public class McpToolRegistry {
                 0, 100_000));
         properties.put("status", enumSchema("任务状态", STATUSES));
         properties.put("priority", enumSchema("任务优先级", PRIORITIES));
-        properties.put("assigneeKey", stringSchema("负责人键，例如 user:123 或 external:45", 1, 64));
+        ObjectNode assigneeKeys = objectMapper.createObjectNode();
+        assigneeKeys.put("type", "array");
+        assigneeKeys.put("description", "负责人键集合；空数组清空，更新时省略保持不变");
+        assigneeKeys.set("items", stringSchema("负责人键，例如 user:123 或 external:45", 1, 64));
+        properties.put("assigneeKeys", assigneeKeys);
         properties.put("dueDate", dateTimeSchema("截止时间"));
         properties.put("plannedStartDate", dateTimeSchema("计划开始时间"));
         properties.put("progressPercent", integerRangeSchema("完成进度", 0, 100));

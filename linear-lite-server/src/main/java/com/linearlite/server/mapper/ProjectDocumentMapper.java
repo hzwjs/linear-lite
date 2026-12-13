@@ -28,6 +28,7 @@ public interface ProjectDocumentMapper extends BaseMapper<ProjectDocument> {
                    d.content_format AS contentFormat
             FROM project_document_favorites favorite
             INNER JOIN project_documents d ON d.id = favorite.document_id
+            INNER JOIN projects p ON p.id = d.project_id AND p.archived_at IS NULL
             INNER JOIN project_members member
               ON member.project_id = d.project_id AND member.user_id = favorite.user_id
             WHERE favorite.user_id = #{userId}
@@ -47,31 +48,52 @@ public interface ProjectDocumentMapper extends BaseMapper<ProjectDocument> {
     })
     List<ProjectDocumentTreeNode> selectFavoriteTreeNodes(@Param("userId") Long userId);
 
-    /** 文档树只读取结构字段，禁止通用实体查询把所有 LONGTEXT 正文加载到服务端。 */
+    record IndexQuery(Long userId, List<Long> projectIds, Long parentDocumentId, boolean recent,
+                      boolean archived, boolean includeArchivedProject, Integer limit, long offset) {}
+
+    // 列表与总数共用同一可见范围。项目单页可显式读取已归档项目。
+    String INDEX_SCOPE = """
+            FROM project_documents d
+            INNER JOIN projects p ON p.id = d.project_id
+            INNER JOIN project_members m ON m.project_id = d.project_id AND m.user_id = #{userId}
+            LEFT JOIN project_document_favorites favorite
+                ON favorite.document_id = d.id AND favorite.user_id = #{userId}
+            WHERE 1 = 1
+            <if test="!includeArchivedProject">AND p.archived_at IS NULL</if>
+            <choose>
+                <when test="archived">AND d.archived_at IS NOT NULL</when>
+                <otherwise>AND d.archived_at IS NULL</otherwise>
+            </choose>
+            <if test="!projectIds.isEmpty()">
+                AND d.project_id IN
+                <foreach collection="projectIds" item="pid" open="(" separator="," close=")">#{pid}</foreach>
+            </if>
+            <if test="parentDocumentId != null">
+                <choose>
+                    <when test="parentDocumentId == 0">AND d.parent_document_id IS NULL</when>
+                    <otherwise>AND d.parent_document_id = #{parentDocumentId}</otherwise>
+                </choose>
+            </if>
+            """;
+
+    @Select("<script>SELECT COUNT(*) " + INDEX_SCOPE + "</script>")
+    long countIndex(IndexQuery query);
+
     @Select("""
             <script>
-            SELECT d.id,
-                   d.project_id AS projectId,
-                   d.parent_document_id AS parentDocumentId,
-                   d.title,
-                   d.sort_order AS sortOrder,
-                   d.version,
-                   favorite.id IS NOT NULL AS favorited,
-                   d.updated_at AS updatedAt,
+            SELECT d.id, d.project_id AS projectId, d.parent_document_id AS parentDocumentId,
+                   d.title, d.sort_order AS sortOrder, d.version,
+                   favorite.id IS NOT NULL AS favorited, d.updated_at AS updatedAt,
                    d.content_format AS contentFormat
-            FROM project_documents d
-            LEFT JOIN project_document_favorites favorite
-              ON favorite.document_id = d.id AND favorite.user_id = #{userId}
-            WHERE d.project_id = #{projectId}
+            """ + INDEX_SCOPE + """
             <choose>
-                <when test="archived">
-                    AND d.archived_at IS NOT NULL
-                </when>
+                <when test="recent">ORDER BY d.updated_at DESC, d.id DESC</when>
                 <otherwise>
-                    AND d.archived_at IS NULL
+                    ORDER BY p.kind = 'PERSONAL' DESC, m.sort_order, d.project_id,
+                             d.parent_document_id, d.sort_order, d.id
                 </otherwise>
             </choose>
-            ORDER BY d.parent_document_id ASC, d.sort_order ASC, d.id ASC
+            <if test="limit != null">LIMIT #{limit} OFFSET #{offset}</if>
             </script>
             """)
     @ConstructorArgs({
@@ -85,10 +107,7 @@ public interface ProjectDocumentMapper extends BaseMapper<ProjectDocument> {
             @Arg(column = "updatedAt", javaType = java.time.LocalDateTime.class),
             @Arg(column = "contentFormat", javaType = String.class)
     })
-    List<ProjectDocumentTreeNode> selectTreeNodes(
-            @Param("projectId") Long projectId,
-            @Param("userId") Long userId,
-            @Param("archived") boolean archived);
+    List<ProjectDocumentTreeNode> selectIndex(IndexQuery query);
 
     /** 按精确标题查询当前用户可访问的文档，标题重复时由查询服务拒绝不确定结果。 */
     @Select("""
@@ -96,7 +115,8 @@ public interface ProjectDocumentMapper extends BaseMapper<ProjectDocument> {
             FROM project_documents d
             INNER JOIN project_members member
               ON member.project_id = d.project_id AND member.user_id = #{userId}
-            WHERE d.title = #{title}
+            INNER JOIN projects p ON p.id = d.project_id AND p.archived_at IS NULL
+            WHERE d.title = #{title} AND d.archived_at IS NULL
             ORDER BY d.id ASC
             """)
     List<ProjectDocument> selectAccessibleByTitle(
@@ -193,6 +213,24 @@ public interface ProjectDocumentMapper extends BaseMapper<ProjectDocument> {
 
     @Select("SELECT id FROM project_documents WHERE project_id = #{projectId} ORDER BY id ASC")
     List<Long> selectProjectDocumentIds(@Param("projectId") Long projectId);
+
+    @Select("SELECT EXISTS (SELECT 1 FROM project_document_collab_state WHERE document_id = #{id} AND transition_id IS NOT NULL)")
+    boolean hasTransition(@Param("id") Long id);
+
+    // 拿到项目锁后复核归属和协同围栏，防止等待期间发生移动或归档。
+    @Select("""
+            SELECT NOT EXISTS (
+                SELECT 1 FROM project_documents d
+                JOIN projects p ON p.id = d.project_id AND p.archived_at IS NULL
+                LEFT JOIN project_document_collab_state s ON s.document_id = d.id
+                WHERE d.id = #{documentId} AND d.project_id = #{projectId}
+                    AND d.archived_at IS NULL AND s.transition_id IS NULL
+            )
+            """)
+    boolean mutationBlocked(@Param("documentId") Long documentId, @Param("projectId") Long projectId);
+
+    @Select("SELECT EXISTS (SELECT 1 FROM projects WHERE id = #{projectId} AND archived_at IS NOT NULL)")
+    boolean projectArchived(@Param("projectId") Long projectId);
 
     /** 项目行是文档树写入的固定互斥点，即使项目尚无文档也能串行化首次创建。 */
     @Select("SELECT id FROM projects WHERE id = #{projectId} FOR UPDATE")

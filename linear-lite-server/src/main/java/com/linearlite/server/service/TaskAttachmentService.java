@@ -1,9 +1,7 @@
 package com.linearlite.server.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.linearlite.server.config.R2StorageProperties;
 import com.linearlite.server.dto.AttachmentDownload;
-import com.linearlite.server.dto.ImageUploadResponse;
 import com.linearlite.server.dto.TaskAttachmentResponse;
 import com.linearlite.server.entity.Task;
 import com.linearlite.server.entity.TaskAttachment;
@@ -14,41 +12,41 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.util.UriComponentsBuilder;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Service
 public class TaskAttachmentService {
 
-    private final TaskQueryService taskQueryService;
+    private final TaskPermissionGuard permissions;
     private final TaskAttachmentMapper taskAttachmentMapper;
     private final ObjectStorageService objectStorageService;
-    private final R2StorageProperties r2StorageProperties;
     private final long maxDownloadBytes;
     @Autowired
     private TaskCommentAttachmentService commentAttachmentService;
 
-    public TaskAttachmentService(TaskQueryService taskQueryService,
+    public TaskAttachmentService(TaskPermissionGuard permissions,
                                 TaskAttachmentMapper taskAttachmentMapper,
                                 ObjectStorageService objectStorageService,
-                                R2StorageProperties r2StorageProperties,
                                 @Value("${app.storage.max-download-bytes:10485760}") long maxDownloadBytes) {
-        this.taskQueryService = taskQueryService;
+        this.permissions = permissions;
         this.taskAttachmentMapper = taskAttachmentMapper;
         this.objectStorageService = objectStorageService;
-        this.r2StorageProperties = r2StorageProperties;
         this.maxDownloadBytes = maxDownloadBytes;
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public TaskAttachmentResponse upload(String taskKey, MultipartFile file, Long userId) {
-        Task task = taskQueryService.getByKeyOrThrow(taskKey, userId);
-        ImageUploadResponse uploaded = objectStorageService.uploadAttachment(file, task.getId());
+        Task task = permissions.requireTaskAccessByKey(taskKey, userId);
+        permissions.lockForWrite(task, userId);
+        String objectKey = objectStorageService.uploadAttachment(file, task.getId());
 
         TaskAttachment attachment = new TaskAttachment();
         attachment.setTaskId(task.getId());
-        attachment.setObjectKey(uploaded.getKey());
+        attachment.setObjectKey(objectKey);
         attachment.setFileName(file.getOriginalFilename() != null ? file.getOriginalFilename() : "file");
         attachment.setFileSize(file.getSize());
         attachment.setContentType(file.getContentType());
@@ -57,29 +55,22 @@ public class TaskAttachmentService {
         taskAttachmentMapper.insert(attachment);
         TaskAttachment inserted = taskAttachmentMapper.selectById(attachment.getId());
 
-        TaskAttachmentResponse response = new TaskAttachmentResponse();
-        response.setId(inserted.getId());
-        response.setTaskId(inserted.getTaskId());
-        response.setObjectKey(inserted.getObjectKey());
-        response.setFileName(inserted.getFileName());
-        response.setFileSize(inserted.getFileSize());
-        response.setContentType(inserted.getContentType());
-        response.setUrl(uploaded.getUrl());
-        response.setCreatedAt(BeijingTime.atOffset(inserted.getCreatedAt()));
-        return response;
+        return toResponse(inserted, task.getTaskKey());
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<TaskAttachmentResponse> listByTaskKey(String taskKey, Long userId) {
-        Task task = taskQueryService.getByKeyOrThrow(taskKey, userId);
+        Task task = permissions.requireTaskAccessByKey(taskKey, userId);
         List<TaskAttachment> list = taskAttachmentMapper.selectList(
                 new LambdaQueryWrapper<TaskAttachment>()
                         .eq(TaskAttachment::getTaskId, task.getId())
                         .orderByAsc(TaskAttachment::getCreatedAt));
-        return list.stream().map(this::toResponse).collect(Collectors.toList());
+        return list.stream().map(att -> toResponse(att, task.getTaskKey())).toList();
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AttachmentDownload getAttachmentForDownload(String taskKey, Long attachmentId, Long userId) {
-        Task task = taskQueryService.getByKeyOrThrow(taskKey, userId);
+        Task task = permissions.requireTaskAccessByKey(taskKey, userId);
         TaskAttachment attachment = taskAttachmentMapper.selectOne(
                 new LambdaQueryWrapper<TaskAttachment>()
                         .eq(TaskAttachment::getId, attachmentId)
@@ -102,7 +93,8 @@ public class TaskAttachmentService {
 
     @Transactional(rollbackFor = Exception.class)
     public void delete(String taskKey, Long attachmentId, Long userId) {
-        Task task = taskQueryService.getByKeyOrThrow(taskKey, userId);
+        Task task = permissions.requireTaskAccessByKey(taskKey, userId);
+        permissions.lockForWrite(task, userId);
         TaskAttachment attachment = taskAttachmentMapper.selectByIdForUpdate(attachmentId, task.getId());
         if (attachment == null) {
             throw new ResourceNotFoundException("附件不存在: " + attachmentId);
@@ -119,24 +111,18 @@ public class TaskAttachmentService {
         }
     }
 
-    private TaskAttachmentResponse toResponse(TaskAttachment att) {
+    private TaskAttachmentResponse toResponse(TaskAttachment att, String taskKey) {
         TaskAttachmentResponse response = new TaskAttachmentResponse();
         response.setId(att.getId());
         response.setTaskId(att.getTaskId());
-        response.setObjectKey(att.getObjectKey());
         response.setFileName(att.getFileName());
         response.setFileSize(att.getFileSize());
         response.setContentType(att.getContentType());
-        response.setUrl(buildPublicUrl(att.getObjectKey()));
+        // 上传和列表只返回走任务鉴权的下载路径。移动后旧编号不再能下载。
+        response.setUrl(UriComponentsBuilder.fromPath("/api/tasks")
+                .pathSegment(taskKey, "attachments", String.valueOf(att.getId()), "download")
+                .build().encode().toUriString());
         response.setCreatedAt(BeijingTime.atOffset(att.getCreatedAt()));
         return response;
-    }
-
-    private String buildPublicUrl(String key) {
-        String baseUrl = r2StorageProperties.getPublicBaseUrl();
-        if (baseUrl == null || baseUrl.isBlank()) {
-            return "";
-        }
-        return baseUrl.replaceAll("/+$", "") + "/" + key;
     }
 }

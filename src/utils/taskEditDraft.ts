@@ -1,6 +1,6 @@
-import type { Priority, Status } from '../types/domain'
+import type { Priority, Status, Task } from '../types/domain'
 
-const STORAGE_KEY_PREFIX = 'linear-lite.taskEditDraft.v2:'
+const STORAGE_KEY_PREFIX = 'linear-lite.taskEditDraft.v3:'
 
 export interface TaskEditDraftStored {
   savedAt: number
@@ -8,7 +8,7 @@ export interface TaskEditDraftStored {
   description: string
   status: Status
   priority: Priority
-  assigneeKey: string | null
+  assignees: Task['assignees']
   plannedStartDate: string
   dueDate: string
   progressPercent: number

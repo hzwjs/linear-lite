@@ -76,7 +76,7 @@ class TaskImportServiceTest {
         parentRow.setTitle("Parent");
         parentRow.setStatus("todo");
         parentRow.setPriority("high");
-        parentRow.setAssignee(reference("user:1"));
+        parentRow.setAssignees(List.of(reference("user:1"), reference("user:2")));
 
         TaskImportRowRequest childRow = new TaskImportRowRequest();
         childRow.setImportId("A-2");
@@ -84,13 +84,13 @@ class TaskImportServiceTest {
         childRow.setTitle("Child");
         childRow.setStatus("in_progress");
         childRow.setPriority("medium");
-        childRow.setAssignee(reference("user:2"));
+        childRow.setAssignees(List.of(reference("user:2")));
 
         TaskImportRequest request = new TaskImportRequest();
         request.setProjectId(1L);
         request.setRows(List.of(parentRow, childRow));
 
-        when(projectMapper.selectById(1L)).thenReturn(project);
+        when(projectMapper.selectByIdForUpdate(1L)).thenReturn(project);
         when(taskSequenceService.reserveTaskNumbers(1L, "ENG", 2)).thenReturn(1L);
         doAnswer(invocation -> {
             Task task = invocation.getArgument(0);
@@ -108,10 +108,10 @@ class TaskImportServiceTest {
         assertEquals(1, response.getParentCount());
         assertEquals(1, response.getSubtaskCount());
         assertEquals(2, response.getCreatedCount());
-        assertEquals("user:1", inserted.get(0).getAssigneeKey());
-        assertEquals("user:2", inserted.get(1).getAssigneeKey());
-        verify(inAppNotificationService).notifyTaskAssignment(inserted.get(0));
-        verify(inAppNotificationService).notifyTaskAssignment(inserted.get(1));
+        verify(assigneeService).insertTaskAssignees(101L, List.of("user:1", "user:2"));
+        verify(assigneeService).insertTaskAssignees(102L, List.of("user:2"));
+        verify(inAppNotificationService).notifyTaskAssignment(inserted.get(0), List.of("user:1", "user:2"));
+        verify(inAppNotificationService).notifyTaskAssignment(inserted.get(1), List.of("user:2"));
         verify(taskMapper).updateById(org.mockito.ArgumentMatchers.argThat(task ->
                 task.getId().equals(102L) && task.getParentId().equals(101L)
         ));
@@ -132,13 +132,13 @@ class TaskImportServiceTest {
         TaskAssigneeImport external = new TaskAssigneeImport();
         external.setKind("external");
         external.setDisplayName("  外部处理人  ");
-        row.setAssignee(external);
+        row.setAssignees(List.of(reference("user:2"), external, reference("user:2")));
 
         TaskImportRequest request = new TaskImportRequest();
         request.setProjectId(1L);
         request.setRows(List.of(row));
 
-        when(projectMapper.selectById(1L)).thenReturn(project);
+        when(projectMapper.selectByIdForUpdate(1L)).thenReturn(project);
         when(taskSequenceService.reserveTaskNumbers(1L, "ENG", 1)).thenReturn(1L);
         when(assigneeService.registerExternal(1L, "  外部处理人  ")).thenReturn("external:21");
         doAnswer(invocation -> {
@@ -152,18 +152,18 @@ class TaskImportServiceTest {
         ArgumentCaptor<Task> taskCaptor = ArgumentCaptor.forClass(Task.class);
         verify(taskMapper).insert(taskCaptor.capture());
         Task captured = taskCaptor.getValue();
-        assertEquals("external:21", captured.getAssigneeKey());
+        verify(assigneeService).insertTaskAssignees(captured.getId(), List.of("external:21", "user:2"));
     }
 
     @Test
     void importTasksRejectsBlankTitleBeforeWritingOrNotifying() {
         Project project = new Project();
         project.setId(1L);
-        when(projectMapper.selectById(1L)).thenReturn(project);
+        when(projectMapper.selectByIdForUpdate(1L)).thenReturn(project);
         TaskImportRowRequest row = new TaskImportRowRequest();
         row.setImportId("X-1");
         row.setTitle(" \t\n");
-        row.setAssignee(reference("user:2"));
+        row.setAssignees(List.of(reference("user:2")));
         TaskImportRequest request = new TaskImportRequest();
         request.setProjectId(1L);
         request.setRows(List.of(row));
@@ -197,7 +197,7 @@ class TaskImportServiceTest {
         Project project = new Project();
         project.setId(1L);
         project.setIdentifier("ENG");
-        when(projectMapper.selectById(1L)).thenReturn(project);
+        when(projectMapper.selectByIdForUpdate(1L)).thenReturn(project);
 
         IllegalArgumentException error = Assertions.assertThrows(
                 IllegalArgumentException.class,

@@ -6,7 +6,6 @@ public class TaskAttachmentResponse {
 
     private Long id;
     private Long taskId;
-    private String objectKey;
     private String fileName;
     private Long fileSize;
     private String contentType;
@@ -27,14 +26,6 @@ public class TaskAttachmentResponse {
 
     public void setTaskId(Long taskId) {
         this.taskId = taskId;
-    }
-
-    public String getObjectKey() {
-        return objectKey;
-    }
-
-    public void setObjectKey(String objectKey) {
-        this.objectKey = objectKey;
     }
 
     public String getFileName() {

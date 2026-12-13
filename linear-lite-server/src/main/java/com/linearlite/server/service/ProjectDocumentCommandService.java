@@ -21,6 +21,7 @@ import com.linearlite.server.mapper.ProjectDocumentFavoriteMapper;
 import com.linearlite.server.mapper.ProjectDocumentRevisionMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -114,12 +115,11 @@ public class ProjectDocumentCommandService {
 
     private CreatedResult createInternalWithResult(
             Long projectId, CreateProjectDocumentRequest request, Long userId, LongFunction<String> contentFactory) {
-        projectAccessGuard.requireMember(projectId, userId);
+        projectAccessGuard.requireWritable(projectId, userId);
         String format = requireFormat(request == null ? null : request.contentFormat());
         if (contentFactory != null && !"BLOCKNOTE".equals(format)) {
             throw new IllegalArgumentException("HTML 正文不得经过 BlockNote 转换");
         }
-        documentMapper.lockProjectDocumentMutations(projectId);
         String externalSource = normalizeExternalSource(request == null ? null : request.externalSource());
         String externalSourceId = normalizeExternalSourceId(
                 request == null ? null : request.externalSourceId(), externalSource);
@@ -147,6 +147,7 @@ public class ProjectDocumentCommandService {
             ProjectDocument parent = requireDocument(parentId);
             requireSameProject(projectId, parent);
             requireActive(parent);
+            requireStable(parent);
         }
 
         ProjectDocument document = new ProjectDocument();
@@ -218,11 +219,9 @@ public class ProjectDocumentCommandService {
         return queryService.getDocument(documentId, userId);
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void move(Long documentId, MoveProjectDocumentRequest request, Long userId) {
-        ProjectDocument document = requireAccessibleActiveDocument(documentId, userId);
-        documentMapper.lockProjectDocumentMutations(document.getProjectId());
-        document = requireAccessibleActiveDocument(documentId, userId);
+        ProjectDocument document = lockWritableDocument(documentId, userId);
         if (request == null) {
             throw new IllegalArgumentException("移动参数不能为空");
         }
@@ -231,6 +230,7 @@ public class ProjectDocumentCommandService {
             ProjectDocument targetParent = requireDocument(targetParentId);
             requireSameProject(document.getProjectId(), targetParent);
             requireActive(targetParent);
+            requireStable(targetParent);
             // 后代集合由递归 SQL 给出，禁止把节点移动到自身或任一后代。
             if (documentMapper.selectSubtreeIds(document.getProjectId(), documentId).contains(targetParentId)) {
                 throw new IllegalArgumentException("不能把文档移动到自身或其子文档中");
@@ -327,9 +327,9 @@ public class ProjectDocumentCommandService {
         return queryService.getDocument(documentId, userId);
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public ProjectDocumentResponse addFavorite(Long documentId, Long userId) {
-        ProjectDocument document = requireAccessibleActiveDocument(documentId, userId);
+        ProjectDocument document = lockWritableDocument(documentId, userId);
         Long count = favoriteMapper.selectCount(new LambdaQueryWrapper<ProjectDocumentFavorite>()
                 .eq(ProjectDocumentFavorite::getUserId, userId)
                 .eq(ProjectDocumentFavorite::getDocumentId, documentId));
@@ -342,9 +342,9 @@ public class ProjectDocumentCommandService {
         return queryService.toResponse(document, true);
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public ProjectDocumentResponse removeFavorite(Long documentId, Long userId) {
-        ProjectDocument document = requireAccessibleActiveDocument(documentId, userId);
+        ProjectDocument document = lockWritableDocument(documentId, userId);
         favoriteMapper.delete(new LambdaQueryWrapper<ProjectDocumentFavorite>()
                 .eq(ProjectDocumentFavorite::getUserId, userId)
                 .eq(ProjectDocumentFavorite::getDocumentId, documentId));
@@ -358,6 +358,24 @@ public class ProjectDocumentCommandService {
         return queryService.toResponse(document, favorited);
     }
 
+    private ProjectDocument lockWritableDocument(Long documentId, Long userId) {
+        ProjectDocument observed = requireDocument(documentId);
+        projectAccessGuard.requireWritable(observed.getProjectId(), userId);
+        ProjectDocument current = documentMapper.selectByIdForUpdate(documentId);
+        if (current == null || !observed.getProjectId().equals(current.getProjectId())) {
+            throw new ConflictOperationException("文档已移动，请重新打开");
+        }
+        requireActive(current);
+        requireStable(current);
+        return current;
+    }
+
+    private void requireStable(ProjectDocument document) {
+        if (documentMapper.hasTransition(document.getId())) {
+            throw new ConflictOperationException("文档正在移动、归档或恢复");
+        }
+    }
+
     private ProjectDocument requireAccessibleActiveDocument(Long documentId, Long userId) {
         ProjectDocument document = requireAccessibleDocument(documentId, userId);
         requireActive(document);
@@ -366,7 +384,7 @@ public class ProjectDocumentCommandService {
 
     private ProjectDocument requireAccessibleDocument(Long documentId, Long userId) {
         ProjectDocument document = requireDocument(documentId);
-        projectAccessGuard.requireMember(document.getProjectId(), userId);
+        projectAccessGuard.requireActiveMember(document.getProjectId(), userId);
         return document;
     }
 

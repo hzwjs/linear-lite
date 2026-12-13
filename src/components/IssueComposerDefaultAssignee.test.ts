@@ -56,12 +56,12 @@ function tokenFor(id: number) {
 
 let app: ReturnType<typeof createApp> | null = null
 
-async function mountComposer() {
+async function mountComposer(activeId = 1) {
   localStorage.clear()
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().setSession(tokenFor(SELF_ID), SELF_ID, '黄志文')
-  useProjectStore().setActiveProject(1)
+  useProjectStore().setActiveProject(activeId)
   useAssigneeStore().optionsByProject = { 1: assignees }
   const created: Parameters<ReturnType<typeof useTaskStore>['createTask']>[0][] = []
   const taskStore = useTaskStore()
@@ -72,7 +72,7 @@ async function mountComposer() {
 
   const host = document.createElement('div')
   document.body.appendChild(host)
-  app = createApp(IssueComposer, { open: true })
+  app = createApp(IssueComposer, { open: true, projectId: 1 })
   app.use(pinia)
   app.use(i18n)
   app.mount(host)
@@ -106,14 +106,14 @@ afterEach(() => {
 
 describe('新建任务面板的默认负责人', () => {
   it('打开面板时负责人已选中当前操作用户，并随任务一起提交', async () => {
-    const { created } = await mountComposer()
+    const { created } = await mountComposer(37)
 
     expect(triggerLabel()).toBe('黄志文')
 
     await submit('写周报')
 
     expect(created).toHaveLength(1)
-    expect(created[0]).toMatchObject({ title: '写周报', assigneeKey: `user:${SELF_ID}` })
+    expect(created[0]).toMatchObject({ projectId: 1, title: '写周报', assigneeKeys: [`user:${SELF_ID}`] })
   })
 
   it('手动改成未分配后按未分配提交', async () => {
@@ -128,7 +128,20 @@ describe('新建任务面板的默认负责人', () => {
 
     await submit('写周报')
 
-    expect(created[0]).toMatchObject({ assigneeKey: null })
+    expect(created[0]).toMatchObject({ assigneeKeys: [] })
+  })
+
+  it('adds a second person alongside the default assignee', async () => {
+    const { created } = await mountComposer()
+
+    document.querySelector<HTMLButtonElement>('.composer-property--assignee .assignee-trigger')!.click()
+    await nextTick()
+    document.querySelectorAll<HTMLButtonElement>('.assignee-popover .assignee-option')[1]!.click()
+    await nextTick()
+
+    expect(triggerLabel()).toBe('黄志文, 李明')
+    await submit('共同负责的任务')
+    expect(created[0]).toMatchObject({ assigneeKeys: [`user:${SELF_ID}`, 'user:8'] })
   })
 
   it('创建失败时保留标题并展示错误，重试时提交原有输入', async () => {

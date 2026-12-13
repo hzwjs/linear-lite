@@ -4,8 +4,9 @@ import createProjectModalSource from './components/CreateProjectModal.vue?raw'
 import projectSettingsModalSource from './components/ProjectSettingsModal.vue?raw'
 import projectSettingsDialogSource from './components/ProjectSettingsDialog.vue?raw'
 import taskImportModalSource from './components/TaskImportModal.vue?raw'
-import taskImageNodeViewSource from './components/TaskImageNodeView.vue?raw'
-import tiptapEditorSource from './components/TiptapEditor.vue?raw'
+import issueComposerSource from './components/IssueComposer.vue?raw'
+import attachmentListSource from './components/documents/DocumentAttachmentUploadList.vue?raw'
+import documentEditorSource from './components/documents/DocumentEditor.vue?raw'
 
 describe('secondary modals use i18n helpers', () => {
   beforeEach(() => {
@@ -14,7 +15,7 @@ describe('secondary modals use i18n helpers', () => {
 
   it('routes project modals through translators', () => {
     expect(createProjectModalSource).toContain("const { t } = useI18n()")
-    expect(createProjectModalSource).toContain("{{ t('projectModal.title') }}")
+    expect(createProjectModalSource).toContain(":heading=\"t('projectModal.title')\"")
     expect(createProjectModalSource).toContain(":placeholder=\"t('projectModal.form.namePlaceholder')\"")
     expect(projectSettingsModalSource).toContain("const { t } = useI18n()")
     expect(projectSettingsModalSource).toContain('<ProjectSettingsDialog')
@@ -31,18 +32,18 @@ describe('secondary modals use i18n helpers', () => {
     expect(taskImportModalSource).toContain("t('taskImportModal.footer.importIssues')")
   })
 
-  it('uses translation helpers in the task image node view', () => {
-    expect(taskImageNodeViewSource).toContain("const { t } = useI18n()")
-    expect(taskImageNodeViewSource).toContain("{{ isUploading ? t('attachments.uploading') : errorMessage }}")
-    expect(taskImageNodeViewSource).toContain("{{ t('common.retry') }}")
-    expect(taskImageNodeViewSource).toContain("{{ t('common.remove') }}")
+  it('localizes progress and actions in the current upload controls', () => {
+    expect(issueComposerSource).toContain("t('attachments.uploading')")
+    expect(issueComposerSource).toContain("t('attachments.uploadFailed')")
+    expect(attachmentListSource).toContain("t('documents.uploadProgress')")
+    expect(attachmentListSource).toContain("t('documents.uploadRetry')")
+    expect(attachmentListSource).toContain("t('documents.uploadCancel')")
   })
 
-  it('uses translation helpers in the editor fallback copy', () => {
-    expect(tiptapEditorSource).toContain("const resolvedPlaceholder = computed(() => props.placeholder || t('editor.placeholder'))")
-    expect(tiptapEditorSource).toContain("placeholder: () => resolvedPlaceholder.value")
-    expect(tiptapEditorSource).toContain("alt: file.name || t('taskImage.altFallback')")
-    expect(tiptapEditorSource).toContain("errorMessage: error instanceof Error ? error.message : t('attachments.uploadFailed')")
+  it('passes localized placeholders and file failures into the BlockNote editor', () => {
+    expect(issueComposerSource).toContain("t('issueComposer.descriptionPlaceholder')")
+    expect(documentEditorSource).toContain("t('documents.bodyPlaceholder')")
+    expect(documentEditorSource).toContain("$t('documents.attachmentUploadFailed')")
   })
 })
 

@@ -2,6 +2,7 @@ package com.linearlite.server.controller;
 
 import com.linearlite.server.common.ApiResponse;
 import com.linearlite.server.dto.CreateProjectDocumentRequest;
+import com.linearlite.server.dto.DocumentIndexPage;
 import com.linearlite.server.dto.CreateProjectDocumentResponse;
 import com.linearlite.server.dto.MoveProjectDocumentRequest;
 import com.linearlite.server.dto.ProjectDocumentResponse;
@@ -47,10 +48,14 @@ public class ProjectDocumentController {
         this.searchService = searchService;
     }
 
-    @GetMapping("/projects/{projectId}/documents/tree")
-    public ResponseEntity<ApiResponse<List<ProjectDocumentTreeNode>>> tree(
-            HttpServletRequest request, @PathVariable Long projectId) {
-        return ResponseEntity.ok(ApiResponse.success(queryService.listTree(projectId, userId(request), false)));
+    @GetMapping("/documents")
+    public ResponseEntity<ApiResponse<DocumentIndexPage>> index(
+            HttpServletRequest request, @RequestParam(required = false) List<Long> projectIds,
+            @RequestParam(defaultValue = "recent") String view,
+            @RequestParam(required = false) Long parentDocumentId,
+            @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer pageSize) {
+        return ResponseEntity.ok(ApiResponse.success(queryService.listIndex(
+                userId(request), projectIds, view, parentDocumentId, page, pageSize, false)));
     }
 
     @GetMapping("/project-documents/favorites")

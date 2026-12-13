@@ -1,4 +1,5 @@
 import { createApp, defineComponent, h, nextTick } from 'vue'
+import { createPinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DocumentEditor from './DocumentEditor.vue'
@@ -46,6 +47,7 @@ describe('DocumentEditor updated metadata', () => {
       mentionMembers: [{ id: 9, label: 'dubaoxiang' }],
       mentionDocuments: []
     })
+    app.use(createPinia())
     app.use(createI18n({
       legacy: false,
       locale: 'en',

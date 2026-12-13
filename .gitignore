@@ -22,6 +22,9 @@ target/
 .pi-workspaces/
 .pi-sessions/
 .linear-lite-local/
+.oil-ui/
+.openidea/
+.serena/
 
 # Playwright 报告输出
 test-results/
@@ -39,4 +42,5 @@ test-results/
 *.sw?
 .worktrees/
 .vscode
-/.env
+.env
+/linear-lite-server/linear-lite.pid

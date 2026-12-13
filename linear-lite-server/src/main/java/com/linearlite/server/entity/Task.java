@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.linearlite.server.dto.TaskAssignee;
 import com.linearlite.server.dto.TaskLabelResponse;
 import com.linearlite.server.service.AssigneeService;
 
@@ -12,7 +13,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 @TableName("tasks")
-public class Task implements AssigneeService.TaskProjectAssignee {
+public class Task implements AssigneeService.AssigneeTask {
 
     @TableId(type = IdType.AUTO)
     private Long id;
@@ -25,11 +26,17 @@ public class Task implements AssigneeService.TaskProjectAssignee {
     private Long projectId;
     /** 父任务 ID，null 表示顶层任务 */
     private Long parentId;
-    private Long creatorId;
-    private String assigneeKey;
-    /** 负责人名由负责人目录解析，仅响应时填充。 */
     @TableField(exist = false)
-    private String assigneeName;
+    private String projectName;
+    @TableField(exist = false)
+    private String projectKind;
+    @TableField(exist = false)
+    private String projectIdentifier;
+    @TableField(exist = false)
+    private String parentTaskKey;
+    private Long creatorId;
+    @TableField(exist = false)
+    private List<TaskAssignee> assignees = List.of();
     private LocalDate dueDate;
     /** 计划开始日期 */
     private LocalDate plannedStartDate;
@@ -116,6 +123,18 @@ public class Task implements AssigneeService.TaskProjectAssignee {
         this.parentId = parentId;
     }
 
+    public String getProjectName() { return projectName; }
+    public void setProjectName(String projectName) { this.projectName = projectName; }
+
+    public String getProjectKind() { return projectKind; }
+    public void setProjectKind(String projectKind) { this.projectKind = projectKind; }
+
+    public String getProjectIdentifier() { return projectIdentifier; }
+    public void setProjectIdentifier(String projectIdentifier) { this.projectIdentifier = projectIdentifier; }
+
+    public String getParentTaskKey() { return parentTaskKey; }
+    public void setParentTaskKey(String parentTaskKey) { this.parentTaskKey = parentTaskKey; }
+
     public Long getCreatorId() {
         return creatorId;
     }
@@ -124,20 +143,12 @@ public class Task implements AssigneeService.TaskProjectAssignee {
         this.creatorId = creatorId;
     }
 
-    public String getAssigneeKey() {
-        return assigneeKey;
+    public List<TaskAssignee> getAssignees() {
+        return assignees;
     }
 
-    public void setAssigneeKey(String assigneeKey) {
-        this.assigneeKey = assigneeKey;
-    }
-
-    public String getAssigneeName() {
-        return assigneeName;
-    }
-
-    public void setAssigneeName(String assigneeName) {
-        this.assigneeName = assigneeName;
+    public void setAssignees(List<TaskAssignee> assignees) {
+        this.assignees = assignees;
     }
 
     public LocalDate getDueDate() {

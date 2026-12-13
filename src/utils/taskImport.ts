@@ -1,4 +1,5 @@
 import type { Priority, Status, User } from '../types/domain'
+import type { TaskImportRowRequest } from '../services/api/types'
 import { userAssigneeKey } from './assigneeKey'
 import * as XLSX from 'xlsx'
 import { translate } from './i18n'
@@ -25,7 +26,7 @@ export interface TaskImportPreviewRow {
   description: string
   status: Status
   priority: Priority
-  assignee: { kind: 'reference'; key: string } | { kind: 'external'; displayName: string } | null
+  assignees: TaskImportRowRequest['assignees']
   dueDate: string | null
   plannedStartDate: string | null
   /** 0–100 */
@@ -156,7 +157,7 @@ export function autoMapTaskImportColumns(headers: string[]): TaskImportColumnMap
 export function getTaskImportTemplateCsv(): string {
   return [
     'title,importId,parentImportId,description,status,priority,assignee,plannedStartDate,dueDate,progressPercent',
-    'Project kickoff,T-1,,Top-level issue,todo,high,alice,2026-03-18,2026-03-20,0',
+    'Project kickoff,T-1,,Top-level issue,todo,high,alice;bob,2026-03-18,2026-03-20,0',
     'Write checklist,T-2,T-1,Child issue,in_progress,medium,bob,,2026-03-21,40'
   ].join('\n')
 }
@@ -272,14 +273,18 @@ export function buildTaskImportPreview(
       })
     }
 
-    let assignee: TaskImportPreviewRow['assignee'] = null
-    if (assigneeInput) {
-      const assigneeId = userIdByUsername.get(assigneeInput.toLowerCase())
-      if (assigneeId != null) {
-        assignee = { kind: 'reference', key: userAssigneeKey(assigneeId) }
-      } else {
-        assignee = { kind: 'external', displayName: truncateAssigneeDisplayName(assigneeInput.trim()) }
-      }
+    const assignees: TaskImportPreviewRow['assignees'] = []
+    const seenAssignees = new Set<string>()
+    // 分号分隔同一单元格的负责人，逗号保留在负责人名称中。
+    for (const value of assigneeInput.split(/[;；]/)) {
+      const name = value.trim()
+      if (!name) continue
+      const userId = userIdByUsername.get(name.toLowerCase())
+      const displayName = truncateAssigneeDisplayName(name)
+      const token = userId == null ? `external:${displayName.toLowerCase()}` : userAssigneeKey(userId)
+      if (seenAssignees.has(token)) continue
+      seenAssignees.add(token)
+      assignees.push(userId == null ? { kind: 'external', displayName } : { kind: 'reference', key: token })
     }
 
     let dueDate: string | null = null
@@ -327,7 +332,7 @@ export function buildTaskImportPreview(
       description,
       status: status ?? 'backlog',
       priority: priority ?? 'medium',
-      assignee,
+      assignees,
       dueDate,
       plannedStartDate,
       progressPercent: progressParse.ok ? progressParse.value : 0

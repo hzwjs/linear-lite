@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { displayTaskKey } from '../../utils/taskRoute'
 import { computed } from 'vue'
-import { CalendarDays, MoreHorizontal } from 'lucide-vue-next'
+import { CalendarDays, CornerLeftUp, MoreHorizontal } from 'lucide-vue-next'
 import type { Priority, Task } from '../../types/domain'
 import {
   PriorityHighIcon,
@@ -14,8 +15,8 @@ import { getTaskDueState, getTaskDueTone } from '../../utils/taskDueState'
 import { assigneeDisplayLabel } from '../../utils/taskAssigneeDisplay'
 import MobileStatusGlyph from './MobileStatusGlyph.vue'
 
-const props = defineProps<{ task: Task }>()
-defineEmits<{ open: [task: Task]; more: [task: Task] }>()
+const props = defineProps<{ personal?: boolean; task: Task; readOnly?: boolean; spaceLabel?: string; showParent?: boolean }>()
+defineEmits<{ open: [task: Task]; more: [task: Task]; parent: [key: string, projectId: number] }>()
 
 const priorityIcons = {
   urgent: PriorityUrgentIcon,
@@ -24,8 +25,10 @@ const priorityIcons = {
   low: PriorityLowIcon
 } satisfies Record<Priority, typeof PriorityUrgentIcon>
 
-const assigneeName = computed(() => assigneeDisplayLabel(props.task, '未分配'))
-const avatarColor = computed(() => getAvatarColorByUsername(assigneeName.value))
+const assigneeAvatarLimit = 2
+const visibleAssignees = computed(() => props.task.assignees.slice(0, assigneeAvatarLimit))
+const assigneeOverflow = computed(() => props.task.assignees.length - visibleAssignees.value.length)
+const assigneeNames = computed(() => assigneeDisplayLabel(props.task, '未分配'))
 const dueState = computed(() => getTaskDueState(props.task.dueDate))
 const dueTone = computed(() => getTaskDueTone(props.task.status, dueState.value))
 const dueLabel = computed(() => {
@@ -41,10 +44,14 @@ const dueLabel = computed(() => {
       <MobileStatusGlyph :status="task.status" :size="19" />
       <span class="mobile-task-copy">
         <span class="mobile-task-title">{{ task.title }}</span>
+        <span v-if="spaceLabel" class="mobile-row-context">{{ spaceLabel }}</span>
         <span class="mobile-task-meta">
-          <span class="mobile-task-key" dir="rtl"><bdi dir="ltr">{{ task.id }}</bdi></span>
-          <span v-if="task.assigneeKey != null" class="mobile-avatar mobile-avatar--small" :style="avatarColor" :aria-label="`负责人：${assigneeName}`">
-            {{ getInitials(assigneeName) }}
+          <span class="mobile-task-key" dir="rtl"><bdi dir="ltr">{{ displayTaskKey(task.id, personal) }}</bdi></span>
+          <span v-if="visibleAssignees.length" class="mobile-assignee-avatars" role="img" :aria-label="`负责人：${assigneeNames}`">
+            <span v-for="assignee in visibleAssignees" :key="assignee.key" class="mobile-avatar mobile-avatar--small" :style="getAvatarColorByUsername(assignee.name)" aria-hidden="true">
+              {{ getInitials(assignee.name) }}
+            </span>
+            <span v-if="assigneeOverflow > 0" class="mobile-avatar mobile-avatar--small" aria-hidden="true">+{{ assigneeOverflow }}</span>
           </span>
           <component
             :is="priorityIcons[task.priority]"
@@ -58,7 +65,14 @@ const dueLabel = computed(() => {
         </span>
       </span>
     </button>
-    <button type="button" class="mobile-task-row-more" aria-haspopup="dialog" :aria-label="`${task.title}，更多操作`" @click="$emit('more', task)">
+    <button
+      v-if="showParent && task.parentTaskKey && task.projectId != null"
+      class="mobile-icon-button mobile-row-parent"
+      type="button"
+      :aria-label="`查看父任务 ${displayTaskKey(task.parentTaskKey, personal)}`"
+      @click="$emit('parent', task.parentTaskKey, task.projectId)"
+    ><CornerLeftUp :size="17" aria-hidden="true" /></button>
+    <button v-if="!readOnly" type="button" class="mobile-task-row-more" aria-haspopup="dialog" :aria-label="`${task.title}，更多操作`" @click="$emit('more', task)">
       <MoreHorizontal :size="20" aria-hidden="true" />
     </button>
   </div>

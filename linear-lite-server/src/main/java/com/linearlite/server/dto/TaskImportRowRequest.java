@@ -1,6 +1,7 @@
 package com.linearlite.server.dto;
 
 import java.time.LocalDate;
+import java.util.List;
 
 public class TaskImportRowRequest {
 
@@ -11,7 +12,7 @@ public class TaskImportRowRequest {
     private String description;
     private String status;
     private String priority;
-    private TaskAssigneeImport assignee;
+    private List<TaskAssigneeImport> assignees = List.of();
     private LocalDate dueDate;
     private LocalDate plannedStartDate;
     /** 完成进度 0–100，缺省为 0 */
@@ -73,12 +74,12 @@ public class TaskImportRowRequest {
         this.priority = priority;
     }
 
-    public TaskAssigneeImport getAssignee() {
-        return assignee;
+    public List<TaskAssigneeImport> getAssignees() {
+        return assignees;
     }
 
-    public void setAssignee(TaskAssigneeImport assignee) {
-        this.assignee = assignee;
+    public void setAssignees(List<TaskAssigneeImport> assignees) {
+        this.assignees = assignees;
     }
 
     public LocalDate getDueDate() {

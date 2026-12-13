@@ -33,15 +33,11 @@ public class TaskService {
         this.taskImportService = taskImportService;
     }
 
-    public List<Task> listByProjectId(Long projectId, Boolean topLevelOnly, Long parentId, Long userId) {
-        return taskQueryService.listByProjectId(projectId, topLevelOnly, parentId, userId);
-    }
-
     public Task create(Long projectId, Long creatorId, Long parentId, String title, String description,
-                       String status, String priority, String assigneeKey, LocalDate dueDate,
+                       String status, String priority, List<String> assigneeKeys, LocalDate dueDate,
                        LocalDate plannedStartDate, Integer progressPercent, List<TaskLabelItemRequest> labels) {
         return taskCommandService.create(projectId, creatorId, parentId, title, description, status, priority,
-                assigneeKey, dueDate, plannedStartDate, progressPercent, labels).task();
+                assigneeKeys, dueDate, plannedStartDate, progressPercent, labels).task();
     }
 
     public TaskImportResponse importTasks(TaskImportRequest request, Long creatorId) {

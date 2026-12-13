@@ -54,7 +54,6 @@ public class RemoteTerminalAdminService {
 
     static final Pattern CATALOG_ID = Pattern.compile("^[A-Za-z0-9_-]{1,100}$");
     static final Pattern LOGIN_USER = Pattern.compile("^[A-Za-z0-9_-]{1,32}$");
-    static final Pattern PROJECT_IDENTIFIER = Pattern.compile("^[A-Za-z0-9_-]{1,16}$");
     private static final Pattern HOST = Pattern.compile("^[^\\s\\x00]{1,256}$");
 
     private final ProjectAccessGuard guard;
@@ -397,7 +396,7 @@ public class RemoteTerminalAdminService {
     }
 
     static void requireSignablePrincipalPrefix(Project project) {
-        if (!PROJECT_IDENTIFIER.matcher(project.getIdentifier()).matches()) {
+        if (!Project.IDENTIFIER_PATTERN.matcher(project.getIdentifier()).matches()) {
             throw new UnprocessableEntityException("项目标识含有不支持的字符，无法用于证书 principal");
         }
     }

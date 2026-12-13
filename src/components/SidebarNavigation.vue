@@ -4,6 +4,11 @@ import { useI18n } from 'vue-i18n'
 import type { Project, Task } from '../types/domain'
 import type { ProjectDocumentTreeNode } from '../types/document'
 import {
+  Files,
+  Folders,
+  ListChecks,
+  FilePlus2,
+  SquarePen,
   BarChart3,
   Bot,
   CheckCircle,
@@ -35,6 +40,10 @@ export type SidebarMode = 'expanded' | 'compact'
 
 const props = defineProps<{
   mode: SidebarMode
+  personalReady?: boolean
+  personalProjectId?: number
+  spaces?: Project[]
+  creatingDocument?: boolean
   userName?: string | null
   userInitial: string
   locale: 'zh-CN' | 'en'
@@ -50,6 +59,11 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'set-mode': [mode: SidebarMode]
+  'quick-task': []
+  'quick-document': []
+  'navigate-workspace': [path: string]
+  'personal-tasks': []
+  'personal-documents': []
   'focus-search': []
   'set-locale': [locale: 'zh-CN' | 'en']
   logout: []
@@ -67,6 +81,25 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const workspaceActions = [
+  { name: 'globalTasks', icon: ListChecks, path: '/tasks' },
+  { name: 'globalDocuments', icon: Files, path: '/documents' },
+  { name: 'projectDirectory', icon: Folders, path: '/projects' }
+]
+function currentWorkspace(path: string) {
+  return props.routePath === path || (path === '/documents' && props.routePath.startsWith('/documents/'))
+}
+function spaceLabel(id?: number) {
+  if (id == null) return ''
+  if (id === props.personalProjectId) return t('sidebar.private')
+  return props.spaces?.find(p => p.id === id)?.name
+}
+const personalActions = [
+  { name: 'quickTask', icon: SquarePen, shortcut: 'C', path: '', run: () => emit('quick-task') },
+  { name: 'quickDocument', icon: FilePlus2, shortcut: '⇧N', path: '', run: () => emit('quick-document') },
+  { name: 'personalTasks', icon: ListTodo, shortcut: '', path: '/personal/tasks', run: () => emit('personal-tasks') },
+  { name: 'personalDocuments', icon: FileText, shortcut: '', path: '/personal/documents', run: () => emit('personal-documents') }
+]
 const { themeMode, isDark, toggleTheme, setThemeMode } = useTheme()
 const themeToggleLabel = computed(() => {
   if (themeMode.value === 'system') {
@@ -120,7 +153,9 @@ function openFavoriteTask(task: Task) {
 }
 
 function isFavoriteDocumentActive(document: ProjectDocumentTreeNode): boolean {
-  return props.routePath === `/projects/${document.projectId}/documents/${document.id}`
+  if (props.routePath === `/documents/${document.id}`) return true
+  const base = props.personalProjectId === document.projectId ? '/personal' : `/projects/${document.projectId}`
+  return props.routePath === `${base}/documents/${document.id}`
 }
 
 watch(
@@ -243,7 +278,7 @@ function isProjectDocumentsRoute(projectId: number): boolean {
 
 function isProjectTasksRoute(projectId: number): boolean {
   if (props.activeProjectId !== projectId) return false
-  return props.routePath === '/'
+  return props.routePath === '/projects/' + projectId + '/tasks'
     || props.routePath.startsWith(`/projects/${projectId}/tasks/`)
     || props.routePath.startsWith('/tasks/')
 }
@@ -426,6 +461,14 @@ onUnmounted(() => {
 
     <!-- DOM 顺序即视觉与 Tab 顺序：全局入口在分隔线上方，当前项目入口在下方，与展开态分组一致。 -->
     <div v-if="mode === 'compact'" class="sidebar-nav__rail" :aria-label="t('sidebar.compactNavigation')">
+      <button v-for="item in personalActions" :key="item.name" type="button"
+        class="sidebar-nav__rail-item" :class="{ 'sidebar-nav__rail-item--active': item.path && routePath.startsWith(item.path) }"
+        :aria-label="t('sidebar.' + item.name)"
+        :data-tooltip="personalReady ? t('sidebar.' + item.name) : t('sidebar.personalMissing')"
+        :disabled="!personalReady || (item.name === 'quickDocument' && creatingDocument)"
+        @click="item.run">
+        <component :is="item.icon" class="sidebar-nav__rail-icon" aria-hidden="true" />
+      </button>
       <button
         type="button"
         class="sidebar-nav__rail-item"
@@ -435,6 +478,13 @@ onUnmounted(() => {
         @click="openCompactSearch"
       >
         <Search class="sidebar-nav__rail-icon" aria-hidden="true" />
+      </button>
+
+      <button v-for="item in workspaceActions" :key="item.path" type="button"
+        class="sidebar-nav__rail-item" :class="{ 'sidebar-nav__rail-item--active': currentWorkspace(item.path) }"
+        :aria-label="t('sidebar.' + item.name)" :aria-current="currentWorkspace(item.path) ? 'page' : undefined"
+        :data-tooltip="t('sidebar.' + item.name)" @click="closeCompactPopover(); emit('navigate-workspace', item.path)">
+        <component :is="item.icon" class="sidebar-nav__rail-icon" aria-hidden="true" />
       </button>
 
       <div v-if="hasFavorites" class="sidebar-nav__rail-group">
@@ -630,6 +680,36 @@ onUnmounted(() => {
             <span class="sidebar-nav__item-label">{{ t('sidebar.globalSearch') }}</span>
             <kbd class="sidebar-nav__shortcut" aria-hidden="true">⌘K</kbd>
           </button>
+
+          <button v-for="item in personalActions.slice(0, 2)" :key="item.name" type="button"
+            class="sidebar-nav__item" :aria-label="t('sidebar.' + item.name)"
+            :title="personalReady ? t('sidebar.private') : t('sidebar.personalMissing')"
+            :disabled="!personalReady || (item.name === 'quickDocument' && creatingDocument)"
+            @click="item.run">
+            <component :is="item.icon" class="sidebar-nav__icon sidebar-nav__item-icon" aria-hidden="true" />
+            <span class="sidebar-nav__item-label">{{ t('sidebar.' + item.name) }}</span>
+            <kbd class="sidebar-nav__shortcut">{{ item.shortcut }}</kbd>
+          </button>
+          <button v-for="item in workspaceActions" :key="item.path" type="button"
+            class="sidebar-nav__item" :class="{ 'sidebar-nav__item--active': currentWorkspace(item.path) }"
+            :aria-current="currentWorkspace(item.path) ? 'page' : undefined"
+            @click="emit('navigate-workspace', item.path)">
+            <component :is="item.icon" class="sidebar-nav__icon sidebar-nav__item-icon" aria-hidden="true" />
+            <span class="sidebar-nav__item-label">{{ t('sidebar.' + item.name) }}</span>
+          </button>
+          <div class="sidebar-nav__section-header sidebar-nav__section-header--static">
+            <span class="sidebar-nav__section-label">{{ t('sidebar.personal') }}</span>
+          </div>
+          <button v-for="item in personalActions.slice(2)" :key="item.name" type="button"
+            class="sidebar-nav__item" :class="{ 'sidebar-nav__item--active': item.path && routePath.startsWith(item.path) }"
+            :aria-label="t('sidebar.' + item.name)"
+            :title="personalReady ? t('sidebar.private') : t('sidebar.personalMissing')"
+            :disabled="!personalReady || (item.name === 'quickDocument' && creatingDocument)"
+            @click="item.run">
+            <component :is="item.icon" class="sidebar-nav__icon sidebar-nav__item-icon" aria-hidden="true" />
+            <span class="sidebar-nav__item-label">{{ t('sidebar.' + item.name) }}</span>
+
+          </button>
         </nav>
       </section>
 
@@ -687,6 +767,7 @@ onUnmounted(() => {
               aria-hidden="true"
             />
             <span class="sidebar-nav__item-label">{{ task.title }}</span>
+            <span class="sidebar-nav__source">{{ spaceLabel(task.projectId) }}</span>
           </button>
           <button
             v-for="document in favoriteDocuments"
@@ -701,6 +782,7 @@ onUnmounted(() => {
           >
             <FileText class="sidebar-nav__icon sidebar-nav__item-icon sidebar-nav__item-icon--favorite-document" aria-hidden="true" />
             <span class="sidebar-nav__item-label">{{ document.title }}</span>
+            <span class="sidebar-nav__source">{{ spaceLabel(document.projectId) }}</span>
           </button>
         </nav>
       </section>
@@ -856,6 +938,8 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.sidebar-nav__rail-item:disabled, .sidebar-nav__item:disabled { opacity: .5; cursor: not-allowed; }
+
 .sidebar-nav {
   --sidebar-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   position: relative;
@@ -1101,6 +1185,14 @@ onUnmounted(() => {
   color: var(--sidebar-text);
 }
 
+.sidebar-nav__source {
+  max-width: 42%;
+  font-size: var(--font-size-xs);
+  color: var(--sidebar-subtle-text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
 .sidebar-nav__content {
   flex: 1;
   min-height: 0;

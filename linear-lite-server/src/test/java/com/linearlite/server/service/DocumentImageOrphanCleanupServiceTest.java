@@ -32,6 +32,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class DocumentImageOrphanCleanupServiceTest {
 
+    @Mock private org.springframework.transaction.PlatformTransactionManager manager;
     @Mock private ProjectDocumentMapper documentMapper;
     @Mock private ProjectDocumentRevisionMapper revisionMapper;
     @Mock private ProjectDocumentAttachmentMapper attachmentMapper;
@@ -47,7 +48,7 @@ class DocumentImageOrphanCleanupServiceTest {
         initTableInfo(ProjectDocumentRevision.class);
         service = new DocumentImageOrphanCleanupService(
                 documentMapper, revisionMapper, attachmentMapper, objectStorageService, new ObjectMapper(),
-                collaborationService);
+                collaborationService, manager);
     }
 
     private void initTableInfo(Class<?> entityType) {
@@ -56,6 +57,18 @@ class DocumentImageOrphanCleanupServiceTest {
                     new MapperBuilderAssistant(new MybatisConfiguration(), "document-image-cleanup-test"),
                     entityType);
         }
+    }
+
+    @Test
+    void neverDeletesObjectsFromADocumentMovedAfterScanning() {
+        var candidate = imageAttachment(31L, 7L, 11L);
+        when(attachmentMapper.selectList(any())).thenReturn(List.of(candidate));
+        when(documentMapper.selectList(any())).thenReturn(List.of());
+        when(documentMapper.mutationBlocked(11L, 7L)).thenReturn(true);
+        assertEquals(0, service.cleanup(Duration.ofHours(24)));
+        verify(documentMapper).lockProjectDocumentMutations(7L);
+        verify(objectStorageService, never()).deleteObjectByKey(any());
+        verify(attachmentMapper, never()).deleteById(any(java.io.Serializable.class));
     }
 
     @Test

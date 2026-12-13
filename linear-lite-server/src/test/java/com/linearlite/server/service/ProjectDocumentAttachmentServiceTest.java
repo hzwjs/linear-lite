@@ -63,7 +63,7 @@ class ProjectDocumentAttachmentServiceTest {
         var response = service.upload(11L, file, "outline:doc:file", 5L);
 
         verify(accessGuard).requireMember(7L, 5L);
-        verify(documentMapper).lockProjectDocumentMutations(7L);
+        verify(accessGuard).requireWritable(7L, 5L);
         assertEquals("/api/project-documents/11/attachments/31/download", response.url());
         assertEquals("outline:doc:file", response.sourceId());
     }
@@ -245,7 +245,7 @@ class ProjectDocumentAttachmentServiceTest {
         when(documentMapper.selectById(12L)).thenReturn(target);
         when(documentMapper.selectById(11L)).thenReturn(sourceDocument);
         when(attachmentMapper.selectById(51L)).thenReturn(source);
-        when(attachmentMapper.selectOne(any())).thenReturn(null, null, copied);
+        when(attachmentMapper.selectOne(any())).thenReturn(null, copied);
         when(objectStorageService.copyProjectDocumentAttachmentObject(
                 eq(source.getObjectKey()), eq(source.getFileName()), eq(7L), eq(12L))).thenReturn(copiedKey);
         when(attachmentMapper.insert(any(ProjectDocumentAttachment.class))).thenAnswer(invocation -> {

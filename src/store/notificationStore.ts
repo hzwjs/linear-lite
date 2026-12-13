@@ -18,6 +18,8 @@ export const useNotificationStore = defineStore('notificationStore', () => {
   let eventSource: EventSource | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let reconnectBackoffMs = SSE_RECONNECT_INITIAL_MS
+  let unreadRevision = 0
+  let listRevision = 0
 
   function clearReconnectSchedule() {
     if (reconnectTimer != null) {
@@ -65,6 +67,12 @@ export const useNotificationStore = defineStore('notificationStore', () => {
       es.addEventListener('notification', () => {
         void refreshUnread()
       })
+      es.addEventListener('notification-visibility', () => {
+        if (eventSource !== es) return
+        items.value = []
+        void refreshUnread()
+        void fetchList()
+      })
       es.onerror = () => {
         if (eventSource !== es) return
         es.close()
@@ -78,21 +86,25 @@ export const useNotificationStore = defineStore('notificationStore', () => {
   }
 
   async function refreshUnread() {
+    const revision = ++unreadRevision
     try {
-      unreadCount.value = await notificationsApi.unreadCount()
+      const count = await notificationsApi.unreadCount()
+      if (revision === unreadRevision) unreadCount.value = count
     } catch {
-      unreadCount.value = 0
+      if (revision === unreadRevision) unreadCount.value = 0
     }
   }
 
   async function fetchList() {
+    const revision = ++listRevision
     loading.value = true
     try {
-      items.value = await notificationsApi.list({ limit: 40 })
+      const rows = await notificationsApi.list({ limit: 40 })
+      if (revision === listRevision) items.value = rows
     } catch {
-      items.value = []
+      if (revision === listRevision) items.value = []
     } finally {
-      loading.value = false
+      if (revision === listRevision) loading.value = false
     }
   }
 
@@ -131,15 +143,16 @@ export const useNotificationStore = defineStore('notificationStore', () => {
   }
 
   watch(
-    () => authStore.isLoggedIn,
-    (loggedIn) => {
-      if (!loggedIn) {
-        disconnectStream()
-        unreadCount.value = 0
-        items.value = []
-      }
+    () => authStore.currentUser?.id,
+    () => {
+      disconnectStream()
+      unreadRevision++
+      listRevision++
+      loading.value = false
+      unreadCount.value = 0
+      items.value = []
     },
-    { immediate: true }
+    { flush: 'sync' }
   )
 
   return {

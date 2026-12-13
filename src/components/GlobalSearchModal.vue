@@ -2,10 +2,11 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowUpRight, FileText, ListTodo, LoaderCircle, Search, X } from 'lucide-vue-next'
+import { displayTaskKey } from '../utils/taskRoute'
 import { searchApi } from '../services/api/search'
 import type { ProjectContentSearchResult } from '../types/search'
 
-const props = defineProps<{ open: boolean }>()
+const props = defineProps<{ open: boolean; personalProjectId?: number }>()
 const emit = defineEmits<{ close: []; select: [result: ProjectContentSearchResult] }>()
 
 const { t } = useI18n()
@@ -62,6 +63,8 @@ watch(() => props.open, (open) => {
     nextTick(() => input.value?.focus())
     return
   }
+  resetDraftResults()
+  query.value = ''
   nextTick(() => {
     previousActiveElement?.focus()
     previousActiveElement = null
@@ -175,9 +178,10 @@ function onKeydown(event: KeyboardEvent) {
           </span>
           <span class="result-content">
             <span class="result-meta">
-              <span class="project-label">{{ result.projectIdentifier }} · {{ result.projectName }}</span>
+              <span v-if="result.projectId === personalProjectId" class="project-label">{{ t('sidebar.private') }}</span>
+              <span v-else class="project-label">{{ result.projectIdentifier }} · {{ result.projectName }}</span>
               <span class="content-type">{{ t(`globalSearch.type.${result.contentType}`) }}</span>
-              <span v-if="result.contentType === 'task'" class="resource-id">{{ result.resourceId }}</span>
+              <span v-if="result.contentType === 'task'" class="resource-id">{{ displayTaskKey(result.resourceId, result.projectId === personalProjectId) }}</span>
             </span>
             <strong class="result-title">{{ result.title }}</strong>
             <span class="result-description">{{ result.excerpt }}</span>

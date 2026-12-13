@@ -15,7 +15,12 @@ public class ProjectMember {
     private Long userId;
     private String role;
     private Integer sortOrder;
+    private Boolean pinned;
     private LocalDateTime createdAt;
+
+    public Boolean getPinned() { return pinned; }
+
+    public void setPinned(Boolean pinned) { this.pinned = pinned; }
 
     public Long getId() {
         return id;

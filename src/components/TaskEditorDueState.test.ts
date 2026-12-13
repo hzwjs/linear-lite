@@ -11,6 +11,8 @@ import { attachmentsApi } from '../services/api/attachments'
 import { taskCommentsApi } from '../services/api/taskComments'
 import { taskApi } from '../services/api/task'
 import { useIssuePanelStore } from '../store/issuePanelStore'
+import { useProjectStore } from '../store/projectStore'
+import { useAuthStore } from '../store/authStore'
 import { useTaskStore } from '../store/taskStore'
 
 vi.mock('vue-router', () => ({
@@ -166,7 +168,10 @@ function createTask(overrides: Partial<Task> = {}): Task {
     title: 'Task',
     status: 'todo',
     priority: 'medium',
+    assignees: [],
     projectId: 10,
+    projectKind: 'STANDARD',
+    projectName: '研发',
     createdAt: 1,
     updatedAt: 1,
     labels: [],
@@ -182,7 +187,11 @@ async function mountEditor(task: Task) {
   const issuePanelStore = useIssuePanelStore()
   useTaskStore().tasks = [task]
   issuePanelStore.openWorkspace(task.id, '全部任务')
+  const navigate = vi.fn()
+  const move = vi.fn()
   const app = createApp(TaskEditor, {
+    onNavigate: navigate,
+    onMove: move,
     mode: 'edit',
     task
   })
@@ -192,7 +201,7 @@ async function mountEditor(task: Task) {
   await nextTick()
   await flushPromises()
   return {
-    container,
+    container, navigate, move,
     unmount: () => {
       app.unmount()
       container.remove()
@@ -221,7 +230,51 @@ describe('TaskEditor due state', () => {
     vi.useRealTimers()
   })
 
-  it('groups sidebar properties into properties, time, labels, and project blocks', async () => {
+  it('navigates to the real parent without exposing personal identifiers or listing the parent', async () => {
+    const view = await mountEditor(createTask({
+      id: 'PER123456789ABCD-11', projectKind: 'PERSONAL', projectName: '个人空间', parentId: '17', parentTaskKey: 'PER123456789ABCD-7'
+    }))
+    try {
+      const breadcrumb = view.container.querySelector('.editor-breadcrumb')!
+      expect(breadcrumb.textContent).toContain('#11')
+      expect(breadcrumb.textContent).not.toContain('PER123456789ABCD')
+      const parent = breadcrumb.querySelectorAll<HTMLButtonElement>('.editor-breadcrumb-link')[1]!
+      expect(parent.textContent?.trim()).toBe('#7')
+      parent.click()
+      expect(view.navigate).toHaveBeenCalledWith('PER123456789ABCD-7')
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('limits moves to the project owner and locks archived tasks', async () => {
+    const view = await mountEditor(createTask())
+    try {
+      const projects = useProjectStore()
+      const auth = useAuthStore()
+      const base = { pinned: false, createdAt: '2026-01-01', archivedAt: null }
+      projects.projects = [
+        { ...base, kind: 'STANDARD', name: '研发', creatorId: 8, identifier: 'ENG', id: 10 },
+        { ...base, kind: 'PERSONAL', name: '个人空间', creatorId: 8, identifier: 'PER', id: 20 }
+      ]
+      auth.currentUser = { id: 9, username: 'member' }
+      const button = () => view.container.querySelector<HTMLButtonElement>('button[aria-label="移动任务"]')
+      await nextTick()
+      expect(button()).toBeNull()
+      auth.currentUser = { id: 8, username: 'owner' }
+      await nextTick()
+      button()!.click()
+      expect(view.move).toHaveBeenCalledTimes(1)
+      projects.projects[0]!.archivedAt = '2026-01-02'
+      await nextTick()
+      expect(button()).toBeNull()
+      expect(view.container.querySelector('.task-title-field textarea')?.hasAttribute('readonly')).toBe(true)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('shows project in the breadcrumb and groups sidebar properties, dates and labels', async () => {
     const view = await mountEditor(
       createTask({
         dueDate: localDate(2026, 4, 12).getTime(),
@@ -234,7 +287,10 @@ describe('TaskEditor due state', () => {
       const groupTitles = [...view.container.querySelectorAll('.prop-group-title')].map(
         (node) => node.textContent?.trim()
       )
-      expect(groupTitles).toEqual(['属性', '时间', '标签', '项目'])
+      expect(groupTitles).toEqual(['属性', '时间', '标签'])
+      expect(view.container.querySelector('.editor-breadcrumb-link')?.textContent).toBe('研发')
+      expect(view.container.querySelector('.editor-breadcrumb-current')?.textContent).toBe('ENG-1')
+      expect(view.container.querySelector('.prop-group--completed')).not.toBeNull()
       expect(view.container.querySelector('.prop-action-trigger')).toBeNull()
       expect(view.container.querySelector('.issue-source')?.textContent).toContain('全部任务')
     } finally {

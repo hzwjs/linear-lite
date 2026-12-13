@@ -1,5 +1,8 @@
 package com.linearlite.server.dto;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
+
 import java.time.LocalDate;
 import java.util.List;
 
@@ -16,10 +19,7 @@ public class UpdateTaskRequest {
     private String description;
     private String status;
     private String priority;
-    /** 负责人键；与 clearAssignee 二选一。 */
-    private String assigneeKey;
-    /** 为 true 时清空负责人。 */
-    private Boolean clearAssignee;
+    private List<String> assigneeKeys;
     private LocalDate dueDate;
     /** 为 true 时清空截止日期 */
     private Boolean clearDueDate;
@@ -79,21 +79,15 @@ public class UpdateTaskRequest {
         this.priority = priority;
     }
 
-    public String getAssigneeKey() {
-        return assigneeKey;
+    public List<String> getAssigneeKeys() {
+        return assigneeKeys;
     }
 
-    public void setAssigneeKey(String assigneeKey) {
-        this.assigneeKey = assigneeKey;
+    @JsonSetter(nulls = Nulls.FAIL, contentNulls = Nulls.FAIL)
+    public void setAssigneeKeys(List<String> assigneeKeys) {
+        this.assigneeKeys = assigneeKeys;
     }
 
-    public Boolean getClearAssignee() {
-        return clearAssignee;
-    }
-
-    public void setClearAssignee(Boolean clearAssignee) {
-        this.clearAssignee = clearAssignee;
-    }
 
     public LocalDate getDueDate() {
         return dueDate;

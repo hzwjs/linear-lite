@@ -1,7 +1,7 @@
-import { createApp, nextTick } from 'vue'
+import { createApp, defineComponent, h, nextTick, ref } from 'vue'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createI18n } from 'vue-i18n'
-import type { AssigneeOption } from '../../types/domain'
+import type { AssigneeOption, Task } from '../../types/domain'
 import AssigneeSelect from './AssigneeSelect.vue'
 
 const assignees: AssigneeOption[] = [
@@ -11,19 +11,23 @@ const assignees: AssigneeOption[] = [
 ]
 
 async function mountSelect(
-  modelValue: string | null = '',
-  selectAssignees: AssigneeOption[] = assignees,
-  selectedName?: { key: string; name: string }
+  initialSelection: Task['assignees'] = [],
+  selectAssignees: AssigneeOption[] = assignees
 ) {
   const host = document.createElement('div')
   document.body.appendChild(host)
   const onUpdate = vi.fn()
-  const app = createApp(AssigneeSelect, {
-    modelValue,
-    assignees: selectAssignees,
-    selectedName,
-    'onUpdate:modelValue': onUpdate
-  })
+  const modelValue = ref(initialSelection)
+  const app = createApp(defineComponent({
+    setup: () => () => h(AssigneeSelect, {
+      modelValue: modelValue.value,
+      assignees: selectAssignees,
+      'onUpdate:modelValue': (value: Task['assignees']) => {
+        modelValue.value = value
+        onUpdate(value)
+      }
+    })
+  }))
   app.use(createI18n({
     legacy: false,
     locale: 'zh-CN',
@@ -79,7 +83,7 @@ describe('AssigneeSelect', () => {
     view.app.unmount()
   })
 
-  it('selects by keyboard and returns focus to the trigger', async () => {
+  it('selects by keyboard and keeps search focused for the next selection', async () => {
     const view = await mountSelect()
     const trigger = view.host.querySelector<HTMLButtonElement>('.assignee-trigger')!
     trigger.click()
@@ -90,26 +94,36 @@ describe('AssigneeSelect', () => {
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await nextTick()
 
-    expect(view.onUpdate).toHaveBeenCalledWith('user:1')
-    expect(document.activeElement).toBe(trigger)
+    expect(view.onUpdate).toHaveBeenCalledWith([{ key: 'user:1', name: '李明' }])
+    expect(document.activeElement).toBe(search)
+    expect(document.querySelector('[role="listbox"]')?.getAttribute('aria-multiselectable')).toBe('true')
     view.app.unmount()
   })
 
-  it('does not emit when the current assignee is selected again', async () => {
-    const view = await mountSelect('user:2')
+  it('toggles each person and clears the full selection without closing the picker', async () => {
+    const view = await mountSelect([{ key: 'user:2', name: '黄志文' }])
     view.host.querySelector<HTMLButtonElement>('.assignee-trigger')!.click()
     await nextTick()
 
-    const selected = document.querySelector<HTMLButtonElement>('.assignee-option--selected')!
-    selected.click()
+    const choices = () => [...document.querySelectorAll<HTMLButtonElement>('.assignee-option')]
+    choices()[3]!.click()
     await nextTick()
-
-    expect(view.onUpdate).not.toHaveBeenCalled()
+    expect(view.onUpdate).toHaveBeenLastCalledWith([
+      { key: 'user:2', name: '黄志文' }, { key: 'external:1', name: '李明' }
+    ])
+    expect(view.host.querySelector('.assignee-trigger-label')?.textContent).toBe('黄志文, 李明')
+    choices()[2]!.click()
+    await nextTick()
+    expect(view.onUpdate).toHaveBeenLastCalledWith([{ key: 'external:1', name: '李明' }])
+    choices()[0]!.click()
+    await nextTick()
+    expect(view.onUpdate).toHaveBeenLastCalledWith([])
+    expect(view.host.querySelector('.assignee-trigger-label')?.textContent).toBe('未分配')
     view.app.unmount()
   })
 
   it('separates an external person with the same name from a system user', async () => {
-    const view = await mountSelect('', [
+    const view = await mountSelect([], [
       ...assignees,
       { key: 'user:3', name: 'Pi', principalType: 'agent' }
     ])
@@ -123,18 +137,23 @@ describe('AssigneeSelect', () => {
     view.app.unmount()
   })
 
-  it('uses the DTO name only for the matching canonical key', async () => {
-    const view = await mountSelect('external:missing', [], { key: 'external:missing', name: '导入负责人' })
+  it('shows and lets users remove an assigned external person absent from the directory', async () => {
+    const view = await mountSelect([{ key: 'external:1', name: '导入负责人' }], [])
     expect(view.host.querySelector('.assignee-trigger-label')?.textContent).toBe('导入负责人')
+    view.host.querySelector<HTMLButtonElement>('.assignee-trigger')!.click()
+    await nextTick()
+    document.querySelector<HTMLButtonElement>('.assignee-option--selected')!.click()
+    await nextTick()
+    expect(view.onUpdate).toHaveBeenLastCalledWith([])
     view.app.unmount()
   })
 
-  it('does not use a different key name when the selected option name is empty', async () => {
-    const view = await mountSelect('external:missing', [
-      { key: 'external:missing', name: '' },
+  it('uses the task DTO name even when the project directory has a different name', async () => {
+    const view = await mountSelect([{ key: 'external:1', name: 'DTO 负责人' }], [
+      { key: 'external:1', name: '目录负责人' },
       { key: 'external:other', name: '其他负责人' }
-    ], { key: 'external:missing', name: 'DTO 负责人' })
-    expect(view.host.querySelector('.assignee-trigger-label')?.textContent).toBe('')
+    ])
+    expect(view.host.querySelector('.assignee-trigger-label')?.textContent).toBe('DTO 负责人')
     view.app.unmount()
   })
 

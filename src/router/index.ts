@@ -8,7 +8,36 @@ const router = createRouter({
   routes: [
     {
       path: '/',
-      name: 'home',
+      redirect: '/tasks'
+    },
+    {
+      path: '/tasks',
+      name: 'global-tasks',
+      component: () => import('../views/BoardView.vue')
+    },
+    {
+      path: '/documents/:documentId?',
+      name: 'global-documents',
+      component: () => import('../views/DocumentsView.vue')
+    },
+    {
+      path: '/projects',
+      name: 'projects',
+      component: () => import('../views/ProjectsView.vue')
+    },
+    {
+      path: '/personal/tasks/:taskId?',
+      name: 'personal-tasks',
+      component: () => import('../views/BoardView.vue')
+    },
+    {
+      path: '/personal/documents/:documentId?',
+      name: 'personal-documents',
+      component: () => import('../views/DocumentsView.vue')
+    },
+    {
+      path: '/projects/:projectId/tasks',
+      name: 'project-tasks',
       component: () => import('../views/BoardView.vue')
     },
     {

@@ -9,7 +9,7 @@ public interface ObjectStorageService {
 
     ImageUploadResponse uploadImage(MultipartFile file);
 
-    ImageUploadResponse uploadAttachment(MultipartFile file, long taskId);
+    String uploadAttachment(MultipartFile file, long taskId);
 
     /** 上传私有任务评论图片对象，只返回对象键，不生成可公开访问的 URL。 */
     String uploadTaskCommentImage(

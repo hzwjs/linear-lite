@@ -21,6 +21,9 @@ public interface TaskMapper extends BaseMapper<Task> {
             """)
     Task selectByIdForUpdate(@Param("id") Long id);
 
+    @Select("SELECT id FROM tasks WHERE project_id = #{projectId} ORDER BY id FOR UPDATE")
+    List<Long> selectProjectTaskIdsForUpdate(@Param("projectId") Long projectId);
+
     @Select("""
             SELECT
               COUNT(*) AS totalCount,
@@ -32,79 +35,67 @@ public interface TaskMapper extends BaseMapper<Task> {
 
     @Select("""
             <script>
-            SELECT
-              t.id,
-              t.task_key,
-              t.title,
-              t.status,
-              t.priority,
-              t.project_id,
-              t.parent_id,
-              t.creator_id,
-              t.assignee_key,
-              t.due_date,
-              t.planned_start_date,
-              t.progress_percent,
-              t.completed_at,
-              t.created_at,
-              t.updated_at
-            FROM project_members pm
-            JOIN tasks t
-              ON t.project_id = pm.project_id
-            <if test="parentId != null">
-              AND t.parent_id = #{parentId}
-            </if>
-            <if test="parentId == null and topLevelOnly == true">
-              AND t.parent_id IS NULL
-            </if>
-            WHERE pm.project_id = #{projectId}
-              AND pm.user_id = #{userId}
-            ORDER BY t.id ASC
+            SELECT COUNT(DISTINCT project_id) FROM project_members
+            WHERE user_id = #{userId} AND project_id IN
+            <foreach collection="projectIds" item="id" open="(" separator="," close=")">#{id}</foreach>
             </script>
             """)
-    List<Task> selectListItems(
-            @Param("projectId") Long projectId,
-            @Param("topLevelOnly") Boolean topLevelOnly,
-            @Param("parentId") Long parentId,
-            @Param("userId") Long userId);
+    long countAccessibleProjects(@Param("projectIds") List<Long> projectIds, @Param("userId") Long userId);
 
+    String PROJECT_COLUMNS = "p.kind AS projectKind, p.name AS projectName, p.identifier AS projectIdentifier, "
+            + "parent.task_key AS parentTaskKey ";
+    String PROJECT_JOINS = "JOIN projects p ON p.id = t.project_id "
+            + "LEFT JOIN tasks parent ON parent.id = t.parent_id AND parent.project_id = t.project_id ";
+
+    @Select("<script> SELECT t.id, " + PROJECT_COLUMNS + "FROM tasks t " + PROJECT_JOINS
+            + "WHERE t.id IN <foreach collection='taskIds' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
+            + "</script>")
+    List<TaskProjectContext> selectProjectContexts(@Param("taskIds") List<Long> taskIds);
+
+    record TaskProjectContext(Long id, String projectKind, String projectName, String projectIdentifier,
+                              String parentTaskKey) {}
+
+    // 从当前账号的成员关系出发，负责人判定使用 EXISTS，不复制多负责人任务。
     @Select("""
             <script>
-            SELECT
-              t.id,
-              t.task_key,
-              t.title,
-              t.status,
-              t.priority,
-              t.project_id,
-              t.parent_id,
-              t.creator_id,
-              t.assignee_key,
-              t.due_date,
-              t.planned_start_date,
-              t.progress_percent,
-              t.completed_at,
-              t.created_at,
-              t.updated_at
-            FROM project_members pm
-            JOIN tasks t
-              ON t.project_id = pm.project_id
+            SELECT t.id, t.task_key, t.title, t.status, t.priority, t.project_id, t.parent_id, t.creator_id,
+                   t.due_date, t.planned_start_date, t.progress_percent, t.completed_at, t.created_at, t.updated_at,
+            """ + PROJECT_COLUMNS + "FROM project_members pm JOIN tasks t ON t.project_id = pm.project_id "
+            + PROJECT_JOINS + """
+            WHERE pm.user_id = #{userId}
+            <if test="projectIds != null">
+              AND pm.project_id IN
+              <foreach collection="projectIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </if>
+            <if test="mine or projectIds == null or projectIds.size() != 1">
+              AND p.archived_at IS NULL
+            </if>
+            <if test="mine">
+              AND (p.kind = 'PERSONAL' OR EXISTS (
+                  SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.assignee_key = CONCAT('user:', #{userId})
+              ))
+            </if>
             <if test="parentId != null">
               AND t.parent_id = #{parentId}
             </if>
             <if test="parentId == null and topLevelOnly == true">
               AND t.parent_id IS NULL
             </if>
-            WHERE pm.project_id = #{projectId}
-              AND pm.user_id = #{userId}
+            <if test="afterId != null">
+              AND t.id &gt; #{afterId}
+            </if>
             ORDER BY t.id ASC
+            LIMIT #{fetchLimit}
             </script>
             """)
     List<TaskListItemResponse> selectListItemResponses(
-            @Param("projectId") Long projectId,
+            @Param("mine") boolean mine,
+            @Param("projectIds") List<Long> projectIds,
             @Param("topLevelOnly") Boolean topLevelOnly,
             @Param("parentId") Long parentId,
-            @Param("userId") Long userId);
+            @Param("userId") Long userId,
+            @Param("afterId") Long afterId,
+            @Param("fetchLimit") int fetchLimit);
 
     @Select("""
             <script>
@@ -114,7 +105,6 @@ public interface TaskMapper extends BaseMapper<Task> {
               t.title AS title,
               t.status AS status,
               t.progress_percent AS progressPercent,
-              t.assignee_key AS assigneeKey,
               t.updated_at AS updatedAt
             FROM tasks t
             WHERE t.project_id = #{projectId}
@@ -125,7 +115,7 @@ public interface TaskMapper extends BaseMapper<Task> {
                 AND t.status = #{status}
               </if>
               <if test="assigneeKey != null">
-                AND t.assignee_key = #{assigneeKey}
+                AND EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.assignee_key = #{assigneeKey})
               </if>
             ORDER BY t.id ASC
             LIMIT #{fetchLimit}
@@ -164,7 +154,7 @@ public interface TaskMapper extends BaseMapper<Task> {
               t.priority AS priority,
               t.project_id AS projectId,
               p.name AS projectName,
-              CAST(SUBSTRING_INDEX(t.assignee_key, ':', -1) AS UNSIGNED) AS recipientUserId,
+              u.id AS recipientUserId,
               u.username AS assigneeUsername,
               u.email AS assigneeEmail,
               t.progress_percent AS progressPercent,
@@ -172,8 +162,11 @@ public interface TaskMapper extends BaseMapper<Task> {
               t.completed_at AS completedAt
             FROM tasks t
             JOIN projects p ON p.id = t.project_id
-            JOIN users u ON t.assignee_key = CONCAT('user:', u.id)
-            WHERE t.project_id IN
+            JOIN task_assignees a ON a.task_id = t.id
+            JOIN users u ON u.id = CASE WHEN a.assignee_key LIKE 'user:%'
+                THEN CAST(SUBSTRING_INDEX(a.assignee_key, ':', -1) AS UNSIGNED) END
+            JOIN project_members pm ON pm.project_id = t.project_id AND pm.user_id = u.id
+            WHERE p.archived_at IS NULL AND p.kind = 'STANDARD' AND t.project_id IN
             <foreach collection="projectIds" item="pid" open="(" separator="," close=")">
               #{pid}
             </foreach>

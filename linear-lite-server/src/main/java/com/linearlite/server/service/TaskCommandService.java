@@ -2,6 +2,7 @@ package com.linearlite.server.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.linearlite.server.dto.TaskAssignee;
 import com.linearlite.server.dto.TaskLabelItemRequest;
 import com.linearlite.server.dto.TaskMutationResponse;
 import com.linearlite.server.dto.TaskStateChange;
@@ -45,6 +46,7 @@ public class TaskCommandService {
     private final TaskStatusService taskStatusService;
     private final TaskHierarchyCompletionService taskHierarchyCompletionService;
     private final AssigneeService assigneeService;
+    private final AgentTaskOrchestrationService agentTaskOrchestrationService;
     private final InAppNotificationService inAppNotificationService;
     private ApplicationEventPublisher eventPublisher;
 
@@ -60,6 +62,7 @@ public class TaskCommandService {
             TaskStatusService taskStatusService,
             TaskHierarchyCompletionService taskHierarchyCompletionService,
             AssigneeService assigneeService,
+            AgentTaskOrchestrationService agentTaskOrchestrationService,
             InAppNotificationService inAppNotificationService) {
         this.taskMapper = taskMapper;
         this.projectMapper = projectMapper;
@@ -72,6 +75,7 @@ public class TaskCommandService {
         this.taskStatusService = taskStatusService;
         this.taskHierarchyCompletionService = taskHierarchyCompletionService;
         this.assigneeService = assigneeService;
+        this.agentTaskOrchestrationService = agentTaskOrchestrationService;
         this.inAppNotificationService = inAppNotificationService;
     }
 
@@ -82,7 +86,7 @@ public class TaskCommandService {
 
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public TaskMutationResponse create(Long projectId, Long creatorId, Long parentId, String title, String description,
-                       String status, String priority, String assigneeKey, LocalDate dueDate,
+                       String status, String priority, List<String> assigneeKeys, LocalDate dueDate,
                        LocalDate plannedStartDate, Integer progressPercent, List<TaskLabelItemRequest> labels) {
         if (projectId == null) {
             throw new IllegalArgumentException("projectId 不能为空");
@@ -94,12 +98,16 @@ public class TaskCommandService {
             throw new IllegalArgumentException("标题不能为空");
         }
 
-        Project project = projectMapper.selectById(projectId);
+        // 与项目删除串行，避免任务和负责人关系写入已删除的项目。
+        Project project = projectMapper.selectByIdForUpdate(projectId);
         if (project == null) {
             throw new ResourceNotFoundException("项目不存在: " + projectId);
         }
         taskPermissionGuard.requireProjectMember(projectId, creatorId);
-        if (assigneeKey != null) assigneeService.requireProjectAssignee(projectId, assigneeKey);
+        ProjectAccessGuard.requireActive(project);
+        if (project.getKind() == Project.Kind.PERSONAL) requireSelfOnly(assigneeKeys, creatorId);
+        List<String> validatedKeys = assigneeKeys == null || assigneeKeys.isEmpty()
+                ? List.of() : assigneeService.requireProjectAssignees(projectId, assigneeKeys, Set.of());
 
         if (parentId != null) {
             Task parent = taskMapper.selectById(parentId);
@@ -123,7 +131,6 @@ public class TaskCommandService {
         task.setProjectId(projectId);
         task.setParentId(parentId);
         task.setCreatorId(creatorId);
-        task.setAssigneeKey(assigneeKey);
         task.setDueDate(dueDate);
         task.setPlannedStartDate(plannedStartDate);
         task.setProgressPercent(clampProgressPercent(progressPercent));
@@ -134,6 +141,7 @@ public class TaskCommandService {
         }
 
         taskMapper.insert(task);
+        assigneeService.insertTaskAssignees(task.getId(), validatedKeys);
         Task inserted = taskMapper.selectById(task.getId());
         taskActivityService.recordAction(inserted.getId(), creatorId, "created");
         if (labels != null) {
@@ -144,7 +152,7 @@ public class TaskCommandService {
         publishSemanticIndexRequest(inserted.getId());
         List<TaskStateChange> ancestorChanges = taskHierarchyCompletionService.completeEligibleAncestors(
                 inserted.getId(), creatorId, occurredAt);
-        inAppNotificationService.notifyTaskAssignment(inserted);
+        inAppNotificationService.notifyTaskAssignment(inserted, validatedKeys);
         return new TaskMutationResponse(inserted, ancestorChanges);
     }
 
@@ -154,12 +162,11 @@ public class TaskCommandService {
             throw new IllegalArgumentException("任务 ID 不能为空");
         }
 
-        Task existing = taskMapper.selectOne(
-                new LambdaQueryWrapper<Task>().eq(Task::getTaskKey, taskKey).last("FOR UPDATE"));
-        if (existing == null) {
-            throw new ResourceNotFoundException("任务不存在: " + taskKey);
+        Task observed = taskPermissionGuard.requireTaskAccessByKey(taskKey, userId);
+        Task existing = taskPermissionGuard.lockForWrite(observed, userId);
+        if (Project.Kind.PERSONAL.name().equals(existing.getProjectKind())) {
+            requireSelfOnly(request.getAssigneeKeys(), userId);
         }
-        taskPermissionGuard.requireProjectMember(existing.getProjectId(), userId);
 
         UpdateWrapper<Task> wrapper = new UpdateWrapper<Task>()
                 .eq("id", existing.getId());
@@ -209,19 +216,23 @@ public class TaskCommandService {
                 hasUpdate = true;
             }
         }
-        if (Boolean.TRUE.equals(request.getClearAssignee())) {
-            if (existing.getAssigneeKey() != null) {
-                wrapper.set("assignee_key", null);
-                hasUpdate = true;
+        List<String> nextAssigneeKeys = null;
+        Set<String> previousAssigneeKeys = Set.of();
+        boolean assigneesChanged = false;
+        if (request.getAssigneeKeys() != null) {
+            if (!request.getAssigneeKeys().isEmpty()) {
+                String assignmentTitle = request.getTitle() == null ? existing.getTitle() : request.getTitle();
+                if (assignmentTitle == null || assignmentTitle.isBlank()) {
+                    throw new IllegalArgumentException("标题不能为空");
+                }
             }
-        } else if (request.getAssigneeKey() != null) {
-            String assignmentTitle = request.getTitle() == null ? existing.getTitle() : request.getTitle();
-            if (assignmentTitle == null || assignmentTitle.isBlank()) {
-                throw new IllegalArgumentException("标题不能为空");
-            }
-            String nextAssigneeKey = assigneeService.requireProjectAssignee(existing.getProjectId(), request.getAssigneeKey());
-            if (!Objects.equals(nextAssigneeKey, existing.getAssigneeKey())) {
-                wrapper.set("assignee_key", nextAssigneeKey);
+            assigneeService.fillTaskAssignees(List.of(existing));
+            previousAssigneeKeys = new HashSet<>(existing.getAssignees().stream().map(TaskAssignee::key).toList());
+            nextAssigneeKeys = request.getAssigneeKeys().isEmpty() ? List.of()
+                    : assigneeService.requireProjectAssignees(existing.getProjectId(), request.getAssigneeKeys(), previousAssigneeKeys);
+            assigneesChanged = !previousAssigneeKeys.equals(Set.copyOf(nextAssigneeKeys));
+            if (assigneesChanged) {
+                wrapper.setSql("updated_at = CURRENT_TIMESTAMP");
                 hasUpdate = true;
             }
         }
@@ -278,6 +289,12 @@ public class TaskCommandService {
         if (hasUpdate) {
             taskMapper.update(null, wrapper);
         }
+        if (assigneesChanged) {
+            assigneeService.replaceTaskAssignees(existing.getId(), nextAssigneeKeys);
+            if (!nextAssigneeKeys.containsAll(previousAssigneeKeys)) {
+                agentTaskOrchestrationService.cancelUnassignedQueuedJobs(existing.getId());
+            }
+        }
         LocalDateTime occurredAt = LocalDateTime.now();
         if (resolvedState != null) {
             taskStatusService.updateState(
@@ -309,9 +326,11 @@ public class TaskCommandService {
             ancestorChanges.addAll(taskHierarchyCompletionService.completeEligibleAncestors(
                     updated.getId(), userId, occurredAt));
         }
-        if (updated.getAssigneeKey() != null
-                && !Objects.equals(existing.getAssigneeKey(), updated.getAssigneeKey())) {
-            inAppNotificationService.notifyTaskAssignment(updated);
+        if (assigneesChanged) {
+            taskActivityService.recordAssigneeChange(updated.getId(), userId, existing.getAssignees(), updated.getAssignees());
+            Set<String> retainedKeys = previousAssigneeKeys;
+            List<String> addedKeys = nextAssigneeKeys.stream().filter(key -> !retainedKeys.contains(key)).toList();
+            if (!addedKeys.isEmpty()) inAppNotificationService.notifyTaskAssignment(updated, addedKeys);
         }
         return new TaskMutationResponse(updated, ancestorChanges);
     }
@@ -328,6 +347,7 @@ public class TaskCommandService {
     public Task addFavorite(String taskKey, Long userId) {
         requireUserId(userId);
         Task task = taskPermissionGuard.requireTaskAccessByKey(taskKey, userId);
+        taskPermissionGuard.lockForWrite(task, userId);
         Long exists = taskFavoriteMapper.selectCount(
                 new LambdaQueryWrapper<TaskFavorite>()
                         .eq(TaskFavorite::getUserId, userId)
@@ -347,6 +367,7 @@ public class TaskCommandService {
     public Task removeFavorite(String taskKey, Long userId) {
         requireUserId(userId);
         Task task = taskPermissionGuard.requireTaskAccessByKey(taskKey, userId);
+        taskPermissionGuard.lockForWrite(task, userId);
         taskFavoriteMapper.delete(
                 new LambdaQueryWrapper<TaskFavorite>()
                         .eq(TaskFavorite::getUserId, userId)
@@ -354,6 +375,12 @@ public class TaskCommandService {
         Task refreshed = taskMapper.selectById(task.getId());
         taskQueryService.enrichForUser(Collections.singletonList(refreshed), userId);
         return refreshed;
+    }
+
+    private static void requireSelfOnly(List<String> keys, Long ownerId) {
+        if (keys != null && keys.stream().anyMatch(key -> !AssigneeService.userKey(ownerId).equals(key))) {
+            throw new IllegalArgumentException("个人任务仅可指派本人或不指派");
+        }
     }
 
     private Set<Long> getDescendantIds(Long taskId) {
@@ -409,11 +436,6 @@ public class TaskCommandService {
         }
         recordFieldChange(existing.getId(), userId, "title", existing.getTitle(), updated.getTitle());
         recordFieldChange(existing.getId(), userId, "priority", existing.getPriority(), updated.getPriority());
-        assigneeService.fillTaskNames(List.of(existing, updated), existing.getProjectId());
-        if (!equalsNullable(existing.getAssigneeKey(), updated.getAssigneeKey())) {
-            taskActivityService.recordAssigneeChange(existing.getId(), userId, existing.getAssigneeKey(), updated.getAssigneeKey(),
-                    existing.getAssigneeName(), updated.getAssigneeName());
-        }
         recordFieldChange(existing.getId(), userId, "dueDate", stringify(existing.getDueDate()), stringify(updated.getDueDate()));
         recordFieldChange(
                 existing.getId(),

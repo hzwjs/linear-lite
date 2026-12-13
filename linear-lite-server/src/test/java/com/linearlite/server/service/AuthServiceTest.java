@@ -53,11 +53,14 @@ class AuthServiceTest {
     @Mock
     private Supplier<String> verificationCodeGenerator;
 
+    @Mock
+    private ProjectService projectService;
     private AuthService authService;
 
     @BeforeEach
     void setUp() {
         authService = new AuthService(
+                projectService,
                 userMapper,
                 emailVerificationCodeMapper,
                 projectMemberMapper,
@@ -129,8 +132,30 @@ class AuthServiceTest {
 
         authService.login("alice@example.com", "secret123");
 
-        verify(projectMemberMapper).insert(any());
+        var member = ArgumentCaptor.forClass(com.linearlite.server.entity.ProjectMember.class);
+        verify(projectMemberMapper).insert(member.capture());
+        assertEquals(true, member.getValue().getPinned());
         verify(projectInvitationMapper).updateById(any(ProjectInvitation.class));
+    }
+
+    @Test
+    void pendingInvitationToArchivedProjectDoesNotGrantAccessOrBlockLogin() {
+        User user = new User();
+        user.setId(9L);
+        user.setUsername("alice");
+        user.setEmail("alice@example.com");
+        user.setPassword("$2a$10$hash");
+        ProjectInvitation invitation = new ProjectInvitation();
+        invitation.setProjectId(5L);
+        when(userMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(user);
+        when(passwordEncoder.matches("secret123", "$2a$10$hash")).thenReturn(true);
+        when(jwtUtil.generateToken(9L, "alice")).thenReturn("jwt-token");
+        when(projectInvitationMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(invitation));
+        when(projectService.deferInvitation(5L)).thenReturn(true);
+
+        assertEquals("jwt-token", authService.login(user.getEmail(), "secret123").getToken());
+        verify(projectMemberMapper, never()).insert(any());
+        verify(projectInvitationMapper, never()).updateById(any(ProjectInvitation.class));
     }
 
     @Test
@@ -257,6 +282,7 @@ class AuthServiceTest {
         when(projectInvitationMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
 
         LoginResponse response = authService.register(request);
+        verify(projectService).createPersonalSpace(42L);
 
         ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
         verify(userMapper).insert(userCaptor.capture());

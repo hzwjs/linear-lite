@@ -1,12 +1,9 @@
 package com.linearlite.server.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.linearlite.server.dto.*;
-import com.linearlite.server.entity.ProjectMember;
-import com.linearlite.server.exception.ForbiddenOperationException;
 import com.linearlite.server.mapper.AnalyticsMapper;
-import com.linearlite.server.mapper.ProjectMemberMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -29,11 +26,13 @@ public class AnalyticsService {
     private static final int DEFAULT_PAGE_SIZE = 50;
 
     private final AnalyticsMapper analyticsMapper;
-    private final ProjectMemberMapper projectMemberMapper;
+    private final ProjectAccessGuard projectAccessGuard;
+    private final AssigneeService assigneeService;
 
-    public AnalyticsService(AnalyticsMapper analyticsMapper, ProjectMemberMapper projectMemberMapper) {
+    public AnalyticsService(AnalyticsMapper analyticsMapper, ProjectAccessGuard projectAccessGuard, AssigneeService assigneeService) {
         this.analyticsMapper = analyticsMapper;
-        this.projectMemberMapper = projectMemberMapper;
+        this.projectAccessGuard = projectAccessGuard;
+        this.assigneeService = assigneeService;
     }
 
     public void validateQuery(AnalyticsQuery query) {
@@ -59,8 +58,9 @@ public class AnalyticsService {
     /**
      * 聚合统计：趋势 + 全局快照 + 各维度分布。
      */
+    @Transactional(readOnly = true)
     public AnalyticsSummaryResponse getSummary(Long projectId, Long userId, AnalyticsQuery query) {
-        requireProjectMember(projectId, userId);
+        ProjectAccessGuard.requireStandard(projectAccessGuard.requireActiveMember(projectId, userId));
         validateQuery(query);
 
         ZoneId zone = BeijingTime.ZONE_ID;
@@ -101,8 +101,9 @@ public class AnalyticsService {
     /**
      * 任务明细分页查询。
      */
+    @Transactional(readOnly = true)
     public TaskSnapshotPageResponse getTaskSnapshot(Long projectId, Long userId, AnalyticsQuery query, int page, int pageSize) {
-        requireProjectMember(projectId, userId);
+        ProjectAccessGuard.requireStandard(projectAccessGuard.requireActiveMember(projectId, userId));
         validateQuery(query);
         if (query.getTaskListScope() == null) {
             throw new IllegalArgumentException("taskListScope 不能为空");
@@ -135,21 +136,13 @@ public class AnalyticsService {
             default -> throw new IllegalArgumentException("不支持的 taskListScope: " + query.getTaskListScope());
         }
 
-        validateSnapshotAssignees(items);
+        assigneeService.fillTaskAssignees(items);
 
         return new TaskSnapshotPageResponse(items, total, safePage, cappedPageSize);
     }
 
     private static void validateAssigneeCounts(List<AssigneeCount> rows) {
         for (AssigneeCount row : rows) {
-            if (row.getAssigneeKey() != null && (row.getAssigneeName() == null || row.getAssigneeName().isBlank())) {
-                throw new IllegalStateException("负责人不存在或不属于当前项目: " + row.getAssigneeKey());
-            }
-        }
-    }
-
-    private static void validateSnapshotAssignees(List<TaskSnapshotItem> rows) {
-        for (TaskSnapshotItem row : rows) {
             if (row.getAssigneeKey() != null && (row.getAssigneeName() == null || row.getAssigneeName().isBlank())) {
                 throw new IllegalStateException("负责人不存在或不属于当前项目: " + row.getAssigneeKey());
             }
@@ -235,18 +228,5 @@ public class AnalyticsService {
             map.put(date, ((Number) countObj).intValue());
         }
         return map;
-    }
-
-    private void requireProjectMember(Long projectId, Long userId) {
-        if (userId == null) {
-            throw new IllegalArgumentException("当前用户未登录");
-        }
-        Long count = projectMemberMapper.selectCount(
-                new LambdaQueryWrapper<ProjectMember>()
-                        .eq(ProjectMember::getProjectId, projectId)
-                        .eq(ProjectMember::getUserId, userId));
-        if (count == null || count == 0) {
-            throw new ForbiddenOperationException("你不是该项目成员");
-        }
     }
 }

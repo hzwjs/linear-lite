@@ -7,7 +7,7 @@ import commentThreadListSource from './comments/CommentThreadList.vue?raw'
 describe('task typography hierarchy', () => {
   it('keeps the task title visually above editor h1 headings', () => {
     expect(taskEditorSource).toContain('.content-section--title .task-title-field')
-    expect(taskEditorSource).toContain('--task-editor-content-inset: 12px;')
+    expect(taskEditorSource).toContain('--task-editor-content-inset: 10px;')
     expect(taskEditorSource).toContain('padding-inline: var(--task-editor-content-inset);')
     expect(taskEditorSource).toContain('padding: 10px var(--task-editor-content-inset);')
     expect(taskEditorSource).not.toContain('padding-inline-start: 36px;')
@@ -24,7 +24,7 @@ describe('task typography hierarchy', () => {
 
     expect(blockNoteEditorSource).toContain('.bn-default-styles')
     expect(blockNoteEditorSource).toContain('font-size: 15px !important;')
-    expect(blockNoteEditorSource).toContain('--bn-desc-h1')
+    expect(blockNoteEditorSource).toContain('--bn-desc-h1: calc(var(--task-editor-issue-title-size, 2rem) * 0.85);')
     expect(blockNoteEditorSource).toContain('line-height: 1.28 !important;')
   })
 

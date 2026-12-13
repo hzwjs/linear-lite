@@ -2,6 +2,15 @@ const zhCN = {
   app: {
     name: 'Linear Lite'
   },
+  taskWorkspace: {
+    mine: '我的任务',
+    all: '全部任务',
+    move: '移动任务',
+    unavailableFilter: '所选项目不可用，请清除项目筛选。',
+    readOnly: '项目只读',
+    parent: '父任务',
+    unavailable: '任务不可用',
+  },
   auth: {
     signIn: '登录',
     signUp: '注册',
@@ -92,7 +101,67 @@ const zhCN = {
     import: '导入',
     language: '语言'
   },
+  projectDirectory: {
+    heading: "项目管理",
+    active: "活跃项目",
+    archived: "已归档",
+    pin: "置顶到侧栏",
+    unpin: "取消置顶",
+    archive: "归档",
+    restore: "恢复",
+    owner: "我创建的",
+    readOnly: "只读",
+    filter: "搜索项目名称或代号",
+    noMatch: "没有匹配的项目",
+    empty: "还没有参与的项目",
+    noArchive: "没有已归档项目",
+    loadFailed: "项目列表加载失败",
+    failed: "操作失败，请重试。",
+    noAccess: "项目不存在或你已无权访问。",
+    archiveTitle: "归档「{name}」？",
+    archiveBody: "所有成员仍可查看任务和文档，无法继续编辑。项目会从所有人的侧栏、搜索、收藏和工作台中移除。",
+    restored: "已恢复「{name}」，需要时可重新置顶。",
+    archivedDone: "「{name}」已归档。",
+    saving: "处理中…",
+    projectTasks: "打开「{name}」的任务",
+    projectDocs: "打开「{name}」的文档"
+  },
+  moveProject: {
+    task: "移动任务",
+    document: "移动文档",
+    from: "当前位置",
+    destination: "目标空间",
+    choose: "选择目标空间",
+    parent: "目标目录",
+    root: "根目录",
+    empty: "暂无可移动到的其他空间。",
+    summary: "包含 {n} 个子项和 {a} 个附件",
+    removed: "将移除的负责人",
+    numbers: "编号变化（预计）",
+    history: "包含 {n} 条修订记录",
+    toTeam: "「{name}」的成员将能查看随迁内容、附件和全部历史记录。",
+    toPersonal: "移动后仅你可见。其他人之前保存的副本无法收回。",
+    renumbered: "旧编号和外部引用不会自动跳转。",
+    move: "确认移动",
+    pending: "移动中…",
+    checking: "正在检查移动范围…",
+    failed: "无法移动，请重新检查目标。",
+    forbidden: "只有源项目的创建者可以移出内容。",
+    noSource: "当前空间不可用或已归档。"
+  },
   sidebar: {
+    globalTasks: "我的任务",
+    globalDocuments: "全部文档",
+    projectDirectory: "项目管理",
+    personal: '个人空间',
+    personalTasks: '个人任务',
+    personalDocuments: '个人文档',
+    quickTask: '新建任务',
+    quickDocument: '新建文档',
+    private: '个人 · 仅自己',
+    personalMissing: '个人空间尚未就绪，无法创建私人内容。',
+    captureError: '无法打开新文档，请先查看个人目录。',
+    saved: '已创建个人任务',
     favorites: '收藏',
     workspace: '工作区',
     projects: '项目',
@@ -285,6 +354,18 @@ const zhCN = {
   emptyState: {
     noProjects: '暂无项目',
     selectProject: '请从左侧选择一个项目'
+  },
+  documentWorkspace: {
+    recent: '最近编辑',
+    directory: '目录',
+    more: '加载更多',
+    move: '移至项目',
+    readOnly: '已归档 · 只读',
+    waitForSave: '请先保存当前更改，再移动文档。',
+    unavailable: '此文档已不可访问。',
+    empty: '暂无文档',
+    newPersonal: '新建个人文档',
+    loadFailed: '文档加载失败。'
   },
   documents: {
     html: {
@@ -840,7 +921,8 @@ const zhCN = {
     urgent: '紧急'
   },
   fieldLabel: {
-    assigneeKey: '负责人',
+    taskKey: '任务编号',
+    assignees: '负责人',
     progressPercent: '进度',
     dueDate: '截止日期',
     plannedStartDate: '计划开始',
@@ -866,6 +948,7 @@ const zhCN = {
   },
   analytics: {
     title: '项目统计',
+    selectProject: '选择项目',
     filterLabel: '统计范围',
     granularityLabel: '复盘周期',
     previousPeriod: '上一个周期',

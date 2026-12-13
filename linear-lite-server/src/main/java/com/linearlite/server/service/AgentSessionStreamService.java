@@ -1,6 +1,5 @@
 package com.linearlite.server.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.linearlite.server.dto.AgentSessionSnapshot;
 import com.linearlite.server.dto.AgentSessionSnapshotClaimResponse;
@@ -9,9 +8,7 @@ import com.linearlite.server.dto.RuntimeDisplayBlockRequest;
 import com.linearlite.server.dto.RuntimeDisplayBlockResponse;
 import com.linearlite.server.dto.SessionDisplayBlock;
 import com.linearlite.server.entity.AgentTaskSession;
-import com.linearlite.server.entity.Task;
 import com.linearlite.server.exception.ConflictOperationException;
-import com.linearlite.server.mapper.AgentTaskSessionMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -33,34 +30,28 @@ public class AgentSessionStreamService {
     private static final Set<String> SESSION_KINDS = Set.of("user", "assistant", "tool");
     private static final Set<String> SESSION_PHASES = Set.of("final", "error");
 
-    private final AgentTaskSessionMapper sessionMapper;
     private final AgentTaskOrchestrationService orchestrationService;
-    private final TaskPermissionGuard taskPermissionGuard;
     private final ExecutionCredentialService credentialService;
     private final AgentSessionSseBroadcaster broadcaster;
     private final ConcurrentLinkedQueue<String> queuedRequestIds = new ConcurrentLinkedQueue<>();
     private final ConcurrentHashMap<String, SnapshotRequest> requests = new ConcurrentHashMap<>();
 
     public AgentSessionStreamService(
-            AgentTaskSessionMapper sessionMapper,
             AgentTaskOrchestrationService orchestrationService,
-            TaskPermissionGuard taskPermissionGuard,
             ExecutionCredentialService credentialService,
             AgentSessionSseBroadcaster broadcaster) {
-        this.sessionMapper = sessionMapper;
         this.orchestrationService = orchestrationService;
-        this.taskPermissionGuard = taskPermissionGuard;
         this.credentialService = credentialService;
         this.broadcaster = broadcaster;
     }
 
     public SseEmitter stream(String taskKey, Long userId, String executionId) {
-        requireTaskSession(taskKey, userId, executionId);
+        orchestrationService.requireTaskSession(taskKey, userId, executionId);
         return broadcaster.register(executionId);
     }
 
     public synchronized String requestSnapshot(String taskKey, Long userId, String executionId) {
-        AgentTaskSession session = requireTaskSession(taskKey, userId, executionId);
+        AgentTaskSession session = orchestrationService.requireTaskSession(taskKey, userId, executionId);
         if (!credentialService.isOnline(executionId)) {
             throw new ConflictOperationException("Pi Bridge 离线，无法读取本地 session");
         }
@@ -78,6 +69,7 @@ public class AgentSessionStreamService {
     }
 
     public AgentSessionSnapshotClaimResponse claimSnapshot(Long ownerUserId, String executionId) {
+        orchestrationService.requireAssignedSession(ownerUserId, executionId);
         for (String requestId : List.copyOf(queuedRequestIds)) {
             SnapshotRequest request = requests.get(requestId);
             if (request == null) {
@@ -110,7 +102,7 @@ public class AgentSessionStreamService {
     }
 
     public void publishSessionSnapshot(Long ownerUserId, String executionId, AgentSessionSnapshot snapshot) {
-        AgentTaskSession session = requireOwnedSession(ownerUserId, executionId);
+        AgentTaskSession session = orchestrationService.requireAssignedSession(ownerUserId, executionId);
         validateSnapshot(snapshot, new SnapshotRequest("agent-end", executionId, session.getSessionId(),
                 session.getProjectId(), ownerUserId, Instant.MAX));
         broadcaster.sendSnapshot(snapshot);
@@ -135,32 +127,14 @@ public class AgentSessionStreamService {
         if (blocks == null || blocks.isEmpty() || blocks.size() > MAX_BATCH_SIZE) {
             throw new IllegalArgumentException("临时显示块批次必须包含 1-100 个快照");
         }
-        var job = orchestrationService.requireOwnedJob(ownerUserId, jobId, request.getExecutionId());
-        orchestrationService.markJobRunning(job);
+        blocks.forEach(this::validateRuntimeBlock);
+        // 复用续租事务，终态或过期 Job 的迟到块不能推进状态或发送给浏览器。
+        orchestrationService.heartbeat(ownerUserId, jobId, request.getExecutionId());
         for (RuntimeDisplayBlockRequest block : blocks) {
-            validateRuntimeBlock(block);
             broadcaster.sendRuntime(new RuntimeDisplayBlockResponse(
                     request.getExecutionId(), jobId, block.getBlockId(), block.getRevision(), block.getKind(),
                     block.getPhase(), block.getContent(), block.getTool(), LocalDateTime.now()));
         }
-    }
-
-    private AgentTaskSession requireTaskSession(String taskKey, Long userId, String executionId) {
-        Task task = taskPermissionGuard.requireTaskAccessByKey(taskKey, userId);
-        AgentTaskSession session = sessionMapper.selectOne(new LambdaQueryWrapper<AgentTaskSession>()
-                .eq(AgentTaskSession::getTaskId, task.getId())
-                .eq(AgentTaskSession::getExecutionId, executionId)
-                .eq(AgentTaskSession::getAgentUserId, userId));
-        if (session == null) throw new ConflictOperationException("执行会话已变化，请重新打开面板");
-        return session;
-    }
-
-    private AgentTaskSession requireOwnedSession(Long ownerUserId, String executionId) {
-        AgentTaskSession session = sessionMapper.selectOne(new LambdaQueryWrapper<AgentTaskSession>()
-                .eq(AgentTaskSession::getExecutionId, executionId)
-                .eq(AgentTaskSession::getAgentUserId, ownerUserId));
-        if (session == null) throw new ConflictOperationException("Pi session 不属于当前 Bridge");
-        return session;
     }
 
     private SnapshotRequest requireRequest(Long ownerUserId, String requestId, String executionId) {
@@ -169,6 +143,7 @@ public class AgentSessionStreamService {
                 || !request.executionId().equals(executionId)) {
             throw new ConflictOperationException("session 快照请求已失效");
         }
+        orchestrationService.requireAssignedSession(ownerUserId, executionId);
         return request;
     }
 

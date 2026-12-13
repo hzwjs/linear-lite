@@ -10,6 +10,7 @@ const state = vi.hoisted(() => {
 
 vi.mock('vue', () => ({ createApp: () => state.app }))
 vi.mock('pinia', () => ({ createPinia: () => ({}) }))
+vi.mock('./composables/useTheme', () => ({ initTheme: vi.fn() }))
 vi.mock('./AdaptiveRoot.vue', () => ({ default: {} }))
 vi.mock('./router', () => ({ default: { isReady: () => state.promise }, setupRouterGuards: vi.fn() }))
 vi.mock('./i18n', () => ({ i18n: {} }))

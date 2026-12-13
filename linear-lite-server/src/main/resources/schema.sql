@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS projects (
     name        VARCHAR(128) NOT NULL,
     identifier  VARCHAR(16)  NOT NULL UNIQUE COMMENT 'Issue ID 前缀，如 ENG, PROD',
     creator_id  BIGINT       NOT NULL,
+    kind VARCHAR(20) NOT NULL DEFAULT 'STANDARD',
+    archived_at DATETIME DEFAULT NULL COMMENT '普通项目归档时间，空值表示活跃',
+    personal_owner_id BIGINT GENERATED ALWAYS AS
+        (CASE WHEN kind = 'PERSONAL' THEN creator_id ELSE NULL END) VIRTUAL,
+    CONSTRAINT chk_project_kind CHECK (kind IN ('STANDARD', 'PERSONAL')),
+    UNIQUE KEY uk_projects_personal_owner (personal_owner_id),
     created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -76,6 +82,7 @@ CREATE TABLE IF NOT EXISTS project_members (
     project_id  BIGINT       NOT NULL,
     user_id     BIGINT       NOT NULL,
     role        VARCHAR(32)  NOT NULL DEFAULT 'member',
+    pinned      TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '当前成员是否置顶普通项目',
     sort_order  INT          NOT NULL DEFAULT 0 COMMENT '当前用户侧栏中的项目顺序',
     created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uk_project_members_project_user (project_id, user_id)
@@ -239,7 +246,6 @@ CREATE TABLE IF NOT EXISTS tasks (
     project_id  BIGINT       NOT NULL,
     parent_id   BIGINT       DEFAULT NULL COMMENT '父任务 ID，NULL 表示顶层任务',
     creator_id  BIGINT       NOT NULL,
-    assignee_key VARCHAR(64) DEFAULT NULL COMMENT 'user:<users.id> 或 external:<external_assignees.id>',
     due_date    DATE         DEFAULT NULL COMMENT '预计完成/截止日期',
     planned_start_date DATE   DEFAULT NULL COMMENT '计划开始日期',
     progress_percent TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '完成进度 0–100',
@@ -252,15 +258,20 @@ CREATE INDEX idx_tasks_project_id ON tasks (project_id);
 CREATE INDEX idx_tasks_parent_id  ON tasks (parent_id);
 CREATE INDEX idx_tasks_task_key ON tasks (task_key);
 CREATE INDEX idx_tasks_creator_id  ON tasks (creator_id);
-CREATE INDEX idx_tasks_assignee_key ON tasks (assignee_key);
 
 -- 统计模块复合索引（仅索引，无外键）
 CREATE INDEX idx_tasks_project_created_at ON tasks (project_id, created_at);
 CREATE INDEX idx_tasks_project_completed_at ON tasks (project_id, completed_at);
 CREATE INDEX idx_tasks_project_due_date ON tasks (project_id, due_date);
 CREATE INDEX idx_tasks_project_status ON tasks (project_id, status);
-CREATE INDEX idx_tasks_project_assignee ON tasks (project_id, assignee_key);
 CREATE INDEX idx_tasks_project_priority ON tasks (project_id, priority);
+
+CREATE TABLE IF NOT EXISTS task_assignees (
+    task_id BIGINT NOT NULL,
+    assignee_key VARCHAR(64) NOT NULL COMMENT 'user:<users.id> 或 external:<external_assignees.id>',
+    PRIMARY KEY (task_id, assignee_key),
+    KEY idx_task_assignees_assignee_task (assignee_key, task_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS agent_task_sessions (
     id              BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -878,3 +889,96 @@ CREATE INDEX idx_tasks_project_assignee_key ON tasks (project_id, assignee_key);
 ALTER TABLE tasks DROP INDEX idx_tasks_assignee_id,
     DROP COLUMN assignee_id, DROP COLUMN assignee_display_name;
 */
+
+
+/*
+任务多负责人一次性转换。该脚本归档于此，不参与应用启动。
+适用于含 tasks.assignee_key 的库。备份 tasks、task_activities 并停用旧版本写入后执行。
+检查 unresolved_assignees 为 0 后再复制；原负责人键和任务 updated_at 不变。
+
+SELECT COUNT(*) AS unresolved_assignees
+FROM tasks t
+LEFT JOIN users u ON BINARY t.assignee_key = BINARY CONCAT('user:', u.id)
+LEFT JOIN external_assignees e ON BINARY t.assignee_key = BINARY CONCAT('external:', e.id) AND e.project_id = t.project_id
+WHERE t.assignee_key IS NOT NULL AND u.id IS NULL AND e.id IS NULL;
+
+CREATE TABLE IF NOT EXISTS task_assignees (
+    task_id BIGINT NOT NULL,
+    assignee_key VARCHAR(64) NOT NULL COMMENT 'user:<users.id> 或 external:<external_assignees.id>',
+    PRIMARY KEY (task_id, assignee_key),
+    KEY idx_task_assignees_assignee_task (assignee_key, task_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+START TRANSACTION;
+INSERT INTO task_assignees (task_id, assignee_key)
+SELECT id, assignee_key FROM tasks WHERE assignee_key IS NOT NULL;
+UPDATE task_activities SET field_name = 'assignees' WHERE field_name = 'assigneeKey';
+
+-- 两项都为 0 才提交并删除旧列；任一项非 0 时执行 ROLLBACK 并停止。
+SELECT COUNT(*) AS missing_assignments
+FROM tasks t
+LEFT JOIN task_assignees a ON a.task_id = t.id AND a.assignee_key = t.assignee_key
+WHERE t.assignee_key IS NOT NULL AND a.task_id IS NULL;
+SELECT COUNT(*) AS unexpected_assignments
+FROM task_assignees a JOIN tasks t ON t.id = a.task_id
+WHERE NOT (a.assignee_key <=> t.assignee_key);
+COMMIT;
+
+-- 移除旧复合索引；现有版本的索引名称以实际库为准，以下语句查询该列所属复合索引。
+SET @ll_assignee_old_index = (
+    SELECT INDEX_NAME FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tasks'
+      AND COLUMN_NAME = 'assignee_key' AND SEQ_IN_INDEX > 1
+    LIMIT 1
+);
+SET @ll_assignee_cutover = IF(@ll_assignee_old_index IS NULL,
+    'ALTER TABLE tasks DROP COLUMN assignee_key',
+    CONCAT('ALTER TABLE tasks DROP INDEX `', @ll_assignee_old_index, '`, DROP COLUMN assignee_key'));
+PREPARE ll_assignee_cutover FROM @ll_assignee_cutover;
+EXECUTE ll_assignee_cutover;
+DEALLOCATE PREPARE ll_assignee_cutover;
+*/
+
+
+-- 个人空间一期。已有库暂停注册和项目管理，仅执行本段预查、DDL 和下方初始化。
+-- 预查须为零行；有占用则停止，不重命名现有项目。
+/*
+SELECT id, identifier FROM projects WHERE identifier REGEXP '^PER[0-9A-Z]{13}$';
+ALTER TABLE projects
+    ADD COLUMN kind VARCHAR(20) NOT NULL DEFAULT 'STANDARD',
+    ADD COLUMN personal_owner_id BIGINT GENERATED ALWAYS AS
+        (CASE WHEN kind = 'PERSONAL' THEN creator_id ELSE NULL END) VIRTUAL,
+    ADD CONSTRAINT chk_project_kind CHECK (kind IN ('STANDARD', 'PERSONAL')),
+    ADD UNIQUE KEY uk_projects_personal_owner (personal_owner_id);
+*/
+
+-- 三期已有库增量。未执行一期的存量库先执行上方预查和一期 DDL，再执行本段。
+-- 已执行一期的存量库从本段开始；执行后原普通项目默认置顶，个人空间永不置顶。
+/*
+ALTER TABLE projects ADD COLUMN archived_at DATETIME DEFAULT NULL COMMENT '普通项目归档时间，空值表示活跃';
+ALTER TABLE project_members ADD COLUMN pinned TINYINT(1) NOT NULL DEFAULT 1 COMMENT '当前成员是否置顶普通项目';
+UPDATE project_members pm JOIN projects p ON p.id = pm.project_id
+SET pm.pinned = 0 WHERE p.kind = 'PERSONAL';
+*/
+
+-- 新库与已有库共用。发生错误立即回滚，禁止忽略编号冲突。
+START TRANSACTION;
+INSERT INTO projects (name, identifier, creator_id, kind)
+SELECT '个人空间', CONCAT('PER', LPAD(UPPER(CONV(u.id, 10, 36)), 13, '0')), u.id, 'PERSONAL'
+FROM users u LEFT JOIN projects p ON p.personal_owner_id = u.id
+WHERE u.principal_type = 'human' AND p.id IS NULL;
+
+INSERT INTO project_members (project_id, user_id, role, pinned)
+SELECT p.id, p.creator_id, 'owner', 0
+FROM projects p LEFT JOIN project_members m ON m.project_id = p.id AND m.user_id = p.creator_id
+WHERE p.kind = 'PERSONAL' AND m.id IS NULL;
+COMMIT;
+
+-- 分片上传登记跨进程保留，跨项目移动前校验有效会话。
+CREATE TABLE IF NOT EXISTS project_document_pending_uploads (
+    session_id VARCHAR(36) NOT NULL PRIMARY KEY,
+    document_id BIGINT NOT NULL,
+    expires_at DATETIME(3) NOT NULL,
+    INDEX idx_pending_document_upload(document_id, expires_at),
+    INDEX idx_pending_upload_expiry(expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

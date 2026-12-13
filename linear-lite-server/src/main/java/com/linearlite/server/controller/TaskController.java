@@ -11,6 +11,8 @@ import com.linearlite.server.dto.TaskAttachmentResponse;
 import com.linearlite.server.dto.TaskCommentResponse;
 import com.linearlite.server.dto.TaskListItemResponse;
 import com.linearlite.server.dto.TaskMutationResponse;
+import com.linearlite.server.dto.TaskMoveResponse;
+import com.linearlite.server.service.TaskMoveService;
 import com.linearlite.server.dto.UpdateTaskRequest;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -50,6 +52,7 @@ public class TaskController {
 
     private final TaskQueryService taskQueryService;
     private final TaskCommandService taskCommandService;
+    private final TaskMoveService taskMoveService;
     private final TaskImportService taskImportService;
     private final TaskActivityService taskActivityService;
     private final TaskAttachmentService taskAttachmentService;
@@ -59,6 +62,7 @@ public class TaskController {
     public TaskController(
             TaskQueryService taskQueryService,
             TaskCommandService taskCommandService,
+            TaskMoveService taskMoveService,
             TaskImportService taskImportService,
             TaskActivityService taskActivityService,
             TaskAttachmentService taskAttachmentService,
@@ -66,6 +70,7 @@ public class TaskController {
             R2StorageProperties r2StorageProperties) {
         this.taskQueryService = taskQueryService;
         this.taskCommandService = taskCommandService;
+        this.taskMoveService = taskMoveService;
         this.taskImportService = taskImportService;
         this.taskActivityService = taskActivityService;
         this.taskAttachmentService = taskAttachmentService;
@@ -73,22 +78,19 @@ public class TaskController {
         this.r2StorageProperties = r2StorageProperties;
     }
 
-    /**
-     * 按项目 ID 返回任务列表。支持仅顶层或按父任务过滤。
-     *
-     * @param projectId    必填，项目 ID
-     * @param topLevelOnly 为 true 时仅返回顶层任务（parent_id IS NULL）
-     * @param parentId     非空时仅返回该父任务下的直接子任务
-     */
     @GetMapping
     public ResponseEntity<ApiResponse<List<TaskListItemResponse>>> list(
             HttpServletRequest request,
-            @RequestParam Long projectId,
+            @RequestParam String scope,
+            @RequestParam(required = false) List<Long> projectIds,
             @RequestParam(required = false) Boolean topLevelOnly,
             @RequestParam(required = false) Long parentId) {
+        if (request.getParameter("projectId") != null) {
+            throw new IllegalArgumentException("任务列表请使用 projectIds 指定空间");
+        }
         Long userId = (Long) request.getAttribute(JwtAuthFilter.REQUEST_ATTR_USER_ID);
-        List<TaskListItemResponse> list = taskQueryService.listItemsByProjectId(projectId, topLevelOnly, parentId, userId);
-        return ResponseEntity.ok(ApiResponse.success(list));
+        return ResponseEntity.ok(ApiResponse.success(
+                taskQueryService.listItems(scope, projectIds, topLevelOnly, parentId, userId)));
     }
 
     @GetMapping("/favorites")
@@ -158,7 +160,7 @@ public class TaskController {
                 body.getDescription(),
                 body.getStatus(),
                 body.getPriority(),
-                body.getAssigneeKey(),
+                body.getAssigneeKeys(),
                 body.getDueDate(),
                 body.getPlannedStartDate(),
                 body.getProgressPercent(),
@@ -185,6 +187,22 @@ public class TaskController {
         Long userId = (Long) request.getAttribute(JwtAuthFilter.REQUEST_ATTR_USER_ID);
         TaskMutationResponse updated = taskCommandService.update(taskKey, body, userId);
         return ResponseEntity.ok(ApiResponse.success(updated));
+    }
+
+    public record MoveRequest(Long targetProjectId) {}
+
+    @PostMapping("/{id}/move-project/preview")
+    public ResponseEntity<ApiResponse<TaskMoveResponse>> previewMove(
+            HttpServletRequest request, @PathVariable("id") String taskKey, @RequestBody MoveRequest body) {
+        Long userId = (Long) request.getAttribute(JwtAuthFilter.REQUEST_ATTR_USER_ID);
+        return ResponseEntity.ok(ApiResponse.success(taskMoveService.preview(taskKey, body.targetProjectId(), userId)));
+    }
+
+    @PostMapping("/{id}/move-project")
+    public ResponseEntity<ApiResponse<TaskMoveResponse>> move(
+            HttpServletRequest request, @PathVariable("id") String taskKey, @RequestBody MoveRequest body) {
+        Long userId = (Long) request.getAttribute(JwtAuthFilter.REQUEST_ATTR_USER_ID);
+        return ResponseEntity.ok(ApiResponse.success(taskMoveService.move(taskKey, body.targetProjectId(), userId)));
     }
 
     @PostMapping("/{id}/favorite")
@@ -246,6 +264,8 @@ public class TaskController {
             }
         };
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                .header(HttpHeaders.VARY, HttpHeaders.AUTHORIZATION)
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
                 .contentType(MediaType.parseMediaType(download.contentTypeOrDefault()));
         long contentLength = download.contentLengthOrDefault();

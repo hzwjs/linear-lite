@@ -1,4 +1,5 @@
 import type { TaskActivity } from '../types/domain'
+import { displayTaskKey } from './taskRoute'
 import { translate } from './i18n'
 import { getInitials } from './avatar'
 import { getPriorityLabel, getStatusLabel } from './enumLabels'
@@ -14,6 +15,7 @@ function normalizeFieldLabel(fieldName: string | null | undefined): string {
 
 function formatFieldValue(fieldName: string | null | undefined, value: string | null | undefined): string {
   if (!value) return translate('activity.emptyValue')
+  if (fieldName === 'taskKey') return displayTaskKey(value, /^PER[0-9A-Z]{13}-[0-9]+$/.test(value))
   if (fieldName === 'status') return getStatusLabel(value)
   if (fieldName === 'priority') return getPriorityLabel(value)
   if (fieldName === 'dueDate' || fieldName === 'plannedStartDate') return formatBeijingDate(value)

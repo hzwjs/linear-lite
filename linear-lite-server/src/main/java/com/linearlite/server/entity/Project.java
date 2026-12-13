@@ -5,16 +5,30 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
 import java.time.LocalDateTime;
+import java.util.regex.Pattern;
 
 @TableName("projects")
 public class Project {
+    public static final Pattern IDENTIFIER_PATTERN = Pattern.compile("[A-Za-z0-9_-]{1,16}");
 
     @TableId(type = IdType.AUTO)
     private Long id;
     private String name;
+    public enum Kind { STANDARD, PERSONAL }
+
+    private Kind kind = Kind.STANDARD;
     private String identifier;
     private Long creatorId;
     private LocalDateTime createdAt;
+    private LocalDateTime archivedAt;
+
+    public LocalDateTime getArchivedAt() { return archivedAt; }
+
+    public void setArchivedAt(LocalDateTime archivedAt) { this.archivedAt = archivedAt; }
+
+    public Kind getKind() { return kind; }
+
+    public void setKind(Kind kind) { this.kind = kind; }
 
     public Long getId() {
         return id;

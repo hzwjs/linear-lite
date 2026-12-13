@@ -49,12 +49,12 @@ describe('shell translations', () => {
     expect(appSource.match(/<GlobalSearchModal/g)).toHaveLength(1)
     expect(appSource.indexOf('<GlobalSearchModal')).toBeLessThan(appSource.indexOf('<main class="main"'))
     expect(appSource).toContain("result.contentType === 'document'")
-    expect(appSource).toContain('`/projects/${result.projectId}/documents/${result.resourceId}`')
+    expect(appSource).toContain("projectStore.spacePath(result.projectId) + '/documents/' + result.resourceId")
   })
 
   it('navigates to a favorite task without waiting for detail-only preload', () => {
     const handlerStart = appSource.indexOf('function openFavoriteTask')
-    const navigation = appSource.indexOf('void router.push(buildTaskRoute(taskId, targetProjectId))', handlerStart)
+    const navigation = appSource.indexOf('void router.push(buildTaskRoute(taskId, projectId, projectStore.personalProject?.id))', handlerStart)
 
     expect(handlerStart).toBeGreaterThan(-1)
     expect(navigation).toBeGreaterThan(handlerStart)

@@ -19,7 +19,7 @@ describe('task editor description fullscreen mode', () => {
     expect(taskEditorSource).toContain(".description-section--fullscreen")
     expect(taskEditorSource).toContain(".description-section:fullscreen")
     expect(taskEditorSource).toContain("position: fixed;")
-    expect(taskEditorSource).toContain(":min-height=\"isDescriptionFullscreen ? 520 : 96\"")
+    expect(taskEditorSource).toContain(":min-height=\"isDescriptionFullscreen ? 520 : 64\"")
     expect(taskEditorSource).not.toContain("'editor-panel--fullscreen'")
   })
 

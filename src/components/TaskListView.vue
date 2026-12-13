@@ -39,7 +39,7 @@ import { labelListDotColor, sortedTaskLabelsForList } from '../utils/taskLabelLi
 import { filterVisibleTaskRows, type TaskGroup, type TaskRow } from '../utils/taskView'
 import type { VisibleProperty } from '../utils/viewPreference'
 import { getSubtaskProgressDisplay } from '../utils/subtaskProgress'
-import { assigneeDisplayLabel } from '../utils/taskAssigneeDisplay'
+import { displayTaskKey } from '../utils/taskRoute'
 import { userAssigneeKey } from '../utils/assigneeKey'
 import { copyTextToClipboard } from '../utils/clipboard'
 import TaskRowStatusPicker from './TaskRowStatusPicker.vue'
@@ -52,6 +52,7 @@ import TaskListWindowRows from './TaskListWindowRows.vue'
 const props = defineProps<{
   groups: TaskGroup[]
   grouped: boolean
+  global?: boolean
   expandGroupsOnEntry: boolean
   projectId?: number | null
   visibleProperties?: VisibleProperty[]
@@ -111,11 +112,22 @@ function hasCopyFeedback(taskId: string, kind: CopiedTaskField) {
 }
 
 const selectedTaskIds = ref<Set<string>>(new Set())
-watch(() => props.projectId, () => { selectedTaskIds.value = new Set() })
+const readOnly = computed(() => projectStore.isArchived(props.projectId))
+watch([() => props.projectId, () => store.globalScope, () => store.globalProjectIds, readOnly], () => {
+  selectedTaskIds.value = new Set()
+  closeBulkPalette()
+})
+const selectionProject = computed(() => {
+  if (!props.global) return props.projectId
+  const selected = store.tasks.filter(task => selectedTaskIds.value.has(task.id))
+  const id = selected[0]?.projectId
+  return selected.length === selectedTaskIds.value.size && selected.every(task => task.projectId === id) ? id : null
+})
 const bulkCommandsOpen = ref(false)
 
 type BulkSubmenu = 'none' | 'assign' | 'status' | 'priority' | 'labels' | 'dueDate'
 const bulkSubmenu = ref<BulkSubmenu>('none')
+const bulkAssigneeKeys = ref<string[]>([])
 const bulkLabelsList = ref<{ id: number; name: string }[]>([])
 const bulkLabelsLoading = ref(false)
 
@@ -130,7 +142,7 @@ const ALL_STATUSES: Status[] = [
 ]
 
 const sortedPickerAssignees = computed<AssigneeOption[]>(() => {
-  const projectId = props.projectId ?? projectStore.activeProjectId
+  const projectId = selectionProject.value
   const list = [...(projectId == null ? [] : assigneeStore.optionsByProject[projectId] ?? [])]
   list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
   return list
@@ -149,12 +161,21 @@ watch(bulkCommandsOpen, (open) => {
   if (!open) bulkSubmenu.value = 'none'
 })
 
+watch(bulkSubmenu, (submenu) => {
+  if (submenu === 'assign' && selectionProject.value != null) {
+    void assigneeStore.fetchProjectAssignees(selectionProject.value).catch(() => undefined)
+  }
+  if (submenu !== 'assign') bulkAssigneeKeys.value = []
+})
+
 watch(
   () =>
     bulkCommandsOpen.value && bulkSubmenu.value === 'labels'
-      ? projectStore.activeProjectId
+      ? selectionProject.value
       : null,
-  async (pid) => {
+  async (pid, _, onCleanup) => {
+    let stale = false
+    onCleanup(() => { stale = true })
     if (pid == null) {
       bulkLabelsList.value = []
       bulkLabelsLoading.value = false
@@ -162,11 +183,12 @@ watch(
     }
     bulkLabelsLoading.value = true
     try {
-      bulkLabelsList.value = await projectApi.listLabels(pid)
+      const labels = await projectApi.listLabels(pid)
+      if (!stale) bulkLabelsList.value = labels
     } catch {
-      bulkLabelsList.value = []
+      if (!stale) bulkLabelsList.value = []
     } finally {
-      bulkLabelsLoading.value = false
+      if (!stale) bulkLabelsLoading.value = false
     }
   }
 )
@@ -196,14 +218,8 @@ async function bulkUpdateAll(updater: (taskKey: string) => Promise<unknown>): Pr
   await Promise.allSettled(ids.map((id) => updater(id)))
 }
 
-async function applyBulkAssign(assigneeKey: string) {
-  await bulkUpdateAll((id) => store.updateTask(id, { assigneeKey }))
-  closeBulkPalette()
-  clearSelection()
-}
-
-async function applyBulkUnassign() {
-  await bulkUpdateAll((id) => store.updateTask(id, { clearAssignee: true }))
+async function applyBulkAssign(assigneeKeys: string[]) {
+  await bulkUpdateAll((id) => store.updateTask(id, { assigneeKeys }))
   closeBulkPalette()
   clearSelection()
 }
@@ -211,9 +227,7 @@ async function applyBulkUnassign() {
 async function applyBulkAssignToMe() {
   const uid = authStore.currentUser?.id
   if (uid == null) return
-  await bulkUpdateAll((id) => store.updateTask(id, { assigneeKey: userAssigneeKey(uid) }))
-  closeBulkPalette()
-  clearSelection()
+  await applyBulkAssign([userAssigneeKey(uid)])
 }
 
 function applyBulkStatus(status: Status) {
@@ -232,7 +246,7 @@ async function applyBulkPriority(priority: Priority) {
 async function applyBulkAddLabel(labelId: number) {
   await bulkUpdateAll(async (id) => {
     const task = store.tasks.find((x) => x.id === id)
-    if (!task) return
+    if (!task || selectionProject.value == null || task.projectId !== selectionProject.value) return
     await store.updateTask(id, { labels: toLabelWriteItemsMerge(task, labelId) })
   })
   closeBulkPalette()
@@ -272,27 +286,35 @@ const bulkPaletteNestedTitle = computed(() => {
 
 const bulkPaletteCommands = computed<CommandItem[]>(() => {
   if (bulkSubmenu.value === 'assign') {
-    const rows: CommandItem[] = [
-      {
-        id: 'bulk-assign-unassigned',
-        label: t('common.unassigned'),
-        keywords: ['unassigned', 'clear', 'none'],
-        icon: UserX,
-        run: () => {
-          void applyBulkUnassign()
-        }
-      }
-    ]
+    const rows: CommandItem[] = [{
+      id: 'bulk-assign-unassigned',
+      label: t('common.unassigned'),
+      keywords: ['unassigned', 'clear', 'none'],
+      icon: UserX,
+      run: () => { void applyBulkAssign([]) }
+    }]
     for (const assignee of sortedPickerAssignees.value) {
       const name = assignee.name
       rows.push({
         id: `bulk-assign-${assignee.key}`,
         label: name,
         keywords: [name.toLowerCase()],
-        icon: UserIcon,
+        icon: bulkAssigneeKeys.value.includes(assignee.key) ? Check : UserIcon,
+        keepOpen: true,
         run: () => {
-          void applyBulkAssign(assignee.key)
+          bulkAssigneeKeys.value = bulkAssigneeKeys.value.includes(assignee.key)
+            ? bulkAssigneeKeys.value.filter((key) => key !== assignee.key)
+            : [...bulkAssigneeKeys.value, assignee.key]
         }
+      })
+    }
+    if (bulkAssigneeKeys.value.length > 0) {
+      rows.push({
+        id: 'bulk-assign-confirm',
+        label: `${t('common.save')} (${bulkAssigneeKeys.value.length})`,
+        keywords: ['save', ...sortedPickerAssignees.value.map(({ name }) => name.toLowerCase())],
+        icon: UserCheck,
+        run: () => { void applyBulkAssign(bulkAssigneeKeys.value) }
       })
     }
     return rows
@@ -337,7 +359,7 @@ const bulkPaletteCommands = computed<CommandItem[]>(() => {
         }
       ]
     }
-    if (projectStore.activeProjectId == null) {
+    if (selectionProject.value == null) {
       return [
         {
           id: 'bulk-labels-no-project',
@@ -406,7 +428,7 @@ const bulkPaletteCommands = computed<CommandItem[]>(() => {
     ]
   }
 
-  return [
+  const commands: CommandItem[] = [
     {
       id: 'assign-to',
       label: t('taskList.bulk.assignTo'),
@@ -467,6 +489,10 @@ const bulkPaletteCommands = computed<CommandItem[]>(() => {
       keepOpen: true
     }
   ]
+  // 标签和外部负责人只在所属项目内有效。跨项目批选仍可切换状态、日期或指派本人。
+  return selectionProject.value == null
+    ? commands.filter(item => item.id !== 'assign-to' && item.id !== 'change-labels')
+    : commands
 })
 
 function toggleSelection(taskId: string) {
@@ -582,7 +608,9 @@ async function locateTask(taskId: string, focus = true, scrollOffset?: ReturnTyp
     await nextTick()
   }
   if (!(await groupWindowRefs.get(group.key)?.ensureTaskVisible(taskId))) return false
-  const element = Array.from(scrollRef.value?.querySelectorAll<HTMLElement>('[data-task-id]') ?? [])
+  const groupElement = Array.from(scrollRef.value?.querySelectorAll<HTMLElement>('[data-task-group]') ?? [])
+    .find((candidate) => candidate.dataset.taskGroup === group.key)
+  const element = Array.from(groupElement?.querySelectorAll<HTMLElement>('[data-task-id]') ?? [])
     .find((candidate) => candidate.dataset.taskId === taskId)
   if (!element) return false
   // 排序保持生效，通过定位展示更新后的行，避免冻结旧顺序。
@@ -602,18 +630,13 @@ watch(
   { immediate: true, flush: 'post' }
 )
 
-function assigneeName(task: Task): string {
-  return assigneeDisplayLabel(task, t('common.unassigned'))
-}
 
 function updatedText(task: Task): string {
   return formatBeijingDate(task.updatedAt)
 }
 
-function projectDisplayLabel(task: Task): string | null {
-  if (task.projectId == null) return null
-  const p = projectStore.projects.find((x) => x.id === task.projectId)
-  return p?.identifier ?? p?.name ?? `P-${task.projectId}`
+function projectDisplayLabel(task: Task) {
+  return task.projectKind === 'PERSONAL' ? t('sidebar.private') : task.projectName
 }
 
 async function onStatusPicked(task: Task, next: Status) {
@@ -621,22 +644,6 @@ async function onStatusPicked(task: Task, next: Status) {
     await store.transitionTask(task.id, next)
   } catch {
     // 状态保存结果由工作区统一反馈，失败时 store 恢复服务端确认的状态。
-  }
-}
-
-async function onAssigneePicked(
-  task: Task,
-  assigneeKey: string | null,
-  opts: { clearAssignee: boolean }
-) {
-  try {
-    if (opts.clearAssignee) {
-      await store.updateTask(task.id, { clearAssignee: true })
-    } else if (assigneeKey != null) {
-      await store.updateTask(task.id, { assigneeKey })
-    }
-  } catch {
-    /* store.error */
   }
 }
 
@@ -672,7 +679,7 @@ function show(property: VisibleProperty) {
 
 function showLabelCluster(task: Task): boolean {
   const listOn = show('labels') && sortedTaskLabelsForList(task.labels).length > 0
-  const projOn = show('project') && projectDisplayLabel(task) != null
+  const projOn = (props.global || show('project')) && projectDisplayLabel(task) != null
   return listOn || projOn
 }
 
@@ -773,7 +780,7 @@ async function copyTaskValue(taskId: string, kind: CopiedTaskField, value: strin
 <template>
   <div class="list-view" :style="{ '--task-row-height': `${taskRowHeight}px` }">
     <div ref="scrollRef" class="list-view-scroll">
-      <div v-for="group in groups" :key="group.key" class="group">
+      <div v-for="group in groups" :key="group.key" :data-task-group="group.key" class="group">
         <div v-if="grouped" class="group-header">
           <button
             type="button"
@@ -789,6 +796,8 @@ async function copyTaskValue(taskId: string, kind: CopiedTaskField, value: strin
           </button>
           <button
             type="button"
+            v-if="!readOnly"
+            :disabled="global && !projectStore.personalProject"
             class="group-create"
             :aria-label="t('taskList.createIssueInGroup')"
             @click.stop="onCreateInStatus(group.key === 'todo' || group.key === 'in_progress' || group.key === 'done' ? (group.key as Status) : undefined)"
@@ -853,6 +862,7 @@ async function copyTaskValue(taskId: string, kind: CopiedTaskField, value: strin
                 </button>
               </div>
               <div
+                v-if="!readOnly"
                 class="task-row-select"
                 :class="{ visible: selectedTaskIds.size > 0 || rowHoveredId === row.task.id }"
                 @click.stop
@@ -872,9 +882,10 @@ async function copyTaskValue(taskId: string, kind: CopiedTaskField, value: strin
                 />
               </div>
             </div>
-            <span class="task-row-key-wrap" :title="row.task.id">
+            <span class="task-row-key-wrap" :title="displayTaskKey(row.task.id, row.task.projectKind === 'PERSONAL')">
               <span class="task-row-key">
-                <span class="task-row-key-prefix">{{ row.task.id.slice(0, row.task.id.lastIndexOf('-') + 1) }}</span>
+                <span v-if="row.task.projectKind === 'PERSONAL'" class="task-row-key-prefix">#</span>
+                <span v-else class="task-row-key-prefix">{{ row.task.id.slice(0, row.task.id.lastIndexOf('-') + 1) }}</span>
                 <span>{{ row.task.id.slice(row.task.id.lastIndexOf('-') + 1) }}</span>
               </span>
               <button
@@ -889,7 +900,8 @@ async function copyTaskValue(taskId: string, kind: CopiedTaskField, value: strin
                 <Copy v-else class="task-row-copy-key-icon" stroke-width="2" aria-hidden="true" />
               </button>
             </span>
-            <TaskRowStatusPicker
+            <TaskStatusIcon v-if="readOnly" :status="row.task.status" :aria-label="getStatusLabel(row.task.status)" />
+            <TaskRowStatusPicker v-else
               :task-id="row.task.id"
               :status="row.task.status"
               @change="(s) => onStatusPicked(row.task, s)"
@@ -954,7 +966,8 @@ async function copyTaskValue(taskId: string, kind: CopiedTaskField, value: strin
                   </span>
                 </template>
                 <span
-                  v-if="show('project') && projectDisplayLabel(row.task)"
+                  v-if="(global || show('project')) && projectDisplayLabel(row.task)"
+                  :title="projectDisplayLabel(row.task)"
                   class="task-row-label-pill task-row-label-pill--project"
                 >
                   <Circle
@@ -966,15 +979,13 @@ async function copyTaskValue(taskId: string, kind: CopiedTaskField, value: strin
                 </span>
               </div>
             </div>
-            <div class="task-row-trailing">
+            <div class="task-row-trailing" :inert="readOnly">
               <template v-if="show('assignee')">
                 <span class="task-meta-slot task-meta-slot-assignee">
                   <span class="task-meta task-meta-assignee">
                     <TaskRowAssigneePicker
-                      :task-id="row.task.id"
                       :task="row.task"
-                      :tooltip="assigneeName(row.task)"
-                      @pick="(uid, o) => onAssigneePicked(row.task, uid, o)"
+                      :save-assignee-keys="(assigneeKeys) => store.updateTask(row.task.id, { assigneeKeys })"
                     />
                   </span>
                 </span>
@@ -1013,6 +1024,7 @@ async function copyTaskValue(taskId: string, kind: CopiedTaskField, value: strin
             </div>
             <button
               type="button"
+              v-if="!readOnly"
               class="task-row-add"
               :aria-label="t('taskList.addSubIssue')"
               :class="{ visible: rowHoveredId === row.task.id }"
@@ -1507,6 +1519,7 @@ async function copyTaskValue(taskId: string, kind: CopiedTaskField, value: strin
   white-space: nowrap;
 }
 .task-row-label-pill--project {
+  order: -1;
   color: var(--color-text-muted);
 }
 .task-row-label-dot {
@@ -1546,7 +1559,7 @@ async function copyTaskValue(taskId: string, kind: CopiedTaskField, value: strin
   min-width: 0;
 }
 .task-meta-slot-assignee {
-  width: 30px;
+  width: 56px;
 }
 .task-meta-slot-date {
   min-width: var(--task-row-date-column-width);

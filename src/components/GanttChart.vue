@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Gantt, { type FrappeGanttTask } from 'frappe-gantt'
 import '../styles/frappe-gantt.css'
+import type { Task } from '../types/domain'
 import { useTaskStore } from '../store/taskStore'
 import { useViewModeStore } from '../store/viewModeStore'
 import { useIssuePanelStore } from '../store/issuePanelStore'
@@ -17,7 +18,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 
 let nextChartId = 0
 
-const props = defineProps<{ today: Date }>()
+const props = defineProps<{ today: Date; global?: boolean; readOnly?: boolean }>()
+const emit = defineEmits<{ open: [task: Task] }>()
 const store = useTaskStore()
 const viewModeStore = useViewModeStore()
 const issuePanel = useIssuePanelStore()
@@ -27,11 +29,11 @@ const chartId = `gantt-chart-${++nextChartId}`
 const ganttRef = shallowRef<Gantt | null>(null)
 const ganttFlatRoots = computed(
   () =>
-    store.searchQuery.trim().length > 0 ||
+    props.global || store.searchQuery.trim().length > 0 ||
     store.filterStatusList.length > 0 ||
     store.filterPriorityList.length > 0 ||
     store.filterAssigneeList.length > 0 ||
-    store.filterLabelIds.length > 0
+    store.labelFilterCount > 0
 )
 
 const tasksByBarId = computed(() => new Map(store.filteredTasks.map(task => [frappeGanttTaskId(task.id), task])))
@@ -43,7 +45,8 @@ const rows = computed(() => {
     const task = tasksByBarId.value.get(row.id)!
     const due = getTaskDueState(task.dueDate, props.today)
     const tone = getTaskDueTone(task.status, due)
-    label.textContent = row.name
+    const projectName = task.projectKind === 'PERSONAL' ? t('sidebar.private') : task.projectName
+    label.textContent = props.global ? projectName + ' · ' + row.name : row.name
     if (tone !== 'neutral') {
       const hint = document.createElementNS(SVG_NS, 'tspan')
       hint.dataset.tone = tone
@@ -76,6 +79,9 @@ watch(
     store.filterPriorityList,
     store.filterAssigneeList,
     store.filterLabelIds,
+    store.filterLabelNames,
+    store.globalScope,
+    store.globalProjectIds,
     viewModeStore.viewConfig
   ],
   () => {
@@ -102,6 +108,7 @@ function prepareBars() {
     bar.setAttribute('aria-pressed', String(issuePanel.selectedTaskId === task.id))
     const title = document.createElementNS(SVG_NS, 'title')
     const parts = [task.title, getStatusLabel(task.status)]
+    if (props.global && task.projectName) parts.unshift(task.projectKind === 'PERSONAL' ? t('sidebar.private') : task.projectName)
     if (task.dueDate != null) parts.push(`${t('common.dueDate')} ${formatDateInputValue(task.dueDate)}`)
     const hint = bar.querySelector('tspan[data-tone]')?.textContent
     title.textContent = parts.join(' · ') + (hint ?? '')
@@ -122,6 +129,7 @@ function selectBar(event: Event) {
   if (!task) return
   if (event instanceof KeyboardEvent) event.preventDefault()
   issuePanel.setSelectedTask(task.id)
+  if (event.type === 'dblclick' || (event instanceof KeyboardEvent && event.key === 'Enter')) emit('open', task)
 }
 
 function scrollToToday() {
@@ -207,12 +215,13 @@ onMounted(() => {
     // 「今天」若不在任务时间范围内时 scroll 行为怪异；对齐到时间轴起点（含视图 padding）
     scroll_to: 'start',
     today_button: false,
+    readonly: props.readOnly,
     readonly_progress: true,
     popup: false,
     on_view_change: prepareBars,
     on_date_change(task, start, end) {
       const source = tasksByBarId.value.get(task.id)
-      if (!source) return
+      if (props.readOnly || !source) return
       // Freeze the sorting order so the adjusted task doesn't visually jump to a new row
       if (!frozenIds && displayRows.value.length > 0) {
         frozenIds = displayRows.value.map(r => r.id)
@@ -223,6 +232,8 @@ onMounted(() => {
   // 任务常在 fetch 完成后才写入 store，首帧可能为空，需与当前 rows 对齐
   refreshChart(displayRows.value)
 })
+
+watch(() => props.readOnly, readonly => ganttRef.value?.update_options({ readonly }))
 
 watch(locale, (language) => {
   ganttRef.value?.update_options({ language })
@@ -286,7 +297,7 @@ onUnmounted(() => {
       {{ t('boardView.ganttEmpty') }}
     </div>
     <div :id="chartId" ref="chartHostRef" class="gantt-chart__canvas"
-      @click="selectBar" @keydown.enter="selectBar" @keydown.space="selectBar" />
+      @click="selectBar" @dblclick="selectBar" @keydown.enter="selectBar" @keydown.space="selectBar" />
   </div>
 </template>
 

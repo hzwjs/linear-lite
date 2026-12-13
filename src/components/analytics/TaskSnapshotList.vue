@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { TaskListScope, TaskSnapshotPageResponse } from '../../types/analytics'
 import type { Status } from '../../types/domain'
+import { assigneeDisplayLabel } from '../../utils/taskAssigneeDisplay'
 import TaskStatusIcon from '../TaskStatusIcon.vue'
 
 const props = defineProps<{
@@ -24,10 +25,6 @@ const rangeLabel = computed(() =>
       ? props.from
       : `${props.from} — ${props.to}`
 )
-
-function assigneeName(assigneeKey: string | null, name: string): string {
-  return assigneeKey === null ? t('analytics.unassigned') : name
-}
 
 function dueDate(value: string | null): string {
   return value === null ? t('common.none') : value.slice(0, 10)
@@ -69,7 +66,7 @@ function dueDate(value: string | null): string {
             </td>
             <td><span class="status-label"><TaskStatusIcon :status="item.status as Status" :size="14" />{{ t(`status.${item.status}`) }}</span></td>
             <td>{{ t(`priority.${item.priority}`) }}</td>
-            <td>{{ assigneeName(item.assigneeKey, item.assigneeName) }}</td>
+            <td>{{ assigneeDisplayLabel(item, t('analytics.unassigned')) }}</td>
             <td class="date-cell">{{ item.createdAt.slice(0, 10) }}</td>
             <td class="date-cell" :class="{ 'date-cell--overdue': metric === 'overdue' }">{{ dueDate(item.dueDate) }}</td>
           </tr>

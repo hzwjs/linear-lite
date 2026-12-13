@@ -12,7 +12,7 @@ const favoriteStore = useFavoriteStore()
 
 const projectId = computed(() => Number(route.params.projectId))
 const project = computed(() =>
-  projectStore.projects.find((item) => item.id === projectId.value) ?? null
+  projectStore.standardProjects.find((item) => item.id === projectId.value) ?? null
 )
 
 // 设置页与项目工作区共享同一个当前项目，确保保存、导入后的刷新目标唯一。
@@ -23,12 +23,12 @@ watch(projectId, (id) => {
 }, { immediate: true })
 
 function leaveSettings() {
-  void router.push('/')
+  void router.push('/projects/' + projectId.value + '/tasks')
 }
 
 function handleDeleted() {
   void favoriteStore.fetchFavorites()
-  leaveSettings()
+  void router.push('/projects')
 }
 </script>
 

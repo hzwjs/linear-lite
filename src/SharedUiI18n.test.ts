@@ -1,17 +1,17 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { i18n } from './i18n'
-import slashMenuSource from './components/TiptapSlashMenu.vue?raw'
+import editorSource from './components/BlockNoteEditorReact.tsx?raw'
 import datePickerSource from './components/ui/CustomDatePicker.vue?raw'
 import customSelectSource from './components/ui/CustomSelect.vue?raw'
-import codeBlockLinearViewSource from './components/CodeBlockLinearView.vue?raw'
+import composerSource from './components/IssueComposer.vue?raw'
 import taskStoreSource from './store/taskStore.ts?raw'
 import { buildTaskImportPreview, parseTaskImportFile } from './utils/taskImport'
 
 describe('shared ui wiring uses i18n helpers', () => {
-  it('routes slash menu, date picker, and task store fallbacks through translators', () => {
-    expect(slashMenuSource).toContain("const { t } = useI18n()")
-    expect(slashMenuSource).toContain("t('editor.slashMenu.heading1')")
-    expect(slashMenuSource).toContain(":aria-label=\"t('editor.slashMenu.ariaLabel')\"")
+  it('localizes the BlockNote code toolbar, shared pickers and task errors', () => {
+    expect(editorSource).toContain("i18n.global.t('editor.codeBlock.copyAria')")
+    expect(editorSource).toContain("i18n.global.t('editor.codeBlock.copiedAria')")
+    expect(editorSource).toContain('triggerCharacter="/"')
 
     expect(datePickerSource).toContain("const { t, locale } = useI18n()")
     expect(datePickerSource).toContain("t('datePicker.placeholder')")
@@ -22,13 +22,9 @@ describe('shared ui wiring uses i18n helpers', () => {
     expect(customSelectSource).toContain("t('select.placeholder')")
     expect(customSelectSource).toContain("t('select.searchAria')")
 
-    expect(codeBlockLinearViewSource).toContain("const { t } = useI18n()")
-    expect(codeBlockLinearViewSource).toContain("t('editor.codeBlock.languageAria')")
-    expect(codeBlockLinearViewSource).toContain("t('editor.codeBlock.copyAria')")
-
     expect(taskStoreSource).toContain("translate('taskStore.errors.loadFailed'")
     expect(taskStoreSource).toContain("translate('taskStore.errors.noProject'")
-    expect(taskStoreSource).toContain("translate('taskStore.errors.createFailed'")
+    expect(composerSource).toContain("t('taskStore.errors.createFailed')")
     expect(taskStoreSource).toContain("translate('taskStore.errors.updateFailed'")
   })
 })

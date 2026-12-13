@@ -17,9 +17,21 @@ vi.mock('vue-router', () => ({
   })
 }))
 
-vi.mock('./TiptapEditor.vue', () => ({
+vi.mock('../services/api/documents', () => ({
+  documentApi: { listTree: vi.fn().mockResolvedValue([]) }
+}))
+
+vi.mock('../services/api/taskComments', () => ({
+  taskCommentsApi: { list: vi.fn().mockResolvedValue([]) }
+}))
+
+vi.mock('../services/api/agent', () => ({
+  agentApi: { getTaskStatus: vi.fn().mockResolvedValue(null) }
+}))
+
+vi.mock('./BlockNoteEditorWrapper.vue', () => ({
   default: defineComponent({
-    name: 'TiptapEditorStub',
+    name: 'BlockNoteEditorStub',
     emits: ['ready', 'blur', 'upload-state-change'],
     mounted() {
       this.$emit('ready')
@@ -113,6 +125,7 @@ function createTask(): Task {
     title: 'Task',
     status: 'todo',
     priority: 'medium',
+    assignees: [],
     projectId: 10,
     createdAt: 1,
     updatedAt: 1,
@@ -210,7 +223,7 @@ describe('TaskEditor label suggestions', () => {
 
       expect(document.body.textContent).toContain('运维问题')
 
-      const dueDateTrigger = view.container.querySelector('#task-due') as HTMLElement
+      const dueDateTrigger = view.container.querySelector('#task-due-sidebar') as HTMLElement
       expect(dueDateTrigger).toBeTruthy()
       dueDateTrigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
       dueDateTrigger.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))

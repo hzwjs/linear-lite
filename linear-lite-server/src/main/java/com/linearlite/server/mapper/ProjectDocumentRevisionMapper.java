@@ -14,6 +14,7 @@ public interface ProjectDocumentRevisionMapper extends BaseMapper<ProjectDocumen
     @Select("""
             SELECT d.id, d.project_id, d.version
             FROM project_documents d
+            JOIN projects p ON p.id = d.project_id AND p.archived_at IS NULL
             JOIN project_document_collab_state state ON state.document_id = d.id
             LEFT JOIN project_document_revisions revision
               ON revision.document_id = d.id AND revision.version = d.version

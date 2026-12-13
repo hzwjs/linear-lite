@@ -91,6 +91,24 @@ class ProjectContentSearchServiceTest {
     }
 
     @Test
+    void rejectsIndexedContentThatMovedChangedKeyOrLostMembership() {
+        ProjectMemberMapper members = memberMapper(List.of(new ProjectPermissionScope(7L, "PHX", "Phoenix")));
+        ProjectContentSearchMapper content = mock(ProjectContentSearchMapper.class);
+        ProjectContentSearchIndex index = mock(ProjectContentSearchIndex.class);
+        when(index.searchTitle(allContentScope(7L), "历史")).thenReturn(List.of(
+                hit("TASK", 1L, "PHX-1", 7L, 4, 0),
+                hit("TASK", 2L, "PHX-2", 7L, 3, 0),
+                hit("TASK", 3L, "PHX-3", 7L, 2, 0),
+                hit("DOCUMENT", 4L, "4", 7L, 1, 0)));
+        when(content.selectTaskLocations(List.of(1L, 2L, 3L), 9L)).thenReturn(List.of(
+                new ProjectContentSearchMapper.TaskLocation(1L, 8L, "OPS-1"),
+                new ProjectContentSearchMapper.TaskLocation(2L, 7L, "PHX-9")));
+        when(content.selectDocumentFormats(List.of(4L), 9L)).thenReturn(List.of(
+                new ProjectContentSearchMapper.DocumentFormat(4L, 8L, "BLOCKNOTE")));
+        assertEquals(List.of(), service(members, content, index).search("历史", 9L));
+    }
+
+    @Test
     void returnsAtMostFiftyResults() {
         ProjectMemberMapper memberMapper = memberMapper(List.of(new ProjectPermissionScope(7L, "PHX", "Phoenix")));
         ProjectContentSearchIndex index = mock(ProjectContentSearchIndex.class);
@@ -162,8 +180,10 @@ class ProjectContentSearchServiceTest {
         when(index.searchBody(scope, "HTML")).thenReturn(List.of());
         when(index.searchSemantic(scope, "HTML")).thenReturn(List.of());
         when(contentMapper.selectDocumentFormats(List.of(1L, 2L), 9L)).thenReturn(List.of(
-                new ProjectContentSearchMapper.DocumentFormat(1L, "HTML")));
+                new ProjectContentSearchMapper.DocumentFormat(1L, 7L, "HTML")));
 
+        when(contentMapper.selectTaskLocations(List.of(1L), 9L)).thenReturn(List.of(
+                new ProjectContentSearchMapper.TaskLocation(1L, 7L, "PHX-1")));
         List<ProjectContentSearchResponse> result = service(memberMapper, contentMapper, index).search("HTML", 9L);
         assertEquals(2, result.size());
         assertEquals("1", result.get(0).resourceId());
@@ -176,7 +196,10 @@ class ProjectContentSearchServiceTest {
         ProjectContentSearchMapper contentMapper = mock(ProjectContentSearchMapper.class);
         when(contentMapper.selectDocumentFormats(org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.eq(9L)))
                 .thenAnswer(call -> ((List<Long>) call.getArgument(0)).stream()
-                        .map(id -> new ProjectContentSearchMapper.DocumentFormat(id, "BLOCKNOTE")).toList());
+                        .map(id -> new ProjectContentSearchMapper.DocumentFormat(id, 7L, "BLOCKNOTE")).toList());
+        when(contentMapper.selectTaskLocations(org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.eq(9L)))
+                .thenAnswer(call -> ((List<Long>) call.getArgument(0)).stream()
+                        .map(id -> new ProjectContentSearchMapper.TaskLocation(id, 7L, "PHX-" + id)).toList());
         return service(mapper, contentMapper, index);
     }
 

@@ -1,18 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AssigneeOption, Task } from '../types/domain'
 import AssigneeSelect from './ui/AssigneeSelect.vue'
 import { useAssigneeStore } from '../store/assigneeStore'
 
 const props = defineProps<{
-  taskId: string
   task: Task
-  tooltip?: string
-}>()
-
-const emit = defineEmits<{
-  pick: [assigneeKey: string | null, options: { clearAssignee: boolean }]
+  saveAssigneeKeys: (keys: string[]) => Promise<unknown>
 }>()
 
 const { t } = useI18n()
@@ -21,12 +16,25 @@ const assignees = computed<AssigneeOption[]>(() => {
   const projectId = props.task.projectId
   return projectId == null ? [] : assigneeStore.optionsByProject[projectId] ?? []
 })
-const value = computed(() => props.task.assigneeKey ?? '')
+const pendingSelection = ref<Task['assignees'] | null>(null)
+const value = computed(() => pendingSelection.value === null ? props.task.assignees : pendingSelection.value)
 
-function pick(value: string) {
-  const assigneeKey = value === '' ? null : value
-  if (assigneeKey === (props.task.assigneeKey ?? null)) return
-  emit('pick', assigneeKey, { clearAssignee: assigneeKey == null })
+function loadAssignees() {
+  const id = props.task.projectId
+  if (id != null) void assigneeStore.fetchProjectAssignees(id).catch(() => undefined)
+}
+
+async function pick(selection: Task['assignees']) {
+  pendingSelection.value = selection
+  const currentSelection = pendingSelection.value
+  try {
+    await props.saveAssigneeKeys(selection.map(({ key }) => key))
+  } catch {
+    // 失败时恢复最近一次服务端确认的负责人。
+  } finally {
+    await nextTick()
+    if (pendingSelection.value === currentSelection) pendingSelection.value = null
+  }
 }
 </script>
 
@@ -34,12 +42,11 @@ function pick(value: string) {
   <AssigneeSelect
     :model-value="value"
     :assignees="assignees"
-    :selected-name="task.assigneeKey != null && task.assigneeName != null ? { key: task.assigneeKey, name: task.assigneeName } : undefined"
     :placeholder="t('common.unassigned')"
     :aria-label="t('taskList.changeAssignee')"
-    :tooltip="tooltip"
     trigger-mode="avatar"
-    @click.stop
+    @click.stop="loadAssignees"
+    @focusin="loadAssignees"
     @update:model-value="pick"
   />
 </template>

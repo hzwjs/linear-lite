@@ -50,15 +50,38 @@ class ProjectDocumentQueryServiceTest {
     void listTreeUsesTreeProjectionInsteadOfLoadingDocumentContent() {
         List<ProjectDocumentTreeNode> nodes = List.of(new ProjectDocumentTreeNode(
                 68L, 7L, null, "安全扫描", 0, 3L, true, LocalDateTime.of(2026, 7, 30, 14, 0), "BLOCKNOTE"));
-        when(documentMapper.selectTreeNodes(7L, 9L, false)).thenReturn(nodes);
+        when(documentMapper.selectIndex(new ProjectDocumentMapper.IndexQuery(9L, List.of(7L), null, false, false, true, null, 0))).thenReturn(nodes);
 
         List<ProjectDocumentTreeNode> result = service.listTree(7L, 9L, false);
 
         assertEquals(nodes, result);
         verify(accessGuard).requireMember(7L, 9L);
-        verify(documentMapper).selectTreeNodes(7L, 9L, false);
+        verify(documentMapper).selectIndex(org.mockito.ArgumentMatchers.any());
         // 通用实体查询会连同 LONGTEXT content 一起读取，树加载禁止走该路径。
         verify(documentMapper, never()).selectList(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void queryRejectsInaccessibleProjectInsteadOfReturningAnIncompleteIndex() {
+        org.mockito.Mockito.doNothing().when(accessGuard).requireMember(3L, 7L);
+        doThrow(new com.linearlite.server.exception.ForbiddenOperationException("denied"))
+                .when(accessGuard).requireMember(9L, 7L);
+        assertThrows(com.linearlite.server.exception.ForbiddenOperationException.class,
+                () -> service.listIndex(7L, List.of(3L, 9L), "recent", null, 1, 30, false));
+        org.mockito.Mockito.verifyNoInteractions(documentMapper);
+    }
+
+    @Test
+    void recentIndexUsesOnePageAndReturnsUnpaginatedTotal() {
+        var expected = new ProjectDocumentMapper.IndexQuery(7L, List.of(), null, true, false, false, 25, 50);
+        when(documentMapper.selectIndex(expected)).thenReturn(List.of());
+        when(documentMapper.countIndex(expected)).thenReturn(50L);
+        assertEquals(50L, service.listIndex(7L, null, "recent", null, 3, 25, false).total());
+        verify(documentMapper).selectIndex(expected);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.listIndex(7L, null, "recent", null, 0, 25, false));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.listIndex(7L, List.of(), "tree", null, 1, 25, false));
     }
 
     @Test
@@ -139,7 +162,7 @@ class ProjectDocumentQueryServiceTest {
     @Test
     void treeProjectionNeverSelectsDocumentContent() throws NoSuchMethodException {
         Select select = ProjectDocumentMapper.class
-                .getMethod("selectTreeNodes", Long.class, Long.class, boolean.class)
+                .getMethod("selectIndex", ProjectDocumentMapper.IndexQuery.class)
                 .getAnnotation(Select.class);
         String sql = String.join(" ", select.value());
 

@@ -6,6 +6,7 @@ import { i18n } from '../i18n'
 import { documentApi } from '../services/api/documents'
 import { documentCollaborationApi, type DocumentCollaborationSession } from '../services/api/documentCollaboration'
 import { projectApi } from '../services/api/project'
+import { useProjectStore } from '../store/projectStore'
 import { useAuthStore } from '../store/authStore'
 import { useDocumentStore } from '../store/documentStore'
 import type { ProjectDocument, ProjectDocumentTreeNode } from '../types/document'
@@ -78,6 +79,9 @@ function setupTestPinia() {
   const authStore = useAuthStore(pinia)
   authStore.currentUser = { id: 7, username: 'Ada' }
   vi.spyOn(authStore, 'getConsistentAccessToken').mockReturnValue('token')
+  const projects = useProjectStore(pinia)
+  projects.projects = [{ id: 7, name: 'Team', identifier: 'T', kind: 'STANDARD', creatorId: 7, createdAt: '', archivedAt: null, pinned: true }]
+  projects.loaded = true
   return pinia
 }
 

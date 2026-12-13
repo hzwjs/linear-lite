@@ -1,6 +1,6 @@
-import { ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
+import { computed, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import { useAuthStore } from '../store/authStore'
-import type { AssigneeOption } from '../types/domain'
+import type { AssigneeOption, Task } from '../types/domain'
 import { userAssigneeKey } from '../utils/assigneeKey'
 
 /**
@@ -12,27 +12,28 @@ import { userAssigneeKey } from '../utils/assigneeKey'
  */
 export function useDefaultAssigneeToSelf(assignees: MaybeRefOrGetter<AssigneeOption[]>) {
   const authStore = useAuthStore()
-  const assigneeKey = ref('')
+  const selectedAssignees = ref<Task['assignees']>([])
   const manuallyPicked = ref(false)
 
-  function selfAssigneeKey(): string {
+  const defaultAssignees = computed<Task['assignees']>(() => {
     const userId = authStore.currentUser?.id
-    if (userId == null) return ''
+    if (userId == null) return []
     const key = userAssigneeKey(userId)
-    return toValue(assignees).some((option) => option.key === key) ? key : ''
-  }
+    const self = toValue(assignees).find((option) => option.key === key)
+    return self ? [{ key: self.key, name: self.name }] : []
+  })
 
   function applyDefault() {
     if (manuallyPicked.value) return
-    assigneeKey.value = selfAssigneeKey()
+    selectedAssignees.value = defaultAssignees.value
   }
 
   // 选项可能在表单打开之后才返回，到位时补齐默认负责人。
-  watch(() => toValue(assignees), applyDefault)
+  watch(defaultAssignees, applyDefault)
 
-  function pickAssignee(key: string) {
+  function pickAssignees(selection: Task['assignees']) {
     manuallyPicked.value = true
-    assigneeKey.value = key
+    selectedAssignees.value = selection
   }
 
   /** 表单打开或提交后重置时调用，重新按当前用户填充默认负责人。 */
@@ -41,5 +42,5 @@ export function useDefaultAssigneeToSelf(assignees: MaybeRefOrGetter<AssigneeOpt
     applyDefault()
   }
 
-  return { assigneeKey, pickAssignee, resetAssigneeToDefault }
+  return { defaultAssignees, selectedAssignees, pickAssignees, resetAssigneeToDefault }
 }

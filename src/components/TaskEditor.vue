@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayTaskKey } from '../utils/taskRoute'
 import { ref, watch, onMounted, onBeforeUnmount, computed, nextTick, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -97,6 +98,7 @@ import {
   FileImage,
   FileVideo,
   FileAudio,
+  FolderInput,
   FileSpreadsheet,
   Archive,
   Code2
@@ -123,6 +125,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   close: []
   navigate: [taskId: string]
+  move: []
 }>()
 
 const authStore = useAuthStore()
@@ -134,6 +137,14 @@ const assigneeStore = useAssigneeStore()
 const issuePanelStore = useIssuePanelStore()
 const router = useRouter()
 const { t } = useI18n()
+
+const readOnly = computed(() => projectStore.isArchived(props.task?.projectId))
+const personal = computed(() => props.task?.projectKind === 'PERSONAL')
+const canMove = computed(() => {
+  const user = authStore.currentUser
+  const source = projectStore.activeProjects.find(p => p.id === props.task?.projectId)
+  return !!user && source?.creatorId === user.id && projectStore.activeProjects.length > 1
+})
 
 const formTitle = ref('')
 const formDescription = ref('')
@@ -150,7 +161,7 @@ function onDescriptionUploadStateChange(state: { hasPending: boolean; hasFailed:
 }
 const formStatus = ref<Status>('todo')
 const formPriority = ref<Priority>('medium')
-const formAssigneeKey = ref('')
+const formAssignees = ref<Task['assignees']>([])
 const formPlannedStartDate = ref('') // YYYY-MM-DD
 const formDueDate = ref('') // YYYY-MM-DD for input[type=date]
 /** 0–100，与后端 progressPercent 一致 */
@@ -168,11 +179,6 @@ const userList = ref<User[]>([])
 const assignees = computed(() => {
   const projectId = effectiveProjectId.value
   return projectId == null ? [] : assigneeStore.optionsByProject[projectId] ?? []
-})
-const selectedTaskAssignee = computed(() => {
-  const task = props.task
-  if (task?.assigneeKey == null || task.assigneeName == null) return undefined
-  return { key: task.assigneeKey, name: task.assigneeName }
 })
 const saveStatus = ref<'idle' | 'saving' | 'saved' | 'failed'>('idle')
 const progressStatusHint = ref('')
@@ -214,14 +220,15 @@ const canStopAgent = computed(() => {
   return Boolean(status?.executionId && status.jobStatus && cancellableAgentJobStatuses.has(status.jobStatus))
 })
 const canPrepareLocalPi = computed(() =>
-  props.mode === 'edit' && userIdFromAssigneeKey(props.task?.assigneeKey) != null &&
-  userIdFromAssigneeKey(props.task?.assigneeKey) === Number(authStore.currentUser?.id)
+  props.mode === 'edit' && !personal.value && !readOnly.value && props.task?.assignees.some(
+    ({ key }) => userIdFromAssigneeKey(key) === Number(authStore.currentUser?.id)
+  ) === true
 )
 const canSubmitLocalPiTurn = computed(() =>
   agentStatus.value?.sessionStatus === 'waiting_input' && !isAgentExecutionActive.value
 )
 const shouldShowAgentPanel = computed(() =>
-  agentPanelMounted.value
+  agentPanelMounted.value && !readOnly.value && !personal.value
 )
 
 const activityDisplayItems = computed(() =>
@@ -273,7 +280,7 @@ function activityDisplayIcon(item: TaskActivityDisplayItem): Component | null {
         default: return BarChart3
       }
     case 'labels': return Tag
-    case 'assigneeKey': return UserRound
+    case 'assignees': return UserRound
     case 'dueDate':
     case 'plannedStartDate': return CalendarDays
     case 'progressPercent': return BarChart3
@@ -307,6 +314,7 @@ const justSavedTaskId = ref<string | null>(null)
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
 let autoSaveQueuedWhileSaving = false
 let lastAcknowledgedSave: { taskId: string; signature: string } | null = null
+let autoSavePromise: Promise<void> | null = null
 
 const statusOptions = computed<CustomSelectOption[]>(() => [
   { value: 'backlog', label: getStatusLabel('backlog'), icon: CircleDashed, shortcut: '1' },
@@ -354,8 +362,7 @@ const breadcrumbScopeName = computed(() => {
     const active = projectStore.projects.find((p) => p.id === projectStore.activeProjectId)
     return active?.name ?? t('common.workspace')
   }
-  const project = projectStore.projects.find((p) => p.id === props.task!.projectId)
-  return project?.name ?? t('common.workspace')
+  return personal.value ? t('sidebar.private') : props.task.projectName
 })
 
 const showBreadcrumb = computed(() => props.mode === 'edit' && !!props.task)
@@ -421,11 +428,7 @@ const createdAgoText = computed(() => {
   return relativeTimeFromNow(props.task.createdAt)
 })
 
-const taskProjectName = computed(() => {
-  if (!props.task?.projectId) return null
-  const p = projectStore.projects.find((x) => x.id === props.task!.projectId)
-  return p?.name ?? null
-})
+const taskProjectName = computed(() => personal.value ? t('sidebar.private') : props.task?.projectName)
 
 const effectiveProjectId = computed((): number | null => {
   if (props.mode === 'edit' && props.task?.projectId != null) return props.task.projectId
@@ -435,13 +438,10 @@ const showPropRowLabels = computed(
   () => effectiveProjectId.value != null || (props.mode === 'edit' && formLabels.value.length > 0)
 )
 
-/** Phase 7: 父任务（用于 Sub-issue of XXX 链接） */
-const parentTask = computed(() => {
-  if (!props.task?.parentId) return null
-  const parentNumericId = String(props.task.parentId)
-  return store.tasks.find((t) => t.numericId != null && String(t.numericId) === parentNumericId) ?? null
-})
-const parentBreadcrumbLabel = computed(() => parentTask.value?.id ?? '')
+// 只分配了子任务时，父任务不在“我的任务”结果中，直接按服务端返回的父编号定位。
+const parentTaskKey = computed(() => props.task?.parentTaskKey)
+const parentBreadcrumbLabel = computed(() => parentTaskKey.value
+  ? displayTaskKey(parentTaskKey.value, personal.value) : '')
 
 /** Phase 7: Sub-issues 区块 */
 const subIssuesCollapsed = ref(false)
@@ -454,8 +454,8 @@ const subIssueFormStatus = ref<Status>('backlog')
 const subIssueFormPriority = ref<Priority>('medium')
 /** 新建子任务的负责人默认为当前操作用户 */
 const {
-  assigneeKey: subIssueFormAssigneeKey,
-  pickAssignee: pickSubIssueAssignee,
+  selectedAssignees: subIssueFormAssignees,
+  pickAssignees: pickSubIssueAssignees,
   resetAssigneeToDefault: resetSubIssueAssigneeToDefault
 } = useDefaultAssigneeToSelf(() => assignees.value)
 const subIssueFormPlannedStartDate = ref('')
@@ -469,20 +469,6 @@ const subIssueCountDisplay = computed(() => {
   const done = rows.filter((r) => r.task.status === 'done').length
   return { done, total }
 })
-
-function subIssueAssigneeLabel(task: Task): string {
-  return task.assigneeName?.trim() ?? ''
-}
-
-function subIssueAssigneeInitial(task: Task): string {
-  const label = subIssueAssigneeLabel(task)
-  return label ? getInitials(label) : ''
-}
-
-// 与任务列表头像一致：按负责人用户名生成稳定的彩色背景
-function subIssueAssigneeColor(task: Task): { background: string; color: string } {
-  return getAvatarColorByUsername(subIssueAssigneeLabel(task))
-}
 
 async function loadSubIssues(options?: { preferSnapshot?: boolean }) {
   if (props.mode !== 'edit' || !props.task?.id || props.task.numericId == null) {
@@ -503,11 +489,12 @@ async function loadSubIssues(options?: { preferSnapshot?: boolean }) {
   }
   subIssuesLoading.value = true
   try {
-    const direct = await store.fetchSubIssues(rootNumericId)
+    const projectId = props.task?.projectId
+    const direct = await store.fetchSubIssues(rootNumericId, projectId)
     if (isTaskLoadStale(ctx, props.task)) return
     const rows: { task: Task; depth: number }[] = []
     async function appendChildren(parentNumericId: number, depth: number): Promise<boolean> {
-      const children = await store.fetchSubIssues(parentNumericId)
+      const children = await store.fetchSubIssues(parentNumericId, projectId)
       if (isTaskLoadStale(ctx, props.task)) return false
       for (const t of children) {
         rows.push({ task: t, depth })
@@ -601,7 +588,8 @@ async function loadAgentStatus() {
   agentEventsError.value = ''
   // 任务切换时先清空执行定位，显示块由 PiConversationPanel 按 executionId 隔离。
   agentStatus.value = null
-  if (props.mode !== 'edit' || !props.task?.id) {
+  if (props.mode !== 'edit' || !props.task?.id || personal.value || readOnly.value) {
+    agentStatusLoading.value = false
     return
   }
   agentStatusLoading.value = true
@@ -825,15 +813,16 @@ function onSubIssueFormEscape(e: KeyboardEvent) {
 async function submitSubIssue() {
   if (!subIssueFormTitle.value.trim() || !props.task?.id || subIssueSaving.value) return
   const parentNumericId = props.task.numericId
-  if (parentNumericId == null) return
+  if (parentNumericId == null || props.task.projectId == null) return
   subIssueSaving.value = true
   try {
     const newTask = await store.createTask({
+      projectId: props.task.projectId,
       title: subIssueFormTitle.value.trim(),
       description: subIssueFormDescription.value.trim() || undefined,
       status: subIssueFormStatus.value,
       priority: subIssueFormPriority.value,
-      assigneeKey: subIssueFormAssigneeKey.value || null,
+      assigneeKeys: subIssueFormAssignees.value.map(({ key }) => key),
       plannedStartDate: parseDateInputValue(subIssueFormPlannedStartDate.value),
       dueDate: parseDateInputValue(subIssueFormDueDate.value),
       parentId: parentNumericId
@@ -1059,9 +1048,9 @@ watch(
 )
 
 watch(
-  [() => props.task?.id, () => props.task?.assigneeKey, () => props.mode],
+  [() => props.task?.id, canPrepareLocalPi, () => props.mode],
   () => {
-    // 负责人切换会创建或关闭 Pi execution，必须立即切换面板的执行定位。
+    // 当前用户的负责人身份变化时，按用户的执行上下文刷新 Pi 面板。
     loadAgentStatus()
   },
   { immediate: true }
@@ -1077,8 +1066,9 @@ async function loadProjectMembers(projectId: number | null) {
       projectApi.listMembers(projectId),
       assigneeStore.fetchProjectAssignees(projectId)
     ])
-    userList.value = members
+    if (effectiveProjectId.value === projectId) userList.value = members
   } catch (e) {
+    if (effectiveProjectId.value !== projectId) return
     console.error('Failed to load project members:', e)
     userList.value = []
   }
@@ -1114,6 +1104,8 @@ onMounted(() => {
 })
 
 watch(effectiveProjectId, (id) => {
+  userList.value = []
+  mentionDocumentsForDescription.value = []
   loadProjectMembers(id)
   loadProjectMentionDocuments(id)
 })
@@ -1280,14 +1272,14 @@ function loadForm(options?: { preserveDescription?: boolean }) {
     }
     formStatus.value = props.task.status
     formPriority.value = props.task.priority
-    formAssigneeKey.value = props.task.assigneeKey ?? ''
+    formAssignees.value = props.task.assignees
     formPlannedStartDate.value = toDateInputValue(props.task.plannedStartDate ?? undefined)
     formDueDate.value = toDateInputValue(props.task.dueDate ?? undefined)
     formProgressPercent.value = clampTaskProgress(props.task.progressPercent ?? 0)
     formLabels.value = safeArray(props.task.labels).map((l) => ({ id: l.id, name: l.name }))
     labelInput.value = ''
 
-    const draft = readTaskEditDraft(props.task.id)
+    const draft = readOnly.value ? null : readTaskEditDraft(props.task.id)
     if (draft && draft.savedAt > props.task.updatedAt) {
       formTitle.value = draft.title
       if (!preserveDescription) {
@@ -1295,7 +1287,7 @@ function loadForm(options?: { preserveDescription?: boolean }) {
       }
       formStatus.value = draft.status
       formPriority.value = draft.priority
-      formAssigneeKey.value = draft.assigneeKey ?? ''
+      formAssignees.value = draft.assignees
       formPlannedStartDate.value = draft.plannedStartDate
       formDueDate.value = draft.dueDate
       formProgressPercent.value = clampTaskProgress(draft.progressPercent)
@@ -1307,7 +1299,7 @@ function loadForm(options?: { preserveDescription?: boolean }) {
     formDescription.value = ''
     formStatus.value = props.defaultStatus ?? 'todo'
     formPriority.value = 'medium'
-    formAssigneeKey.value = ''
+    formAssignees.value = []
     formPlannedStartDate.value = todayDateInputValue()
     formDueDate.value = ''
     formProgressPercent.value = 0
@@ -1347,7 +1339,7 @@ function getPayload() {
     description: descriptionForSave(formDescription.value),
     status: formStatus.value,
     priority: formPriority.value,
-    assigneeKey: formAssigneeKey.value || null,
+    assigneeKeys: formAssignees.value.map(({ key }) => key).sort(),
     plannedStartDate: plannedStartMs,
     dueDate: dueDateMs,
     progressPercent: clampTaskProgress(formProgressPercent.value)
@@ -1360,13 +1352,18 @@ function dueDateKey(ms: number | undefined | null): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+function sameAssignees(a: string[], b: string[]): boolean {
+  // 请求和当前任务的负责人键均按相同顺序比较，选择顺序不产生变更。
+  return a.length === b.length && a.every((key, index) => key === b[index])
+}
+
 function isPayloadEqual(
   a: {
     title: string
     description?: string
     status: Status
     priority: Priority
-    assigneeKey: string | null
+    assigneeKeys: string[]
     plannedStartDate?: number
     dueDate?: number
     progressPercent: number
@@ -1376,7 +1373,7 @@ function isPayloadEqual(
     description?: string
     status: Status
     priority: Priority
-    assigneeKey?: string | null
+    assigneeKeys: string[]
     plannedStartDate?: number | null
     dueDate?: number | null
     progressPercent?: number
@@ -1387,21 +1384,20 @@ function isPayloadEqual(
     descriptionForSave(a.description) === descriptionForSave(b.description) &&
     a.status === b.status &&
     a.priority === b.priority &&
-    (a.assigneeKey ?? null) === (b.assigneeKey ?? null) &&
+    sameAssignees(a.assigneeKeys, b.assigneeKeys) &&
     dueDateKey(a.plannedStartDate) === dueDateKey(b.plannedStartDate ?? undefined) &&
     dueDateKey(a.dueDate) === dueDateKey(b.dueDate ?? undefined) &&
     a.progressPercent === clampTaskProgress(b.progressPercent ?? 0)
   )
 }
 
-function formSaveSignature(): string {
-  const payload = getPayload()
+function formSaveSignature(payload = getPayload()): string {
   return JSON.stringify([
     payload.title,
     payload.description ?? '',
     payload.status,
     payload.priority,
-    payload.assigneeKey,
+    payload.assigneeKeys,
     dueDateKey(payload.plannedStartDate),
     dueDateKey(payload.dueDate),
     payload.progressPercent,
@@ -1423,7 +1419,7 @@ function isFormDirty(): boolean {
     description: props.task.description,
     status: props.task.status,
     priority: props.task.priority,
-    assigneeKey: props.task.assigneeKey ?? null,
+    assigneeKeys: props.task.assignees.map(({ key }) => key).sort(),
     plannedStartDate: props.task.plannedStartDate ?? null,
     dueDate: props.task.dueDate ?? null,
     progressPercent: props.task.progressPercent ?? 0
@@ -1434,10 +1430,17 @@ function isFormDirty(): boolean {
   )
 }
 
-async function performAutoSave() {
+function performAutoSave(): Promise<void> {
+  if (autoSavePromise) return autoSavePromise
+  autoSavePromise = saveEditorForm().finally(() => { autoSavePromise = null })
+  return autoSavePromise
+}
+
+async function saveEditorForm() {
+  if (readOnly.value) return
   if (props.mode !== 'edit' || !props.task) return
   const payload = getPayload()
-  const previousAssigneeKey = props.task.assigneeKey ?? null
+  const previousAssigneeKeys = props.task.assignees.map(({ key }) => key).sort()
   if (!payload.title) return
   if (!isFormDirty()) return
   if (descriptionUploadState.value.hasPending || descriptionUploadState.value.hasFailed) return
@@ -1459,9 +1462,7 @@ async function performAutoSave() {
       description: payload.description,
       status: payload.status,
       priority: payload.priority,
-      assigneeKey: payload.assigneeKey,
-      clearAssignee:
-        payload.assigneeKey === null && props.task.assigneeKey != null,
+      ...(sameAssignees(previousAssigneeKeys, payload.assigneeKeys) ? {} : { assigneeKeys: payload.assigneeKeys }),
       plannedStartDate: payload.plannedStartDate,
       clearPlannedStart,
       dueDate: payload.dueDate,
@@ -1473,13 +1474,21 @@ async function performAutoSave() {
     formStatus.value = merged.status
     formProgressPercent.value = clampTaskProgress(merged.progressPercent ?? 0)
     formLabels.value = safeArray(merged.labels).map((l) => ({ id: l.id, name: l.name }))
-    lastAcknowledgedSave = { taskId: props.task.id, signature: formSaveSignature() }
-    clearTaskEditDraft(props.task.id)
-    if (previousAssigneeKey !== (merged.assigneeKey ?? null)) {
-      // 负责人变更会在服务端创建或关闭 Pi execution；保存响应写回任务后立即刷新执行状态，避免漏掉首个 watcher。
-      await nextTick()
-      await loadAgentStatus()
+    // 保存期间的新选择留在表单中，由下一次保存提交。
+    if (sameAssignees(getPayload().assigneeKeys, payload.assigneeKeys)) {
+      formAssignees.value = merged.assignees
     }
+    lastAcknowledgedSave = {
+      taskId: props.task.id,
+      signature: formSaveSignature({
+        ...payload,
+        status: formStatus.value,
+        progressPercent: formProgressPercent.value,
+        assigneeKeys: merged.assignees.map(({ key }) => key).sort()
+      })
+    }
+    if (lastAcknowledgedSave.signature === formSaveSignature()) clearTaskEditDraft(props.task.id)
+    else persistFormDraftIfNeeded()
     await loadActivities({ silent: true })
     saveStatus.value = 'saved'
     setTimeout(() => {
@@ -1505,6 +1514,7 @@ function retryAutoSave() {
 }
 
 function persistFormDraftIfNeeded() {
+  if (readOnly.value) return
   if (props.mode !== 'edit' || !props.task) return
   const payload = getPayload()
   if (!payload.title) return
@@ -1513,7 +1523,7 @@ function persistFormDraftIfNeeded() {
     description: payload.description ?? '',
     status: payload.status,
     priority: payload.priority,
-    assigneeKey: payload.assigneeKey,
+    assignees: formAssignees.value,
     plannedStartDate: formPlannedStartDate.value,
     dueDate: formDueDate.value,
     progressPercent: payload.progressPercent
@@ -1531,6 +1541,7 @@ function scheduleAutoSave() {
 /** 展示层草稿 flush：取消本地 debounce 并将最新表单提交到 store lane */
 async function flushEditorDraft() {
   if (props.mode !== 'edit' || !props.task) return
+  if (autoSavePromise) await autoSavePromise
   if (autoSaveTimer) {
     clearTimeout(autoSaveTimer)
     autoSaveTimer = null
@@ -1539,7 +1550,8 @@ async function flushEditorDraft() {
 }
 
 /** 关抽屉 / 切换任务前调用：flushEditorDraft -> flushTask -> drainTask */
-async function flushPendingSave() {
+async function flushPendingSave(requireSaved = false) {
+  if (readOnly.value) return
   if (props.mode !== 'edit' || !props.task) return
   await flushEditorDraft()
   store.flushTask(props.task.id)
@@ -1550,6 +1562,7 @@ async function flushPendingSave() {
       throw drained.lastError ?? new Error('save_failed')
     }
     notifySaveState(t('taskEditor.saveTimeoutWarn'))
+    if (requireSaved) throw new Error('save_timeout')
   }
 }
 
@@ -1587,7 +1600,7 @@ function onDescriptionBlur() {
     description: props.task.description,
     status: props.task.status,
     priority: props.task.priority,
-    assigneeKey: props.task.assigneeKey ?? null,
+    assigneeKeys: props.task.assignees.map(({ key }) => key).sort(),
     plannedStartDate: props.task.plannedStartDate ?? null,
     dueDate: props.task.dueDate ?? null,
     progressPercent: props.task.progressPercent ?? 0
@@ -1606,7 +1619,7 @@ watch(
     formDescription.value,
     formStatus.value,
     formPriority.value,
-    formAssigneeKey.value,
+    formAssignees.value,
     formPlannedStartDate.value,
     formDueDate.value,
     formProgressPercent.value,
@@ -1614,6 +1627,13 @@ watch(
   ],
   () => {
     if (props.mode !== 'edit' || !props.task) return
+    if (readOnly.value) return
+    if (saveStatus.value === 'saving' || justSavedTaskId.value === props.task.id) {
+      // 服务端还未写回时，恢复旧负责人也是待提交的变更。
+      persistFormDraftIfNeeded()
+      autoSaveQueuedWhileSaving = true
+      return
+    }
     if (!isFormDirty()) {
       clearTaskEditDraft(props.task.id)
       return
@@ -1621,10 +1641,6 @@ watch(
 
     persistFormDraftIfNeeded()
     if (labelPickerOpen.value) return
-    if (saveStatus.value === 'saving' || justSavedTaskId.value === props.task.id) {
-      autoSaveQueuedWhileSaving = true
-      return
-    }
     scheduleAutoSave()
   },
   { deep: true }
@@ -1639,15 +1655,13 @@ function navigateTo(taskId: string | null | undefined) {
   emit('navigate', taskId)
 }
 function navigateToParentTask() {
-  if (!parentTask.value?.id) return
-  navigateTo(parentTask.value.id)
+  navigateTo(parentTaskKey.value)
 }
 
 function navigateToProject() {
   if (props.task?.projectId != null) {
-    projectStore.setActiveProject(props.task.projectId)
+    router.push(projectStore.spacePath(props.task.projectId) + '/tasks')
   }
-  router.push('/')
 }
 
 async function toggleFavorite() {
@@ -1690,14 +1704,14 @@ async function toggleDescriptionFullscreen() {
           <button type="button" class="editor-breadcrumb-link" @click="navigateToProject">
             {{ breadcrumbScopeName }}
           </button>
-          <template v-if="parentTask">
+          <template v-if="parentTaskKey">
             <span class="editor-breadcrumb-separator">/</span>
             <button type="button" class="editor-breadcrumb-link" @click="navigateToParentTask">
               {{ parentBreadcrumbLabel }}
             </button>
           </template>
           <span class="editor-breadcrumb-separator">/</span>
-          <span class="editor-breadcrumb-current">{{ task?.id }}</span>
+          <span v-if="task" class="editor-breadcrumb-current">{{ displayTaskKey(task.id, personal) }}</span>
           <button
             v-if="task?.id"
             type="button"
@@ -1712,11 +1726,11 @@ async function toggleDescriptionFullscreen() {
           </button>
         </nav>
         <template v-else>
-          <span v-if="task?.id" class="issue-id">{{ task.id }}</span>
+          <span v-if="task?.id" class="issue-id">{{ displayTaskKey(task.id, personal) }}</span>
           <h2>{{ mode === 'create' ? t('taskEditor.newIssue') : t('taskEditor.issue') }}</h2>
         </template>
         <button
-          v-if="showBreadcrumb"
+          v-if="showBreadcrumb && !readOnly"
           type="button"
           class="header-icon-btn"
           :class="{ 'header-icon-btn--active': isFavorited }"
@@ -1741,6 +1755,11 @@ async function toggleDescriptionFullscreen() {
             </button>
           </span>
         </div>
+        <button v-if="canMove" type="button" class="header-icon-btn"
+          :disabled="attachmentUploadInProgress || descriptionUploadState.hasPending || descriptionUploadState.hasFailed || !formTitle.trim()"
+          :aria-label="t('taskWorkspace.move')" :title="t('taskWorkspace.move')" @click="emit('move')">
+          <FolderInput class="icon-16" aria-hidden="true" />
+        </button>
         <div v-if="workspaceSourceLabel" class="issue-source">{{ workspaceSourceLabel }}</div>
         <button
           v-if="canPrepareLocalPi"
@@ -1781,6 +1800,7 @@ async function toggleDescriptionFullscreen() {
         <section class="content-section content-section--title">
           <TaskTitleField
             v-model="formTitle"
+            :readonly="readOnly"
             input-class="title-input"
             :placeholder="t('taskEditor.issueTitlePlaceholder')"
             @enter="focusDescription"
@@ -1808,7 +1828,8 @@ async function toggleDescriptionFullscreen() {
               <BlockNoteEditorWrapper
                 ref="descriptionEditorRef"
                 v-model="formDescription"
-                :block-chrome="true"
+                :readonly="readOnly"
+                :block-chrome="!readOnly"
                 :mention-members="mentionMembersForDescription"
                 :mention-documents="mentionDocumentsForDescription"
                 :mention-members-group-text="t('documents.mentionMembersGroup')"
@@ -1865,9 +1886,8 @@ async function toggleDescriptionFullscreen() {
                 <div class="prop-item prop-item--assignee">
                   <AssigneeSelect
                     id="task-assignee"
-                    v-model="formAssigneeKey"
+                    v-model="formAssignees"
                     :assignees="assignees"
-                    :selected-name="selectedTaskAssignee"
                     :placeholder="t('common.unassigned')"
                     :aria-label="t('common.assignee')"
                     trigger-class="prop-trigger prop-trigger--avatar"
@@ -2009,6 +2029,7 @@ async function toggleDescriptionFullscreen() {
               type="button"
               class="content-action-btn linear-section-action"
               :aria-label="attachmentUploadInProgress ? t('taskEditor.attachmentsUploading') : t('common.attach')"
+              v-if="!readOnly"
               :disabled="attachmentUploadInProgress"
               @click="openAttachmentInput"
             >
@@ -2056,6 +2077,7 @@ async function toggleDescriptionFullscreen() {
                   <span class="linear-sub-meta">{{ formatAttachmentSize(att.fileSize) }} · {{ formatAttachmentDate(att.createdAt) }}</span>
                   <button
                     type="button"
+                    v-if="!readOnly"
                     class="content-action-btn linear-attachment-delete"
                     :aria-label="t('taskEditor.deleteAttachment')"
                     @click="deleteAttachment(att)"
@@ -2085,7 +2107,7 @@ async function toggleDescriptionFullscreen() {
               <span class="linear-section-title">{{ t('taskEditor.subIssues') }}</span>
               <span class="linear-section-count">{{ subIssueCountDisplay.done }}/{{ subIssueCountDisplay.total }}</span>
             </button>
-            <div v-if="!subIssuesCollapsed" class="sub-issue-toolbar-actions">
+            <div v-if="!readOnly && !subIssuesCollapsed" class="sub-issue-toolbar-actions">
               <button
                 type="button"
                 class="sub-issue-icon-action"
@@ -2107,7 +2129,8 @@ async function toggleDescriptionFullscreen() {
                   class="linear-sub-item linear-sub-row"
                   :style="{ paddingLeft: row.depth > 0 ? `${row.depth * 20}px` : undefined }"
                 >
-                  <TaskRowStatusPicker
+                  <TaskStatusIcon v-if="readOnly" :status="row.task.status" :aria-label="getStatusLabel(row.task.status)" />
+                  <TaskRowStatusPicker v-else
                     :task-id="row.task.id"
                     :status="row.task.status"
                     @change="(s) => onSubIssueStatusPicked(row.task, s)"
@@ -2121,13 +2144,15 @@ async function toggleDescriptionFullscreen() {
                     <span v-if="(row.task.subIssueCount ?? 0) > 0" class="linear-sub-xy">
                       {{ row.task.completedSubIssueCount ?? 0 }}/{{ row.task.subIssueCount }}
                     </span>
-                    <span
-                      v-if="subIssueAssigneeInitial(row.task)"
-                      class="sub-issue-assignee"
-                      :style="subIssueAssigneeColor(row.task)"
-                      :title="subIssueAssigneeLabel(row.task)"
-                    >
-                      {{ subIssueAssigneeInitial(row.task) }}
+                    <span v-if="row.task.assignees.length" class="sub-issue-assignees"
+                      :title="row.task.assignees.map(({ name }) => name).join(', ')">
+                      <span v-for="assignee in row.task.assignees.slice(0, 2)" :key="assignee.key"
+                        class="sub-issue-assignee" :style="getAvatarColorByUsername(assignee.name)">
+                        {{ getInitials(assignee.name) }}
+                      </span>
+                      <span v-if="row.task.assignees.length > 2" class="sub-issue-assignee">
+                        +{{ row.task.assignees.length - 2 }}
+                      </span>
                     </span>
                   </button>
                 </li>
@@ -2179,8 +2204,8 @@ async function toggleDescriptionFullscreen() {
                       trigger-class="linear-inline-trigger"
                     />
                     <AssigneeSelect
-                      :model-value="subIssueFormAssigneeKey"
-                      @update:model-value="pickSubIssueAssignee"
+                      :model-value="subIssueFormAssignees"
+                      @update:model-value="pickSubIssueAssignees"
                       :assignees="assignees"
                       :placeholder="t('common.unassigned')"
                       :aria-label="t('common.assignee')"
@@ -2227,6 +2252,7 @@ async function toggleDescriptionFullscreen() {
           </div>
           <div class="linear-section-body">
             <CommentThreadList
+              :readonly="readOnly"
               :comments="comments"
               :loading="commentsLoading"
               :current-user-name="authStore.currentUser?.username ?? ''"
@@ -2302,7 +2328,7 @@ async function toggleDescriptionFullscreen() {
       </div>
 
       <!-- 普通任务不显示 Agent 时沿用原右侧属性栏，避免横向属性行破坏正文节奏。 -->
-      <div class="editor-props">
+      <div class="editor-props" :inert="readOnly">
         <div class="props-card">
           <section class="prop-group prop-group--properties">
             <h3 class="prop-group-title">{{ t('taskEditor.properties') }}</h3>
@@ -2337,9 +2363,8 @@ async function toggleDescriptionFullscreen() {
               <div class="prop-assignee-stack">
                 <AssigneeSelect
                   id="task-assignee-sidebar"
-                  v-model="formAssigneeKey"
+                  v-model="formAssignees"
                   :assignees="assignees"
-                  :selected-name="selectedTaskAssignee"
                   :placeholder="t('common.unassigned')"
                   :aria-label="t('common.assignee')"
                   trigger-class="prop-trigger prop-trigger--linear"
@@ -3394,6 +3419,10 @@ async function toggleDescriptionFullscreen() {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sub-issue-assignees {
+  display: inline-flex;
+  margin-inline-start: auto;
+}
 .sub-issue-assignee {
   display: inline-flex;
   align-items: center;
@@ -3401,7 +3430,6 @@ async function toggleDescriptionFullscreen() {
   width: 22px;
   height: 22px;
   flex: 0 0 22px;
-  margin-left: auto;
   box-sizing: border-box;
   padding: 1px;
   border-radius: var(--radius-full);
@@ -3410,6 +3438,9 @@ async function toggleDescriptionFullscreen() {
   font-weight: var(--font-weight-medium);
   line-height: 1;
   white-space: nowrap;
+}
+.sub-issue-assignee + .sub-issue-assignee {
+  margin-inline-start: -5px;
 }
 .linear-sub-link {
   display: inline-flex;

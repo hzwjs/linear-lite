@@ -48,7 +48,7 @@ public class R2ObjectStorageService implements ObjectStorageService {
     }
 
     @Override
-    public ImageUploadResponse uploadAttachment(MultipartFile file, long taskId) {
+    public String uploadAttachment(MultipartFile file, long taskId) {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("附件文件不能为空");
         }
@@ -62,7 +62,7 @@ public class R2ObjectStorageService implements ObjectStorageService {
         String key = "attachments/" + taskId + "/" + UUID.randomUUID() + "-" + sanitizeFilename(file.getOriginalFilename(), "file.bin");
         byte[] bytes = readBytes(file);
         storageClient.putObject(properties.getBucket(), key, contentType, bytes);
-        return new ImageUploadResponse(buildPublicUrl(key), key);
+        return key;
     }
 
     @Override

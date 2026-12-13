@@ -2,6 +2,7 @@ package com.linearlite.server.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.linearlite.server.dto.TaskAssignee;
 import com.linearlite.server.dto.TaskChangeRecord;
 import com.linearlite.server.dto.TaskActivityResponse;
 import com.linearlite.server.entity.Task;
@@ -10,6 +11,8 @@ import com.linearlite.server.entity.User;
 import com.linearlite.server.mapper.TaskActivityMapper;
 import com.linearlite.server.mapper.UserMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
@@ -98,16 +101,24 @@ public class TaskActivityService {
         taskActivityMapper.insert(activity);
     }
 
-    public void recordAssigneeChange(Long taskId, Long userId, String oldAssigneeKey, String newAssigneeKey,
-                                     String oldAssigneeName, String newAssigneeName) {
-        recordFieldChange(
-                taskId,
-                userId,
-                "assigneeKey",
-                oldAssigneeKey == null ? null : oldAssigneeName,
-                newAssigneeKey == null ? null : newAssigneeName);
+    public void recordAssigneeChange(Long taskId, Long userId, List<TaskAssignee> oldAssignees, List<TaskAssignee> newAssignees) {
+        // 同名负责人也可能是不同身份，调用方按负责人键判定变化。
+        TaskActivity activity = new TaskActivity();
+        activity.setTaskId(taskId);
+        activity.setUserId(userId);
+        activity.setActionType("changed");
+        activity.setFieldName("assignees");
+        activity.setOldValue(assigneeNames(oldAssignees));
+        activity.setNewValue(assigneeNames(newAssignees));
+        activity.setCreatedAt(LocalDateTime.now());
+        taskActivityMapper.insert(activity);
     }
 
+    private static String assigneeNames(List<TaskAssignee> assignees) {
+        return assignees.isEmpty() ? null : assignees.stream().map(TaskAssignee::name).collect(Collectors.joining("、"));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<TaskActivityResponse> listByTaskKey(String taskKey, Long userId, int limit) {
         Task task = taskPermissionGuard.requireTaskAccessByKey(taskKey, userId);
         Page<TaskActivity> page = new Page<>(1, limit);
@@ -147,6 +158,7 @@ public class TaskActivityService {
         }).toList();
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<TaskChangeRecord> listProjectTaskChangesForMcp(
             Long projectId, LocalDateTime from, LocalDateTime to, List<String> fields,
             Long afterId, int limit, Long userId) {

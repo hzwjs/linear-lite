@@ -10,7 +10,7 @@ import type { ProjectDocument } from '../../types/document'
 import { startDocumentPdfExport } from '../../utils/documentPdfExport'
 import MobileEmptyState from '../components/MobileEmptyState.vue'
 
-const props = defineProps<{ projectId: number; documentId: number }>()
+const props = defineProps<{ projectId: number | null; documentId: number }>()
 const emit = defineEmits<{ back: [] }>()
 const { t } = useI18n()
 const projectStore = useProjectStore()
@@ -18,13 +18,14 @@ const document = ref<ProjectDocument | null>(null)
 const loading = ref(true)
 const loadError = ref('')
 const favoritePending = ref(false)
+const favoriteError = ref('')
 const exportingPdf = ref(false)
 let loadSequence = 0
 let restorePdfExportState: (() => void) | null = null
 
-const projectName = computed(() => (
-  projectStore.projects.find((project) => project.id === props.projectId)?.name
-))
+const project = computed(() => projectStore.projects.find(item => item.id === document.value?.projectId))
+const projectName = computed(() => project.value?.kind === 'PERSONAL' ? '个人 · 仅自己' : project.value?.name)
+const writable = computed(() => project.value != null && project.value.archivedAt == null)
 
 async function loadDocument() {
   const requestId = ++loadSequence
@@ -32,13 +33,15 @@ async function loadDocument() {
   const expectedDocumentId = props.documentId
   loading.value = true
   loadError.value = ''
+  favoriteError.value = ''
   document.value = null
   try {
     const loaded = await documentApi.get(expectedDocumentId)
     // 路由快速切换时，过期请求不得覆盖新文档。
     if (requestId !== loadSequence) return
     // 路由中的项目是权限与导航上下文，禁止展示其他项目返回的文档。
-    if (loaded.projectId !== expectedProjectId) {
+    if ((expectedProjectId != null && loaded.projectId !== expectedProjectId) ||
+        !projectStore.projects.some(item => item.id === loaded.projectId)) {
       loadError.value = t('documents.mobile.projectMismatch')
       return
     }
@@ -52,13 +55,17 @@ async function loadDocument() {
 }
 
 async function toggleFavorite() {
-  if (document.value == null || favoritePending.value) return
+  if (document.value == null || favoritePending.value || !writable.value) return
   const current = document.value
   favoritePending.value = true
+  favoriteError.value = ''
   try {
-    document.value = current.favorited
+    const updated = current.favorited
       ? await documentApi.removeFavorite(current.id)
       : await documentApi.addFavorite(current.id)
+    if (document.value === current && writable.value) document.value = updated
+  } catch {
+    if (document.value === current) favoriteError.value = '收藏状态更新失败，请重试。'
   } finally {
     favoritePending.value = false
   }
@@ -74,6 +81,11 @@ function exportPdf() {
 }
 
 watch(() => [props.projectId, props.documentId], loadDocument, { immediate: true })
+watch(project, next => {
+  if (!document.value || next) return
+  document.value = null
+  loadError.value = t('documents.mobile.loadFailed')
+})
 onBeforeUnmount(() => restorePdfExportState?.())
 </script>
 
@@ -86,7 +98,7 @@ onBeforeUnmount(() => restorePdfExportState?.())
       <span class="mobile-document-nav-title">{{ t('documents.mobile.title') }}</span>
       <div class="mobile-document-nav-actions">
         <button
-          v-if="document"
+          v-if="document && writable"
           type="button"
           class="mobile-document-favorite"
           :class="{ 'is-active': document.favorited }"
@@ -128,6 +140,7 @@ onBeforeUnmount(() => restorePdfExportState?.())
     </div>
 
     <article v-else-if="document" class="mobile-document-content">
+      <p v-if="favoriteError" class="mobile-form-error" role="alert">{{ favoriteError }}</p>
       <div class="mobile-document-heading">
         <div class="mobile-document-context">
           <FileText :size="15" aria-hidden="true" />

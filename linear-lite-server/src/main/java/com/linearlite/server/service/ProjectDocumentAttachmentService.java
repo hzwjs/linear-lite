@@ -8,6 +8,7 @@ import com.linearlite.server.dto.ImageUploadResponse;
 import com.linearlite.server.dto.ProjectDocumentAttachmentResponse;
 import com.linearlite.server.entity.ProjectDocument;
 import com.linearlite.server.entity.ProjectDocumentAttachment;
+import com.linearlite.server.exception.ConflictOperationException;
 import com.linearlite.server.exception.ResourceNotFoundException;
 import com.linearlite.server.mapper.ProjectDocumentAttachmentMapper;
 import com.linearlite.server.mapper.ProjectDocumentMapper;
@@ -15,6 +16,7 @@ import com.linearlite.server.time.BeijingTime;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
@@ -68,7 +70,7 @@ public class ProjectDocumentAttachmentService {
         this.maxBytes = maxBytes;
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public ProjectDocumentAttachmentResponse upload(
             Long documentId, MultipartFile file, String sourceId, Long userId) {
         if (file == null) {
@@ -78,7 +80,7 @@ public class ProjectDocumentAttachmentService {
                 file.getOriginalFilename(), file.getContentType(), file.getSize(), file::getInputStream), sourceId, userId);
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public ProjectDocumentAttachmentResponse uploadImage(
             Long documentId, String fileName, String contentType, byte[] content, String sourceId, Long userId) {
         if (contentType == null || !isImageContentType(contentType)) {
@@ -117,7 +119,7 @@ public class ProjectDocumentAttachmentService {
         String sha256 = sha256(file);
 
         // 与文档创建/移动共用项目级写锁，保证相同 sourceId 的重跑不会并发上传两份对象。
-        documentMapper.lockProjectDocumentMutations(document.getProjectId());
+        lockWritableDocument(document, userId);
         if (normalizedSourceId != null) {
             ProjectDocumentAttachment existing = findBySourceId(documentId, normalizedSourceId);
             if (existing != null) {
@@ -177,11 +179,13 @@ public class ProjectDocumentAttachmentService {
         return response;
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<ProjectDocumentAttachmentResponse> list(Long documentId, Long userId) {
         requireDocument(documentId, userId);
         return listAttachments(documentId).stream().map(this::toResponse).toList();
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ProjectDocumentAttachmentResponse findUploadedAttachment(Long documentId, String sourceId, Long userId) {
         requireDocument(documentId, userId);
         ProjectDocumentAttachment attachment = findBySourceId(documentId, sourceId);
@@ -189,13 +193,18 @@ public class ProjectDocumentAttachmentService {
     }
 
     /** 分片传输与内容分析已完成，此事务只写附件元数据。sourceId 使确认请求具备幂等性。 */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public ProjectDocumentAttachmentResponse registerUploadedAttachment(
-            Long documentId, Long userId, String sourceId, String objectKey, String fileName,
-            long fileSize, String contentType, String sha256,
+            ProjectDocumentMultipartUploadService.Session session, String contentType, String sha256,
             DocumentImageProcessor.ImageMetadata image, String thumbnailKey) {
-        ProjectDocument document = requireDocument(documentId, userId);
-        documentMapper.lockProjectDocumentMutations(document.getProjectId());
+        Long documentId = session.documentId();
+        String sourceId = session.sourceId();
+        String objectKey = session.objectKey();
+        ProjectDocument document = requireDocument(documentId, session.userId());
+        if (!session.projectId().equals(document.getProjectId())) {
+            throw new ConflictOperationException("上传期间文档已移动");
+        }
+        lockWritableDocument(document, session.userId());
         ProjectDocumentAttachment existing = findBySourceId(documentId, sourceId);
         if (existing != null) {
             if (!objectKey.equals(existing.getObjectKey()) || !sha256.equals(existing.getSha256())) {
@@ -208,8 +217,8 @@ public class ProjectDocumentAttachmentService {
         attachment.setDocumentId(documentId);
         attachment.setSourceId(sourceId);
         attachment.setObjectKey(objectKey);
-        attachment.setFileName(fileName);
-        attachment.setFileSize(fileSize);
+        attachment.setFileName(session.fileName());
+        attachment.setFileSize(session.fileSize());
         attachment.setContentType(contentType);
         attachment.setSha256(sha256);
         if (image != null) {
@@ -222,6 +231,9 @@ public class ProjectDocumentAttachmentService {
             }
         }
         attachment.setCreatedAt(BeijingTime.now());
+        if (attachmentMapper.endUpload(documentId, session.id()) != 1) {
+            throw new ConflictOperationException("附件上传已取消或过期");
+        }
         attachmentMapper.insert(attachment);
         return toResponse(attachment);
     }
@@ -240,6 +252,7 @@ public class ProjectDocumentAttachmentService {
                 .toList();
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AttachmentDownload download(Long documentId, Long attachmentId, Long userId) {
         requireDocument(documentId, userId);
         ProjectDocumentAttachment attachment = requireAttachment(documentId, attachmentId);
@@ -256,6 +269,7 @@ public class ProjectDocumentAttachmentService {
     /**
      * 解析正文图片资源地址：先校验成员关系与附件归属，再按内容哈希定位不可变对象。
      */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public DocumentAssetDescriptor resolveAsset(
             Long documentId, Long assetId, String contentHash, String variant, Long userId) {
         requireDocument(documentId, userId);
@@ -293,8 +307,9 @@ public class ProjectDocumentAttachmentService {
         return objectStorageService.openObjectStreamByKey(objectKey);
     }
 
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void delete(Long documentId, Long attachmentId, Long userId) {
-        requireDocument(documentId, userId);
+        lockWritableDocument(requireDocument(documentId, userId), userId);
         ProjectDocumentAttachment attachment = requireAttachment(documentId, attachmentId);
         // 对象删除失败时保留元数据，避免数据库宣称附件已删除但对象仍无法追踪。
         objectStorageService.deleteObjectByKey(attachment.getObjectKey());
@@ -308,9 +323,10 @@ public class ProjectDocumentAttachmentService {
      * 跨文档粘贴图片时把源附件对象复制到目标文档，保证图片身份与文档归属一致。
      * 以源附件 ID 作为 sourceId 幂等，重复粘贴不会产生多份对象。
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public ProjectDocumentAttachmentResponse cloneToDocument(Long documentId, Long sourceAttachmentId, Long userId) {
         ProjectDocument targetDocument = requireDocument(documentId, userId);
+        lockWritableDocument(targetDocument, userId);
         ProjectDocumentAttachment source = attachmentMapper.selectById(sourceAttachmentId);
         if (source == null) {
             throw new ResourceNotFoundException("文档附件不存在: " + sourceAttachmentId);
@@ -330,11 +346,6 @@ public class ProjectDocumentAttachmentService {
             return toResponse(existing);
         }
 
-        documentMapper.lockProjectDocumentMutations(targetDocument.getProjectId());
-        existing = findBySourceId(documentId, cloneSourceId);
-        if (existing != null) {
-            return toResponse(existing);
-        }
         String objectKey = objectStorageService.copyProjectDocumentAttachmentObject(
                 source.getObjectKey(), source.getFileName(), targetDocument.getProjectId(), documentId);
         String thumbnailKey = null;
@@ -391,6 +402,13 @@ public class ProjectDocumentAttachmentService {
                 .eq(ProjectDocumentAttachment::getDocumentId, documentId)
                 .orderByAsc(ProjectDocumentAttachment::getCreatedAt)
                 .orderByAsc(ProjectDocumentAttachment::getId));
+    }
+
+    private void lockWritableDocument(ProjectDocument document, Long userId) {
+        accessGuard.requireWritable(document.getProjectId(), userId);
+        if (documentMapper.mutationBlocked(document.getId(), document.getProjectId())) {
+            throw new ConflictOperationException("文档归属或归档状态已变化，请重新打开");
+        }
     }
 
     ProjectDocument requireDocument(Long documentId, Long userId) {

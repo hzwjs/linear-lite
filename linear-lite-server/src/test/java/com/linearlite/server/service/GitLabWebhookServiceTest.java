@@ -45,6 +45,8 @@ class GitLabWebhookServiceTest {
         Task task = task();
         when(repositoryService.resolveWebhookToken("api-token")).thenReturn(api);
         when(repositoryService.resolveWebhookToken("web-token")).thenReturn(web);
+        when(repositoryService.lockForWebhook(api)).thenReturn(true);
+        when(repositoryService.lockForWebhook(web)).thenReturn(true);
         when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(task);
         when(taskCommentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
 
@@ -56,6 +58,17 @@ class GitLabWebhookServiceTest {
         assertEquals(List.of("1:0123456789abcdef", "2:0123456789abcdef"),
                 comments.getAllValues().stream().map(TaskComment::getExternalRef).toList());
         assertTrue(comments.getAllValues().get(0).getBody().contains("[01234567](https://gitlab.example.com/jlnx/api/-/commit/0123456789abcdef)"));
+    }
+
+    @Test
+    void archivedProjectCannotAcceptWebhookComments() {
+        var repository = repository(1L, "https://gitlab.example.com/jlnx/api", "jlnx/api");
+        when(repositoryService.resolveWebhookToken("token")).thenReturn(repository);
+        when(repositoryService.lockForWebhook(repository)).thenReturn(false);
+        String event = pushPayload("jlnx/api", "https://gitlab.example.com/jlnx/api", "JLNX-12");
+        webhookService.handlePush("token", event);
+        verify(repositoryService).lockForWebhook(repository);
+        org.mockito.Mockito.verifyNoInteractions(taskMapper, taskCommentMapper);
     }
 
     @Test
@@ -75,6 +88,7 @@ class GitLabWebhookServiceTest {
         Task otherProjectTask = task();
         otherProjectTask.setProjectId(99L);
         when(repositoryService.resolveWebhookToken("token")).thenReturn(repository);
+        when(repositoryService.lockForWebhook(repository)).thenReturn(true);
         when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(otherProjectTask);
 
         webhookService.handlePush("token", pushPayload("jlnx/api", "https://gitlab.example.com/jlnx/api", "JLNX-12"));

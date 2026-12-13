@@ -5,6 +5,8 @@ import com.linearlite.server.exception.ForbiddenOperationException;
 import com.linearlite.server.mapper.ProjectMemberMapper;
 import com.linearlite.server.mapper.ProjectMemberMapper.ProjectPermissionScope;
 import com.linearlite.server.mapper.ProjectContentSearchMapper;
+import com.linearlite.server.mapper.ProjectContentSearchMapper.DocumentFormat;
+import com.linearlite.server.mapper.ProjectContentSearchMapper.TaskLocation;
 import com.linearlite.server.service.ProjectContentSearchIndex.SearchScope;
 import org.springframework.stereotype.Service;
 
@@ -120,21 +122,39 @@ public class ProjectContentSearchService {
 
         Map<ContentIdentity, RankedHit> unique = new LinkedHashMap<>();
         for (RankedHit hit : ranked) {
-            if (scopeByProjectId.containsKey(hit.hit().projectId())) {
+            if (searchScope.projectIds().contains(hit.hit().projectId())
+                    && searchScope.contentTypes().stream().anyMatch(type -> type.name().equals(hit.hit().contentType()))) {
                 unique.putIfAbsent(identity(hit.hit()), hit);
             }
         }
-        List<RankedHit> selected = unique.values().stream().limit(MAX_RESULTS).toList();
+        // 旧项目仍可能命中索引。先核验当前权限再截取结果，移动前的摘要和编号都不能透出。
+        List<RankedHit> selected = List.copyOf(unique.values());
         List<Long> documentIds = selected.stream().filter(item -> "DOCUMENT".equals(item.hit().contentType()))
                 .map(item -> item.hit().numericId()).toList();
-        Map<Long, String> formats = new LinkedHashMap<>();
+        List<Long> taskIds = selected.stream().filter(item -> "TASK".equals(item.hit().contentType()))
+                .map(item -> item.hit().numericId()).toList();
+        Map<Long, DocumentFormat> documents = new LinkedHashMap<>();
+        Map<Long, TaskLocation> tasks = new LinkedHashMap<>();
         if (!documentIds.isEmpty()) {
-            projectContentSearchMapper.selectDocumentFormats(documentIds, userId).forEach(item -> formats.put(item.id(), item.contentFormat()));
+            projectContentSearchMapper.selectDocumentFormats(documentIds, userId).forEach(item -> documents.put(item.id(), item));
+        }
+        if (!taskIds.isEmpty()) {
+            projectContentSearchMapper.selectTaskLocations(taskIds, userId).forEach(item -> tasks.put(item.id(), item));
         }
         return selected.stream()
-                .filter(item -> !"DOCUMENT".equals(item.hit().contentType()) || formats.containsKey(item.hit().numericId()))
-                .map(item -> toResponse(item.hit(), scopeByProjectId.get(item.hit().projectId()),
-                        "DOCUMENT".equals(item.hit().contentType()) ? formats.get(item.hit().numericId()) : null))
+                .map(RankedHit::hit)
+                .filter(hit -> {
+                    if ("DOCUMENT".equals(hit.contentType())) {
+                        DocumentFormat doc = documents.get(hit.numericId());
+                        return doc != null && doc.projectId().equals(hit.projectId())
+                                && doc.id().toString().equals(hit.resourceId());
+                    }
+                    TaskLocation task = tasks.get(hit.numericId());
+                    return task != null && task.projectId().equals(hit.projectId()) && task.taskKey().equals(hit.resourceId());
+                })
+                .limit(MAX_RESULTS)
+                .map(hit -> toResponse(hit, scopeByProjectId.get(hit.projectId()),
+                        "DOCUMENT".equals(hit.contentType()) ? documents.get(hit.numericId()).contentFormat() : null))
                 .toList();
     }
 

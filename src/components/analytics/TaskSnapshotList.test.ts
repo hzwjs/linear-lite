@@ -15,8 +15,7 @@ describe('TaskSnapshotList', () => {
           title: 'Task',
           status: 'done',
           priority: 'medium',
-          assigneeKey: null,
-          assigneeName: '',
+          assignees: [{ key: 'user:1', name: 'Alice' }, { key: 'external:2', name: 'Bob' }],
           createdAt: '2026-11-26',
           completedAt: '2026-11-26',
           dueDate: null
@@ -37,6 +36,7 @@ describe('TaskSnapshotList', () => {
       const status = host.querySelector('.status-label')
       expect(status?.querySelector('.task-status-icon--done')).not.toBeNull()
       expect(status?.textContent).toContain('已完成')
+      expect(host.querySelector('tbody tr')?.textContent).toContain('Alice, Bob')
     } finally {
       app.unmount()
       host.remove()

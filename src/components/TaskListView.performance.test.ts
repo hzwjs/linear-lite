@@ -16,7 +16,7 @@ describe('task scope switching workload', () => {
     const tasks: Task[] = Array.from({ length: 1000 }, (_, index) => ({
       id: `PERF-${index}`, numericId: index + 1, projectId: 7,
       title: `Task ${index}`, status: index < 100 ? 'in_progress' : index < 200 ? 'backlog' : 'done',
-      priority: 'medium', assigneeKey: `user:${index % 20 + 1}`, assigneeName: `User ${index % 20 + 1}`,
+      priority: 'medium', assignees: [{ key: `user:${index % 20 + 1}`, name: `User ${index % 20 + 1}` }],
       createdAt: index, updatedAt: index, subIssueCount: 0
     }))
     const users: User[] = Array.from({ length: 20 }, (_, index) => ({ id: index + 1, username: `User ${index}` }))

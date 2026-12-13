@@ -10,8 +10,7 @@ const taskBase: Task = {
   priority: 'medium',
   createdAt: 0,
   updatedAt: 0,
-  assigneeKey: 'external:1',
-  assigneeName: null
+  assignees: [{ key: 'external:1', name: 'External Owner' }, { key: 'user:1', name: 'Alice' }]
 }
 
 afterEach(() => {
@@ -20,22 +19,22 @@ afterEach(() => {
 })
 
 describe('MobileTaskRow assignee display', () => {
-  it('uses the key for avatar presence and does not label an unresolved owner as unassigned', async () => {
+  it('exposes both owners in the task row', async () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
     const app = createApp(MobileTaskRow, { task: taskBase })
     app.mount(host)
     await nextTick()
 
-    expect(host.querySelector('.mobile-avatar--small')).not.toBeNull()
-    expect(host.querySelector('.mobile-avatar--small')?.getAttribute('aria-label')).toBe('负责人：')
+    expect(host.querySelectorAll('.mobile-avatar--small')).toHaveLength(2)
+    expect(host.querySelector('.mobile-assignee-avatars')?.getAttribute('aria-label')).toBe('负责人：External Owner, Alice')
     app.unmount()
   })
 
-  it('shows the unassigned label and no avatar when the key is null', async () => {
+  it('shows no avatar when a task has no owners', async () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
-    const app = createApp(MobileTaskRow, { task: { ...taskBase, assigneeKey: null } })
+    const app = createApp(MobileTaskRow, { task: { ...taskBase, assignees: [] } })
     app.mount(host)
     await nextTick()
 

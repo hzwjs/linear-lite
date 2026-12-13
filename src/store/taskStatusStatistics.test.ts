@@ -9,7 +9,7 @@ vi.mock('../services/api/task', () => ({ taskApi: { update: vi.fn() } }))
 
 function task(id: string, status: Task['status'], patch: Partial<Task> = {}): Task {
   return { id, numericId: Number(id), title: 'Release', projectId: 7, status, priority: 'high',
-    assigneeKey: 'user:1', assigneeName: 'Sam', labels: [{ id: 3, name: 'Product' }],
+    assignees: [{ key: 'user:1', name: 'Sam' }], labels: [{ id: 3, name: 'Product' }],
     createdAt: 1, updatedAt: 1, ...patch }
 }
 
@@ -36,7 +36,7 @@ describe('task status statistics', () => {
 
   it('combines search, priority, labels and canonical assignee keys without matching names', () => {
     const store = useTaskStore()
-    store.tasks = [task('1', 'todo'), task('2', 'in_progress', { assigneeKey: 'external:1' }),
+    store.tasks = [task('1', 'todo'), task('2', 'in_progress', { assignees: [{ key: 'external:1', name: 'External' }] }),
       task('3', 'todo', { priority: 'low' }), task('4', 'in_progress', { title: 'Other' }),
       task('5', 'in_review', { labels: [{ id: 4, name: 'Other' }] })]
     store.searchQuery = 'release'
@@ -52,8 +52,8 @@ describe('task status statistics', () => {
 
   it('counts unassigned separately from external assignees', () => {
     const store = useTaskStore()
-    store.tasks = [task('1', 'todo', { assigneeKey: null, assigneeName: null }),
-      task('2', 'todo', { assigneeKey: 'external:1' })]
+    store.tasks = [task('1', 'todo', { assignees: [] }),
+      task('2', 'todo', { assignees: [{ key: 'external:1', name: 'External' }] })]
     store.filterAssigneeList = ['unassigned']
     expect(store.statusStatistics.total).toBe(1)
     expect(store.filteredTasks[0]?.id).toBe('1')

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayTaskKey } from '../utils/taskRoute'
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Task } from '../types/domain'
@@ -111,7 +112,7 @@ onBeforeUnmount(close)
     >
       <div class="preview-heading">
         <span class="preview-title">{{ detail.title }}</span>
-        <span class="preview-id">{{ detail.id }}</span>
+        <span class="preview-id">{{ displayTaskKey(detail.id, detail.projectKind === 'PERSONAL') }}</span>
       </div>
       <div class="preview-fields">
         <div class="preview-field-row">

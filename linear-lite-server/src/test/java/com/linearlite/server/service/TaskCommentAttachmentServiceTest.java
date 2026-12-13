@@ -3,6 +3,8 @@ package com.linearlite.server.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.linearlite.server.entity.Task;
 import com.linearlite.server.entity.TaskAttachment;
+import com.linearlite.server.entity.TaskCommentAttachment;
+import com.linearlite.server.exception.ForbiddenOperationException;
 import com.linearlite.server.exception.ResourceNotFoundException;
 import com.linearlite.server.mapper.TaskAttachmentMapper;
 import com.linearlite.server.mapper.TaskCommentAttachmentMapper;
@@ -38,7 +40,7 @@ class TaskCommentAttachmentServiceTest {
     void setUp() {
         service = new TaskCommentAttachmentService(permissions, taskAttachments, commentAttachments, tasks, storage);
         task = new Task(); task.setId(4L); task.setTaskKey("TEST-4"); task.setProjectId(9L);
-        when(permissions.requireTaskAccessByKey("TEST-4", 7L)).thenReturn(task);
+        org.mockito.Mockito.lenient().when(permissions.requireTaskAccessByKey("TEST-4", 7L)).thenReturn(task);
     }
 
     @Test
@@ -52,6 +54,20 @@ class TaskCommentAttachmentServiceTest {
         assertEquals("task-comment-attachments/4/image.png", draft.objectKey());
         assertEquals(null, draft.sourceAttachmentId());
         verify(storage).uploadTaskCommentImage(any(), any(Long.class), any(), any(), any(Long.class), any(Long.class));
+    }
+
+    @Test
+    void commentImageUsesTheCurrentTaskMembershipEvenWithStableImageAndCommentIds() {
+        TaskCommentAttachment image = new TaskCommentAttachment();
+        image.setTaskId(4L);
+        image.setObjectKey("task-comment-attachments/4/image.png");
+        when(commentAttachments.selectOne(any(LambdaQueryWrapper.class))).thenReturn(image);
+        task.setProjectId(15L);
+        task.setTaskKey("NEW-11");
+        when(tasks.selectById(4L)).thenReturn(task);
+        when(permissions.requireTaskAccessByKey("NEW-11", 7L)).thenThrow(new ForbiddenOperationException("不是目标成员"));
+        assertThrows(ForbiddenOperationException.class, () -> service.resolve(15L, 8L, 7L));
+        org.mockito.Mockito.verifyNoInteractions(storage);
     }
 
     @Test

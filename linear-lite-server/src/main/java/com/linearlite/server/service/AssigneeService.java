@@ -2,12 +2,14 @@ package com.linearlite.server.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.linearlite.server.dto.AssigneeOption;
+import com.linearlite.server.dto.TaskAssignee;
 import com.linearlite.server.entity.ExternalAssignee;
 import com.linearlite.server.entity.ProjectMember;
 import com.linearlite.server.entity.User;
 import com.linearlite.server.mapper.ExternalAssigneeMapper;
 import com.linearlite.server.mapper.ProjectMemberMapper.MemberAssigneeRow;
 import com.linearlite.server.mapper.ProjectMemberMapper;
+import com.linearlite.server.mapper.TaskAssigneeMapper;
 import com.linearlite.server.mapper.UserMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +19,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -26,12 +30,14 @@ public class AssigneeService {
     private final UserMapper userMapper;
     private final ProjectMemberMapper projectMemberMapper;
     private final ExternalAssigneeMapper externalAssigneeMapper;
+    private final TaskAssigneeMapper taskAssigneeMapper;
 
     public AssigneeService(UserMapper userMapper, ProjectMemberMapper projectMemberMapper,
-                           ExternalAssigneeMapper externalAssigneeMapper) {
+                           ExternalAssigneeMapper externalAssigneeMapper, TaskAssigneeMapper taskAssigneeMapper) {
         this.userMapper = userMapper;
         this.projectMemberMapper = projectMemberMapper;
         this.externalAssigneeMapper = externalAssigneeMapper;
+        this.taskAssigneeMapper = taskAssigneeMapper;
     }
 
     public List<AssigneeOption> listProjectAssignees(Long projectId) {
@@ -45,47 +51,46 @@ public class AssigneeService {
         return options;
     }
 
-    public void fillTaskNames(List<? extends AssigneeTask> tasks, Long projectId) {
-        if (tasks == null || tasks.isEmpty()) return;
-        List<Long> userIds = new ArrayList<>();
-        List<Long> externalIds = new ArrayList<>();
-        for (AssigneeTask task : tasks) {
-            KeyParts key = parseTaskKey(task.getAssigneeKey());
-            if (key == null) continue;
-            (key.kind.equals("user") ? userIds : externalIds).add(key.id);
-        }
-        Map<String, String> names = new HashMap<>();
-        if (!userIds.isEmpty()) {
-            userMapper.selectList(new LambdaQueryWrapper<User>().in(User::getId, userIds))
-                    .forEach(user -> names.put(userKey(user.getId()), user.getUsername()));
-        }
-        if (!externalIds.isEmpty() && projectId != null) externalNames(projectId, externalIds, names);
-        for (AssigneeTask task : tasks) {
-            String key = task.getAssigneeKey();
-            if (key == null) {
-                task.setAssigneeName(null);
-                continue;
+    public void fillTaskAssignees(List<? extends AssigneeTask> tasks) {
+        if (tasks.isEmpty()) return;
+        List<Long> ids = tasks.stream().map(AssigneeTask::getId).distinct().toList();
+        Map<Long, List<TaskAssignee>> assignments = new HashMap<>();
+        for (TaskAssigneeMapper.AssigneeRow row : taskAssigneeMapper.selectForTasks(ids)) {
+            parseTaskKey(row.assigneeKey());
+            if (row.name() == null) {
+                throw new IllegalStateException("负责人不存在或不属于当前项目: " + row.assigneeKey());
             }
-            parseTaskKey(key);
-            String name = names.get(key);
-            if (name == null) throw new IllegalStateException("负责人不存在或不属于当前项目: " + key);
-            task.setAssigneeName(name);
+            assignments.computeIfAbsent(row.taskId(), ignored -> new ArrayList<>())
+                    .add(new TaskAssignee(row.assigneeKey(), row.name()));
+        }
+        for (AssigneeTask task : tasks) {
+            task.setAssignees(List.copyOf(assignments.getOrDefault(task.getId(), List.of())));
         }
     }
 
-    public void fillTaskNamesByProject(List<? extends AssigneeTask> tasks) {
-        Map<Long, List<AssigneeTask>> tasksByProject = new HashMap<>();
-        for (AssigneeTask task : tasks) {
-            if (task instanceof TaskProjectAssignee projectTask && projectTask.getProjectId() != null) {
-                tasksByProject.computeIfAbsent(projectTask.getProjectId(), ignored -> new ArrayList<>()).add(task);
+    public List<String> requireProjectAssignees(Long projectId, List<String> keys, Set<String> existingKeys) {
+        TreeSet<String> uniqueKeys = new TreeSet<>();
+        for (String key : keys) {
+            if (key == null || !existingKeys.contains(key) && !uniqueKeys.contains(key)) {
+                requireProjectAssignee(projectId, key);
             }
+            uniqueKeys.add(key);
         }
-        tasksByProject.forEach((projectId, projectTasks) -> fillTaskNames(projectTasks, projectId));
+        return List.copyOf(uniqueKeys);
     }
 
-    private void externalNames(Long projectId, List<Long> externalIds, Map<String, String> names) {
-        externalAssigneeMapper.selectByProjectAndIds(projectId, externalIds)
-                .forEach(external -> names.put(externalKey(external.getId()), external.getDisplayName()));
+    public boolean isAssignedToUser(Long taskId, Long userId) {
+        return userId != null && taskAssigneeMapper.exists(taskId, userKey(userId));
+    }
+
+    public void insertTaskAssignees(Long taskId, List<String> validatedKeys) {
+        if (!validatedKeys.isEmpty()) taskAssigneeMapper.insertForTask(taskId, validatedKeys);
+    }
+
+    /** 调用方持有任务行锁，负责人变更与任务写入共用事务。 */
+    public void replaceTaskAssignees(Long taskId, List<String> validatedKeys) {
+        taskAssigneeMapper.deleteForTask(taskId);
+        insertTaskAssignees(taskId, validatedKeys);
     }
 
     public String requireProjectAssignee(Long projectId, String key) {
@@ -151,11 +156,7 @@ public class AssigneeService {
     private record KeyParts(String kind, Long id) {}
 
     public interface AssigneeTask {
-        String getAssigneeKey();
-        void setAssigneeName(String name);
-    }
-
-    public interface TaskProjectAssignee extends AssigneeTask {
-        Long getProjectId();
+        Long getId();
+        void setAssignees(List<TaskAssignee> assignees);
     }
 }

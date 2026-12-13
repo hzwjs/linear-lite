@@ -254,6 +254,9 @@ public class LabelService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteLabelDefinition(long projectId, long labelId, Long userId) {
         requireProjectMember(projectId, userId);
+        if (projectMemberMapper.lockActiveProject(projectId) == null) {
+            throw new com.linearlite.server.exception.ConflictOperationException("已归档项目只允许查看");
+        }
         Label label = labelMapper.selectById(labelId);
         if (label == null) {
             throw new ResourceNotFoundException("标签不存在: " + labelId);

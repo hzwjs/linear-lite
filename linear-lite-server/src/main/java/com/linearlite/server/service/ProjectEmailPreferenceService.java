@@ -56,6 +56,8 @@ public class ProjectEmailPreferenceService {
                 new LambdaQueryWrapper<ProjectEmailPreference>()
                         .eq(ProjectEmailPreference::getScenarioKey, scenarioKey)
                         .eq(ProjectEmailPreference::getEnabled, true)
+                        .inSql(ProjectEmailPreference::getProjectId,
+                                "SELECT id FROM projects WHERE kind = 'STANDARD' AND archived_at IS NULL")
         ).stream().map(ProjectEmailPreference::getProjectId).toList();
     }
 

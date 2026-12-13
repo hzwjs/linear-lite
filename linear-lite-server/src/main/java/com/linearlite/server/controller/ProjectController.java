@@ -3,11 +3,11 @@ package com.linearlite.server.controller;
 import com.linearlite.server.common.ApiResponse;
 import com.linearlite.server.dto.CreateProjectInvitationRequest;
 import com.linearlite.server.dto.CreateProjectRequest;
+import com.linearlite.server.dto.ProjectSummaryResponse;
 import com.linearlite.server.dto.ReorderProjectsRequest;
 import com.linearlite.server.dto.TaskLabelResponse;
 import com.linearlite.server.dto.UpdateProjectRequest;
 import com.linearlite.server.dto.UserSummaryDto;
-import com.linearlite.server.entity.Project;
 import com.linearlite.server.filter.JwtAuthFilter;
 import com.linearlite.server.service.LabelService;
 import com.linearlite.server.service.AssigneeService;
@@ -48,9 +48,9 @@ public class ProjectController {
      * 获取项目列表（侧边栏用）。
      */
     @GetMapping
-    public ResponseEntity<ApiResponse<List<Project>>> list(HttpServletRequest httpRequest) {
+    public ResponseEntity<ApiResponse<List<ProjectSummaryResponse>>> list(HttpServletRequest httpRequest) {
         Long userId = (Long) httpRequest.getAttribute(JwtAuthFilter.REQUEST_ATTR_USER_ID);
-        List<Project> list = projectService.list(userId);
+        List<ProjectSummaryResponse> list = projectService.list(userId);
         return ResponseEntity.ok(ApiResponse.success(list));
     }
 
@@ -105,15 +105,32 @@ public class ProjectController {
      * 新建项目。请求体需包含 name、identifier。
      */
     @PostMapping
-    public ResponseEntity<ApiResponse<Project>> create(
+    public ResponseEntity<ApiResponse<ProjectSummaryResponse>> create(
             HttpServletRequest httpRequest,
             @RequestBody CreateProjectRequest request) {
         Long userId = (Long) httpRequest.getAttribute(JwtAuthFilter.REQUEST_ATTR_USER_ID);
-        Project created = projectService.create(
+        ProjectSummaryResponse created = projectService.create(
                 request.getName(),
                 request.getIdentifier(),
                 userId);
         return ResponseEntity.ok(ApiResponse.success(created));
+    }
+
+    public record PinRequest(Boolean pinned) {}
+    public record ArchiveRequest(Boolean archived) {}
+
+    @PutMapping("/{id}/pin")
+    public ResponseEntity<ApiResponse<Void>> pin(HttpServletRequest request, @PathVariable("id") Long id,
+                                                 @RequestBody PinRequest body) {
+        projectService.setPinned(id, (Long) request.getAttribute(JwtAuthFilter.REQUEST_ATTR_USER_ID), body.pinned());
+        return ResponseEntity.ok(ApiResponse.success());
+    }
+
+    @PutMapping("/{id}/archive")
+    public ResponseEntity<ApiResponse<Void>> archive(HttpServletRequest request, @PathVariable("id") Long id,
+                                                     @RequestBody ArchiveRequest body) {
+        projectService.setArchived(id, (Long) request.getAttribute(JwtAuthFilter.REQUEST_ATTR_USER_ID), body.archived());
+        return ResponseEntity.ok(ApiResponse.success());
     }
 
     @PutMapping("/order")
@@ -129,12 +146,12 @@ public class ProjectController {
      * 更新项目。请求体可选 name、identifier。
      */
     @PutMapping("/{id}")
-    public ResponseEntity<ApiResponse<Project>> update(
+    public ResponseEntity<ApiResponse<ProjectSummaryResponse>> update(
             HttpServletRequest httpRequest,
             @PathVariable("id") Long id,
             @RequestBody UpdateProjectRequest request) {
         Long userId = (Long) httpRequest.getAttribute(JwtAuthFilter.REQUEST_ATTR_USER_ID);
-        Project updated = projectService.update(id, request.getName(), request.getIdentifier(), userId);
+        ProjectSummaryResponse updated = projectService.update(id, request.getName(), request.getIdentifier(), userId);
         return ResponseEntity.ok(ApiResponse.success(updated));
     }
 

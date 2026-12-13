@@ -67,7 +67,7 @@ public class AgentController {
     public ResponseEntity<ApiResponse<List<AgentProjectResponse>>> projects(
             @RequestHeader("X-Execution-Credential") String token) {
         Long ownerUserId = credentialService.authenticate(token);
-        return ResponseEntity.ok(ApiResponse.success(orchestrationService.listEnabledProjects(ownerUserId)));
+        return ResponseEntity.ok(ApiResponse.success(orchestrationService.listEnabledProjects(ownerUserId, credentialService.executionId(token))));
     }
 
     @PostMapping("/jobs/{jobId}/heartbeat")

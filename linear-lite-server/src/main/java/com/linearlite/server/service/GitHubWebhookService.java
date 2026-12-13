@@ -64,6 +64,8 @@ public class GitHubWebhookService {
         }
         log.info("GitHub Push 已通过认证：仓库={}, 提交数={}", identity.path(), event.commits() == null ? 0 : event.commits().size());
         if (event.commits() == null) return;
+        // 已验签的归档项目投递按忽略处理，归档期间不写入评论。
+        if (!repositoryService.lockForWebhook(repository)) return;
         for (GitHubCommit commit : event.commits()) {
             if (commit == null || blank(commit.id()) || commit.id().length() > 64) continue;
             Set<String> taskKeys = extractTaskKeys(commit.message());
@@ -73,7 +75,8 @@ public class GitHubWebhookService {
     }
 
     private void createComment(ProjectGitHubRepository repository, String taskKey, GitHubCommit commit, String branch) {
-        Task task = taskMapper.selectOne(new LambdaQueryWrapper<Task>().eq(Task::getTaskKey, taskKey));
+        Task task = taskMapper.selectOne(new LambdaQueryWrapper<Task>()
+                .eq(Task::getTaskKey, taskKey).eq(Task::getProjectId, repository.getProjectId()).last("FOR UPDATE"));
         if (task == null || !repository.getProjectId().equals(task.getProjectId())) {
             log.warn("GitHub 提交未匹配项目任务：taskKey={}, projectId={}", taskKey, repository.getProjectId());
             return;

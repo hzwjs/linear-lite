@@ -16,6 +16,7 @@ declare module 'frappe-gantt' {
     infinite_padding?: boolean
     scroll_to?: 'start' | 'end' | 'today' | string | Date | null
     today_button?: boolean
+    readonly?: boolean
     readonly_progress?: boolean
     popup?: false | ((...args: unknown[]) => string | false | void)
     on_view_change?: () => void

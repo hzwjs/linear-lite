@@ -7,6 +7,10 @@ public class InAppNotificationResponse {
     private Long id;
     private String type;
     private String taskKey;
+    private Long projectId;
+
+    public Long getProjectId() { return projectId; }
+    public void setProjectId(Long projectId) { this.projectId = projectId; }
     private Long commentId;
     private String summary;
     private LocalDateTime readAt;

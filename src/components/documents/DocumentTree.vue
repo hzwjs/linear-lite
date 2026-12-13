@@ -9,6 +9,9 @@ const props = defineProps<{
   nodes: ProjectDocumentTreeNode[]
   activeId: number | null
   moving: boolean
+  readOnly?: boolean
+  inlineHtml?: boolean
+  canMoveProject?: boolean
   fileDropParentId?: number | null
 }>()
 
@@ -17,6 +20,7 @@ const emit = defineEmits<{
   createChild: [parentDocumentId: number]
   importMarkdown: [parentDocumentId: number]
   archive: [documentId: number]
+  moveProject: [node: ProjectDocumentTreeNode]
   toggleFavorite: [node: ProjectDocumentTreeNode]
   move: [payload: { documentId: number; parentDocumentId: number | null; previousSiblingId: number | null }]
 }>()
@@ -172,12 +176,16 @@ function onNavigateKey(payload: { event: KeyboardEvent; documentId: number }) {
         :dragging-document-id="draggingDocumentId"
         :drag-hint-id="dragHintId"
         :moving="moving"
+        :read-only="readOnly"
+        :inline-html="inlineHtml"
+        :can-move-project="canMoveProject"
         :file-drop-parent-id="fileDropParentId"
         @select="emit('select', $event)"
         @toggle="toggle"
         @create-child="emit('createChild', $event)"
         @import-markdown="emit('importMarkdown', $event)"
         @archive="emit('archive', $event)"
+        @move-project="emit('moveProject', $event)"
         @toggle-favorite="emit('toggleFavorite', $event)"
         @move="emit('move', $event)"
         @navigate-key="onNavigateKey"

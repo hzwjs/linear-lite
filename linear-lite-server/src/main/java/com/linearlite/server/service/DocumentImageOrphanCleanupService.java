@@ -13,6 +13,8 @@ import com.linearlite.server.time.BeijingTime;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -38,6 +40,7 @@ public class DocumentImageOrphanCleanupService {
     private final ObjectStorageService objectStorageService;
     private final ObjectMapper objectMapper;
     private final DocumentCollaborationService collaborationService;
+    private final TransactionTemplate transactions;
 
     public DocumentImageOrphanCleanupService(
             ProjectDocumentMapper documentMapper,
@@ -45,13 +48,15 @@ public class DocumentImageOrphanCleanupService {
             ProjectDocumentAttachmentMapper attachmentMapper,
             ObjectStorageService objectStorageService,
             ObjectMapper objectMapper,
-            DocumentCollaborationService collaborationService) {
+            DocumentCollaborationService collaborationService,
+            PlatformTransactionManager manager) {
         this.documentMapper = documentMapper;
         this.revisionMapper = revisionMapper;
         this.attachmentMapper = attachmentMapper;
         this.objectStorageService = objectStorageService;
         this.objectMapper = objectMapper;
         this.collaborationService = collaborationService;
+        this.transactions = new TransactionTemplate(manager);
     }
 
     /** @return 删除的附件数量 */
@@ -59,6 +64,7 @@ public class DocumentImageOrphanCleanupService {
         LocalDateTime threshold = BeijingTime.now().minus(minAge);
         List<ProjectDocumentAttachment> candidates = attachmentMapper.selectList(
                 new LambdaQueryWrapper<ProjectDocumentAttachment>()
+                        .inSql(ProjectDocumentAttachment::getProjectId, "SELECT id FROM projects WHERE archived_at IS NULL")
                         .likeRight(ProjectDocumentAttachment::getContentType, "image/")
                         .lt(ProjectDocumentAttachment::getCreatedAt, threshold));
         if (candidates.isEmpty()) {
@@ -72,12 +78,17 @@ public class DocumentImageOrphanCleanupService {
             if (referenced.isEmpty() || referenced.get().contains(attachment.getId())) {
                 continue;
             }
-            objectStorageService.deleteObjectByKey(attachment.getObjectKey());
-            if (attachment.getThumbnailObjectKey() != null) {
-                objectStorageService.deleteObjectByKey(attachment.getThumbnailObjectKey());
-            }
-            attachmentMapper.deleteById(attachment.getId());
-            deleted++;
+            // 候选列表与正文检查之间可能已移出项目。完成远程查询后才持锁复核，避免误删随迁对象。
+            if (Boolean.TRUE.equals(transactions.execute(status -> {
+                documentMapper.lockProjectDocumentMutations(attachment.getProjectId());
+                if (documentMapper.mutationBlocked(attachment.getDocumentId(), attachment.getProjectId())) return false;
+                objectStorageService.deleteObjectByKey(attachment.getObjectKey());
+                if (attachment.getThumbnailObjectKey() != null) {
+                    objectStorageService.deleteObjectByKey(attachment.getThumbnailObjectKey());
+                }
+                attachmentMapper.deleteById(attachment.getId());
+                return true;
+            }))) deleted++;
         }
         if (deleted > 0) {
             log.info("文档图片回收完成：清理未引用附件 {} 个", deleted);

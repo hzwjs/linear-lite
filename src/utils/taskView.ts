@@ -27,7 +27,7 @@ export interface AdjacentTaskIds {
 }
 
 export interface BuildTaskGroupsOptions {
-  /** 为 true 时：过滤后的子任务也参与分组；列表在 showSubIssues 下仍按父子关系缩进，且每任务只出现一行 */
+  /** 为 true 时：过滤后的子任务也参与分组；列表在 showSubIssues 下按组内父子关系缩进 */
   searchActive?: boolean
   /**
    * 为 true 时：与 searchActive 相同，用过滤后的全部任务参与分组（含子任务）。
@@ -96,21 +96,21 @@ export function sortTasks(tasks: Task[], config: ViewConfig) {
   return sorted
 }
 
-function groupMeta(task: Task, groupBy: GroupBy, _users: User[]) {
+function groupMemberships(task: Task, groupBy: GroupBy): { key: string; label: string }[] {
   switch (groupBy) {
     case 'priority':
-      return { key: task.priority, label: task.priority.replace(/^./, (s) => s.toUpperCase()) }
-    case 'assignee': {
-      if (task.assigneeKey == null) return { key: 'unassigned', label: 'Unassigned' }
-      return { key: task.assigneeKey, label: task.assigneeName ?? '' }
-    }
+      return [{ key: task.priority, label: task.priority.replace(/^./, (s) => s.toUpperCase()) }]
+    case 'assignee':
+      return task.assignees.length === 0
+        ? [{ key: 'unassigned', label: 'Unassigned' }]
+        : task.assignees.map(({ key, name }) => ({ key, label: name }))
     case 'project':
-      return { key: String(task.projectId ?? 'none'), label: task.projectId == null ? 'No Project' : `Project ${task.projectId}` }
+      return [{ key: String(task.projectId), label: task.projectName ?? '' }]
     case 'none':
-      return { key: 'all', label: 'All issues' }
+      return [{ key: 'all', label: 'All issues' }]
     case 'status':
     default:
-      return { key: task.status, label: STATUS_LABELS[task.status] }
+      return [{ key: task.status, label: STATUS_LABELS[task.status] }]
   }
 }
 
@@ -141,19 +141,16 @@ function indexTasksByNumericId(tasks: Task[]): Map<number, Task> {
  * 筛选/搜索扁平分组时：在本组内作为「顶层行」展示的任务。
  * 父任务不在筛选结果、或父在其它分组时，子任务单独占一行（depth=0）。
  */
-function isDisplayRootInFilteredGroup(
+function isDisplayRootInGroup(
   task: Task,
-  groupKey: string,
-  sourceByNumericId: Map<number, Task>,
-  config: ViewConfig,
-  users: User[]
+  inGroupIds: Set<string>,
+  sourceByNumericId: Map<number, Task>
 ): boolean {
   if (task.parentId == null) return true
   const parentNumeric = Number(task.parentId)
   if (!Number.isFinite(parentNumeric)) return true
   const parent = sourceByNumericId.get(parentNumeric)
-  if (!parent) return true
-  return groupMeta(parent, config.groupBy, users).key !== groupKey
+  return parent == null || !inGroupIds.has(parent.id)
 }
 
 /** 某父任务下的子任务行（含深度与父标题），nested 时递归包含孙级。parentNumericId 为父任务后端主键，与 Task.parentId（字符串形式的父主键）匹配。 */
@@ -203,11 +200,12 @@ export function filterVisibleTaskRows(
 export function buildTaskGroups(
   tasks: Task[],
   config: ViewConfig,
-  users: User[] = [],
+  _users: User[] = [],
   options?: BuildTaskGroupsOptions
 ): TaskGroup[] {
   const flatRoots =
     options?.searchActive === true || options?.taskFiltersActive === true ||
+    (config.groupBy === 'assignee' && config.showSubIssues) ||
     (config.layout === 'list' && config.scope === 'active')
   const source = applyTaskScope(tasks, config.scope)
 
@@ -215,17 +213,14 @@ export function buildTaskGroups(
   const grouped = new Map<string, TaskGroup>()
 
   for (const task of sortTasks(seeds, config)) {
-    const meta = groupMeta(task, config.groupBy, users)
-    const existing = grouped.get(meta.key)
-    if (existing) {
-      existing.tasks.push(task)
-      continue
+    for (const meta of groupMemberships(task, config.groupBy)) {
+      const existing = grouped.get(meta.key)
+      if (existing) {
+        existing.tasks.push(task)
+      } else {
+        grouped.set(meta.key, { ...meta, tasks: [task] })
+      }
     }
-    grouped.set(meta.key, {
-      key: meta.key,
-      label: meta.label,
-      tasks: [task]
-    })
   }
 
   if (config.showEmptyGroups) {
@@ -261,7 +256,7 @@ export function buildTaskGroups(
       if (flatRoots) {
         const inGroupIds = new Set(group.tasks.map((t) => t.id))
         const roots = group.tasks.filter((t) =>
-          isDisplayRootInFilteredGroup(t, group.key, sourceByNumericId, config, users)
+          isDisplayRootInGroup(t, inGroupIds, sourceByNumericId)
         )
         const rows: TaskRow[] = []
         for (const task of sortTasks(roots, config)) {

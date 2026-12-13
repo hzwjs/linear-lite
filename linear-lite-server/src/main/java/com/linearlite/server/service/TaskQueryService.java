@@ -1,28 +1,28 @@
 package com.linearlite.server.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.linearlite.server.dto.TaskListItemResponse;
 import com.linearlite.server.dto.TaskSubIssueCount;
 import com.linearlite.server.entity.Task;
-import com.linearlite.server.entity.TaskFavorite;
-import com.linearlite.server.exception.ResourceNotFoundException;
+import com.linearlite.server.exception.ForbiddenOperationException;
 import com.linearlite.server.mapper.TaskFavoriteMapper;
 import com.linearlite.server.mapper.TaskMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.stream.Collectors;
 
 @Service
 public class TaskQueryService {
 
+    private static final int LIST_BATCH_SIZE = 500;
     private static final Set<String> TERMINAL_STATUSES = Set.of("done", "canceled", "duplicate");
     private final TaskMapper taskMapper;
     private final TaskFavoriteMapper taskFavoriteMapper;
@@ -43,24 +43,8 @@ public class TaskQueryService {
         this.assigneeService = assigneeService;
     }
 
-    public List<Task> listByProjectId(Long projectId, Boolean topLevelOnly, Long parentId, Long userId) {
-        if (projectId == null) {
-            throw new IllegalArgumentException("projectId 不能为空");
-        }
-        taskPermissionGuard.requireProjectMember(projectId, userId);
-        LambdaQueryWrapper<Task> wrapper = new LambdaQueryWrapper<Task>()
-                .eq(Task::getProjectId, projectId)
-                .orderByAsc(Task::getId);
-        if (parentId != null) {
-            wrapper.eq(Task::getParentId, parentId);
-        } else if (Boolean.TRUE.equals(topLevelOnly)) {
-            wrapper.isNull(Task::getParentId);
-        }
-        List<Task> list = taskMapper.selectList(wrapper);
-        enrichForUser(list, userId, canComputeSubIssueCountsFromLoadedTasks(topLevelOnly, parentId));
-        return list;
-    }
-
+    // 负责人筛选与集合加载共用同一快照，保证返回条目满足本次筛选。
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<TaskListItemResponse> listProjectTasksForMcp(
             Long projectId, Long afterId, int limit, String status, String assigneeKey, Long userId) {
         if (projectId == null || projectId <= 0) {
@@ -72,55 +56,77 @@ public class TaskQueryService {
         if (limit < 1 || limit > 200) {
             throw new IllegalArgumentException("limit 必须在 1 到 200 之间");
         }
-        if (assigneeKey != null) assigneeService.requireProjectAssignee(projectId, assigneeKey);
         taskPermissionGuard.requireProjectMember(projectId, userId);
+        if (assigneeKey != null) assigneeService.requireProjectAssignee(projectId, assigneeKey);
         List<TaskListItemResponse> tasks = taskMapper.selectMcpProjectTasks(projectId, afterId, status, assigneeKey, limit + 1);
-        assigneeService.fillTaskNames(tasks, projectId);
+        assigneeService.fillTaskAssignees(tasks);
         return tasks;
     }
 
-    public List<TaskListItemResponse> listItemsByProjectId(Long projectId, Boolean topLevelOnly, Long parentId, Long userId) {
-        if (projectId == null) {
-            throw new IllegalArgumentException("projectId 不能为空");
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<TaskListItemResponse> listItems(String scope, List<Long> projectIds, Boolean topLevelOnly,
+                                                 Long parentId, Long userId) {
+        if (userId == null) throw new IllegalArgumentException("当前用户未登录");
+        if (!"mine".equals(scope) && !"all".equals(scope)) {
+            throw new IllegalArgumentException("scope 仅支持 mine 或 all");
         }
-        if (userId == null) {
-            throw new IllegalArgumentException("当前用户未登录");
+        if (projectIds != null) {
+            if (projectIds.isEmpty() || projectIds.stream().anyMatch(id -> id == null || id <= 0)) {
+                throw new IllegalArgumentException("projectIds 必须是非空的正整数集合");
+            }
+            projectIds = projectIds.stream().distinct().toList();
+            if (projectIds.size() == 1) {
+                taskPermissionGuard.requireProjectMember(projectIds.get(0), userId);
+            } else if (taskMapper.countAccessibleProjects(projectIds, userId) != projectIds.size()) {
+                throw new ForbiddenOperationException("指定的项目中存在无权访问的空间");
+            }
         }
-        List<TaskListItemResponse> response = taskMapper.selectListItemResponses(projectId, topLevelOnly, parentId, userId).stream()
-                .filter(item -> item != null && item.getId() != null)
-                .toList();
-        if (response.isEmpty()) {
-            taskPermissionGuard.requireProjectMember(projectId, userId);
-            return response;
+        boolean mine = "mine".equals(scope);
+        boolean completeTrees = !mine && parentId == null && !Boolean.TRUE.equals(topLevelOnly);
+        Long fullProjectId = completeTrees && projectIds != null && projectIds.size() == 1 ? projectIds.get(0) : null;
+
+        List<TaskListItemResponse> response = new ArrayList<>();
+        Long afterId = null;
+        while (true) {
+            List<TaskListItemResponse> rows = taskMapper.selectListItemResponses(
+                    mine, projectIds, topLevelOnly, parentId, userId, afterId, LIST_BATCH_SIZE);
+            List<TaskListItemResponse> batch = rows.stream()
+                    .filter(item -> item != null && item.getId() != null)
+                    .toList();
+            if (batch.isEmpty()) break;
+            assigneeService.fillTaskAssignees(batch);
+            if (!completeTrees) {
+                fillListItemSubIssueCounts(batch, false);
+            }
+            if (fullProjectId == null) {
+                labelService.fillLabelsForTaskListItems(batch, null);
+            }
+            response.addAll(batch);
+            if (rows.size() < LIST_BATCH_SIZE) break;
+            afterId = batch.get(batch.size() - 1).getId();
         }
-        assigneeService.fillTaskNames(response, projectId);
-        enrichListItems(response, projectId, userId, topLevelOnly, parentId);
-        return response;
+        if (response.isEmpty()) return List.of();
+
+        // 完整视图的父子任务可能跨批，组装全部结果后再统计。
+        if (completeTrees) {
+            fillListItemSubIssueCounts(response, true);
+        }
+        fillListItemFavoriteState(response, userId);
+        if (fullProjectId != null) {
+            labelService.fillLabelsForTaskListItems(response, fullProjectId);
+        }
+        return Collections.unmodifiableList(response);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<Task> listFavorites(Long userId) {
-        if (userId == null) {
-            throw new IllegalArgumentException("当前用户未登录");
-        }
-        List<TaskFavorite> favorites = taskFavoriteMapper.selectList(
-                new LambdaQueryWrapper<TaskFavorite>()
-                        .eq(TaskFavorite::getUserId, userId)
-                        .orderByDesc(TaskFavorite::getCreatedAt));
-        if (favorites.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<Long> taskIds = favorites.stream().map(TaskFavorite::getTaskId).distinct().toList();
-        List<Task> tasks = taskMapper.selectList(
-                new LambdaQueryWrapper<Task>().in(Task::getId, taskIds));
-        Map<Long, Task> taskById = tasks.stream().collect(Collectors.toMap(Task::getId, task -> task));
-        List<Task> ordered = favorites.stream()
-                .map(favorite -> taskById.get(favorite.getTaskId()))
-                .filter(task -> task != null)
-                .collect(Collectors.toList());
+        if (userId == null) throw new IllegalArgumentException("当前用户未登录");
+        List<Task> ordered = taskFavoriteMapper.selectVisibleFavorites(userId);
         enrichForUser(ordered, userId);
         return ordered;
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Task getByKeyOrThrow(String taskKey, Long userId) {
         Task task = taskPermissionGuard.requireTaskAccessByKey(taskKey, userId);
         enrichForUser(Collections.singletonList(task), userId);
@@ -128,34 +134,24 @@ public class TaskQueryService {
     }
 
     public void enrichForUser(List<Task> tasks, Long userId) {
-        enrichForUser(tasks, userId, false);
-    }
-
-    private void enrichForUser(List<Task> tasks, Long userId, boolean computeSubIssueCountsFromLoadedTasks) {
-        if (tasks == null || tasks.isEmpty()) {
-            return;
+        if (tasks == null || tasks.isEmpty()) return;
+        List<Long> ids = tasks.stream().map(Task::getId).filter(Objects::nonNull).distinct().toList();
+        if (!ids.isEmpty()) {
+            Map<Long, TaskMapper.TaskProjectContext> contexts = taskMapper.selectProjectContexts(ids)
+                    .stream().collect(Collectors.toMap(TaskMapper.TaskProjectContext::id, row -> row));
+            for (Task task : tasks) {
+                TaskMapper.TaskProjectContext row = contexts.get(task.getId());
+                if (row == null) throw new IllegalStateException("任务归属缺失");
+                task.setProjectKind(row.projectKind());
+                task.setProjectIdentifier(row.projectIdentifier());
+                task.setProjectName(row.projectName());
+                task.setParentTaskKey(row.parentTaskKey());
+            }
         }
-        assigneeService.fillTaskNamesByProject(tasks);
-        fillSubIssueCounts(tasks, computeSubIssueCountsFromLoadedTasks);
+        assigneeService.fillTaskAssignees(tasks);
+        fillSubIssueCounts(tasks);
         fillFavoriteState(tasks, userId);
         labelService.fillLabelsForTasks(tasks);
-    }
-
-    private void enrichListItems(List<TaskListItemResponse> tasks, Long projectId, Long userId, Boolean topLevelOnly, Long parentId) {
-        if (tasks == null || tasks.isEmpty()) {
-            return;
-        }
-        fillListItemSubIssueCounts(tasks, canComputeSubIssueCountsFromLoadedTasks(topLevelOnly, parentId));
-        CompletableFuture<Void> favoriteFuture = CompletableFuture.runAsync(() -> {
-            fillListItemFavoriteState(tasks, userId);
-        });
-        CompletableFuture<Void> labelFuture = CompletableFuture.runAsync(() -> {
-            labelService.fillLabelsForTaskListItems(
-                    tasks,
-                    canComputeSubIssueCountsFromLoadedTasks(topLevelOnly, parentId) ? projectId : null);
-        });
-        joinEnrichment(favoriteFuture);
-        joinEnrichment(labelFuture);
     }
 
     private void fillListItemSubIssueCounts(List<TaskListItemResponse> tasks, boolean computeFromLoadedTasks) {
@@ -213,37 +209,9 @@ public class TaskQueryService {
         }
     }
 
-    private void fillSubIssueCounts(List<Task> tasks, boolean computeFromLoadedTasks) {
-        if (tasks == null || tasks.isEmpty()) {
-            return;
-        }
-        List<Long> parentIds = tasks.stream().map(Task::getId).distinct().collect(Collectors.toList());
-        if (parentIds.isEmpty()) {
-            return;
-        }
-        if (!computeFromLoadedTasks) {
-            fillSubIssueCountsFromAggregate(tasks, parentIds);
-            return;
-        }
-        Map<Long, Integer> totalByParent = new HashMap<>();
-        Map<Long, Integer> completedByParent = new HashMap<>();
-        Set<Long> parentIdSet = Set.copyOf(parentIds);
-        for (Task c : tasks) {
-            if (c.getParentId() == null || !parentIdSet.contains(c.getParentId())) {
-                continue;
-            }
-            totalByParent.merge(c.getParentId(), 1, Integer::sum);
-            if (c.getStatus() != null && TERMINAL_STATUSES.contains(c.getStatus().toLowerCase())) {
-                completedByParent.merge(c.getParentId(), 1, Integer::sum);
-            }
-        }
-        for (Task t : tasks) {
-            t.setSubIssueCount(totalByParent.getOrDefault(t.getId(), 0));
-            t.setCompletedSubIssueCount(completedByParent.getOrDefault(t.getId(), 0));
-        }
-    }
-
-    private void fillSubIssueCountsFromAggregate(List<Task> tasks, List<Long> parentIds) {
+    private void fillSubIssueCounts(List<Task> tasks) {
+        List<Long> parentIds = tasks.stream().map(Task::getId).filter(Objects::nonNull).distinct().toList();
+        if (parentIds.isEmpty()) return;
         List<TaskSubIssueCount> rows = taskMapper.selectSubIssueCounts(parentIds);
         Map<Long, TaskSubIssueCount> byParent = rows.stream()
                 .collect(Collectors.toMap(TaskSubIssueCount::getParentId, row -> row));
@@ -278,26 +246,10 @@ public class TaskQueryService {
         }
     }
 
-    private static boolean canComputeSubIssueCountsFromLoadedTasks(Boolean topLevelOnly, Long parentId) {
-        return parentId == null && !Boolean.TRUE.equals(topLevelOnly);
-    }
-
     private static int toInt(Long value) {
         if (value == null) {
             return 0;
         }
         return Math.toIntExact(value);
-    }
-
-    private static void joinEnrichment(CompletableFuture<Void> future) {
-        try {
-            future.join();
-        } catch (CompletionException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof RuntimeException runtimeException) {
-                throw runtimeException;
-            }
-            throw e;
-        }
     }
 }

@@ -143,6 +143,22 @@ final class McpArgumentValidator {
         return result;
     }
 
+    static List<String> optionalStringList(JsonNode object, String name, int itemMaxLength) {
+        JsonNode value = object.get(name);
+        if (value == null) return null;
+        if (!value.isArray()) {
+            throw new McpInvalidParamsException(name + " 必须是数组");
+        }
+        List<String> result = new ArrayList<>();
+        for (JsonNode item : value) {
+            if (!item.isTextual() || item.textValue().isBlank() || item.textValue().length() > itemMaxLength) {
+                throw new McpInvalidParamsException(name + " 的元素须为非空字符串，且不能超过 " + itemMaxLength + " 个字符");
+            }
+            result.add(item.textValue());
+        }
+        return result;
+    }
+
     static List<TaskLabelItemRequest> optionalLabels(JsonNode object, String name) {
         JsonNode value = object.get(name);
         if (value == null) {

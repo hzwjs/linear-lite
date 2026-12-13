@@ -36,7 +36,7 @@ let cleanup: (() => void) | undefined
 function task(id: string, overrides: Partial<Task> = {}): Task {
   return {
     id, title: id, status: 'todo', priority: 'medium', projectId: 7,
-    createdAt: 1, updatedAt: 10, ...overrides
+    assignees: [], createdAt: 1, updatedAt: 10, ...overrides
   }
 }
 
@@ -48,20 +48,28 @@ async function flush() {
   await new Promise(resolve => setTimeout(resolve, 0))
 }
 
-async function mountWorkspace(tasks: Task[]) {
+async function mountWorkspace(tasks: Task[], path = '/') {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useProjectStore().setActiveProject(7)
+  if (path.startsWith('/tasks')) {
+    useViewModeStore().setScope('all')
+    useProjectStore().projects = [{ id: 3, kind: 'PERSONAL', name: 'Personal', identifier: 'PER',
+      creatorId: 1, createdAt: '2026-01-01', archivedAt: null, pinned: false }]
+  } else {
+    useProjectStore().setActiveProject(7)
+  }
   const store = useTaskStore()
   store.tasks = tasks
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/', component: { template: '<div />' } },
+      { path: '/tasks', name: 'global-tasks', component: { template: '<div />' } },
+      { path: '/personal/tasks/:taskId', component: { template: '<div />' } },
       { path: '/projects/:projectId/tasks/:taskId', component: { template: '<div />' } }
     ]
   })
-  await router.push('/')
+  await router.push(path)
   const host = document.createElement('div')
   document.body.appendChild(host)
   const app = createApp(BoardViewContent, { users: [] })
@@ -99,6 +107,44 @@ describe('active list status updates', () => {
     else delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('lets an assigned child stand alone and opens the actual project with the workspace query', async () => {
+    const child = task('ENG-3', { projectName: '研发', projectKind: 'STANDARD', parentId: '12', parentTaskKey: 'ENG-2' })
+    const { host, router } = await mountWorkspace([child], '/tasks?projectIds=7')
+    const row = host.querySelector<HTMLElement>('[data-task-id="ENG-3"]')!
+    expect(row.textContent).toContain('研发')
+    row.click()
+    await flush()
+    expect(router.currentRoute.value.path).toBe('/projects/7/tasks/ENG-3')
+    expect(router.currentRoute.value.query).toEqual({ projectIds: '7', from: 'tasks' })
+  })
+
+  it('hides internal personal identifiers and opens the personal route from all tasks', async () => {
+    const personal = task('PER123456789ABCD-12', { projectId: 3, projectName: 'Personal', projectKind: 'PERSONAL', title: '私有事项' })
+    const { host, router } = await mountWorkspace([personal], '/tasks?scope=all')
+    const row = host.querySelector<HTMLElement>('[data-task-id="PER123456789ABCD-12"]')!
+    expect(row.textContent).not.toContain('PER123456789ABCD')
+    expect(row.textContent).toContain('个人 · 仅自己')
+    expect(row.textContent).toContain('#12')
+    row.click()
+    await flush()
+    expect(router.currentRoute.value.path).toBe('/personal/tasks/PER123456789ABCD-12')
+    expect(router.currentRoute.value.query).toEqual({ scope: 'all', from: 'tasks' })
+  })
+
+  it('keeps a resolved detail visible when the background list fails', async () => {
+    const row = task('ENG-1')
+    const { store, host, router } = await mountWorkspace([row])
+    store.currentTaskId = row.id
+    store.error = 'Background refresh failed'
+    await router.push('/projects/7/tasks/ENG-1')
+    await flush()
+    expect(host.querySelector('.editor-stub')).not.toBeNull()
+    expect(host.querySelector('.error-state')).toBeNull()
+    await router.push('/')
+    await flush()
+    expect(host.querySelector('.error-state')?.textContent).toContain('Background refresh failed')
   })
 
   it('keeps backlog rows headerless and records backlog as their detail source', async () => {

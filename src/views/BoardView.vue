@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, computed, watch, ref, defineAsyncComponent, nextTick } from 'vue'
+import { inject, onMounted, onUnmounted, computed, watch, ref, defineAsyncComponent, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useTaskStore } from '../store/taskStore'
@@ -36,7 +36,7 @@ import {
 } from '../utils/projectBoardPreferences'
 import { buildTaskRoute, getRouteProjectId, getRouteTaskId } from '../utils/taskRoute'
 import { tryRecoverDynamicImport } from '../utils/dynamicImportRecovery'
-import { preloadTaskDetail, readTaskDetailSnapshot } from '../utils/taskDetailPreload'
+import { preloadTaskDetail } from '../utils/taskDetailPreload'
 
 // 路由外壳加载后立即预取任务内容分片，让首屏接口请求与 JS 分片下载并行。
 const boardViewContentModule = import('./BoardViewContent.vue')
@@ -61,8 +61,40 @@ const router = useRouter()
 const { t } = useI18n()
 const users = ref<User[]>([])
 const assigneeStore = useAssigneeStore()
-const assignees = computed(() => projectStore.activeProjectId == null
-  ? [] : assigneeStore.optionsByProject[projectStore.activeProjectId] ?? [])
+const global = computed(() => route.name === 'global-tasks')
+const readOnly = computed(() => projectStore.isArchived(projectStore.activeProjectId))
+const newPersonalTask = inject<(() => void) | undefined>('newPersonalTask', undefined)
+const workspaceScopes = ['mine', 'all'] as const
+const projectOptions = computed(() => projectStore.activeProjects.map(p => ({
+  id: p.id, name: p.kind === 'PERSONAL' ? t('sidebar.private') : p.name
+})))
+const selectedProjects = computed(() => global.value ? store.globalProjectIds : [])
+const projectNames = computed(() => projectOptions.value
+  .filter(p => selectedProjects.value.includes(p.id)).map(p => p.name).join(', '))
+const assignees = computed(() => {
+  if (global.value) return [...new Map(store.tasks.flatMap(task => task.assignees.map(a => [a.key, a] as const))).values()]
+  const id = projectStore.activeProjectId
+  return id == null ? [] : assigneeStore.optionsByProject[id] ?? []
+})
+
+function changeWorkspace(scope: 'mine' | 'all', projectIds: number[]) {
+  void router.push({
+    path: '/tasks',
+    query: {
+      ...(scope === 'all' ? { scope } : {}),
+      ...(projectIds.length ? { projectIds: projectIds.join(',') } : {})
+    }
+  })
+}
+
+function setProjectFilter(ids: number[]) {
+  changeWorkspace(store.globalScope, ids)
+}
+
+function clearLabelFilters() {
+  store.filterLabelIds = []
+  store.filterLabelNames = []
+}
 const filterPopoverOpen = ref(false)
 const displayPopoverOpen = ref(false)
 const filterTriggerRef = ref<HTMLElement | null>(null)
@@ -71,6 +103,7 @@ const filterPopoverRef = ref<HTMLElement | null>(null)
 const addIssueFilterMenuRef = ref<InstanceType<typeof AddIssueFilterMenu> | null>(null)
 const displayPopoverRef = ref<HTMLElement | null>(null)
 const deepLinkResolveSeq = ref(0)
+const detailUnavailable = ref(false)
 
 // 命令栏在任务详情（右侧抽屉）打开时隐藏
 const routeTaskId = computed(() => getRouteTaskId(route))
@@ -78,6 +111,7 @@ const routeProjectId = computed(() => getRouteProjectId(route))
 const isEditorOpen = computed(() => routeTaskId.value != null)
 
 const applyingBoardPrefs = ref(false)
+let boardProjectId: number | null = null
 let boardPrefsSaveTimer: ReturnType<typeof setTimeout> | null = null
 
 function buildBoardSnapshot(): ProjectBoardSnapshot {
@@ -143,7 +177,8 @@ const activeFilterCount = computed(() => {
   if (store.filterStatusList.length > 0) n++
   if (store.filterPriorityList.length > 0) n++
   if (store.filterAssigneeList.length > 0) n++
-  if (store.filterLabelIds.length > 0) n++
+  if (store.labelFilterCount > 0) n++
+  if (selectedProjects.value.length) n++
   return n
 })
 
@@ -151,14 +186,7 @@ const activeFilterCount = computed(() => {
 const showStatusNavigation = computed(
   () => !(viewModeStore.viewType === 'board' && viewModeStore.groupBy === 'status')
 )
-const hasActiveFilters = computed(
-  () =>
-    store.searchQuery.trim().length > 0 ||
-    store.filterStatusList.length > 0 ||
-    store.filterPriorityList.length > 0 ||
-    store.filterAssigneeList.length > 0 ||
-    store.filterLabelIds.length > 0
-)
+const hasActiveFilters = computed(() => activeFilterCount.value > 0)
 
 const LABEL_COLORS = [
   '#ef4444',
@@ -176,6 +204,7 @@ function labelColor(id: number): string {
 
 function clearAllFilters() {
   store.clearIssueFilters()
+  if (selectedProjects.value.length) setProjectFilter([])
 }
 
 const statusFilterLabel = computed(() => {
@@ -195,7 +224,8 @@ const assigneeFilterLabel = computed(() => {
   if (list.length === 1) {
     const item = list[0]
     if (item === 'unassigned') return t('common.unassigned')
-    return assignees.value.find((option) => option.key === item)?.name ?? item
+    const assignee = assignees.value.find((option) => option.key === item)
+    return assignee ? assignee.name : ''
   }
   return `${list.length} ${t('boardView.assigneeCount')}`
 })
@@ -209,10 +239,6 @@ const filterButtonAria = computed(() =>
     ? t('boardView.filterButtonAriaActive', { n: activeFilterCount.value })
     : t('common.filter')
 )
-
-function clearIssueFiltersPanel() {
-  store.clearIssueFilters()
-}
 
 function onFilterPanelKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || e.defaultPrevented) return
@@ -274,7 +300,6 @@ async function ensureTaskProjectResolved(taskId: string, projectIdHint: number |
   try {
     if (projectIdHint != null && projectStore.activeProjectId !== projectIdHint) {
       projectStore.setActiveProject(projectIdHint)
-      await store.fetchTasks()
     }
 
     const task = await store.fetchTaskByKey(taskId)
@@ -285,12 +310,12 @@ async function ensureTaskProjectResolved(taskId: string, projectIdHint: number |
     }
     if (projectStore.activeProjectId !== task.projectId) {
       projectStore.setActiveProject(task.projectId)
-      await store.fetchTasks()
     }
 
-    const canonicalPath = buildTaskRoute(taskId, task.projectId)
+    if (deepLinkResolveSeq.value !== seq || routeTaskId.value !== taskId) return null
+    const canonicalPath = buildTaskRoute(taskId, task.projectId, projectStore.personalProject?.id)
     if (route.path !== canonicalPath) {
-      await router.replace(canonicalPath)
+      await router.replace({ path: canonicalPath, query: route.query })
     }
     return task
   } catch (e) {
@@ -303,14 +328,19 @@ async function ensureTaskProjectResolved(taskId: string, projectIdHint: number |
 watch(
   () => [routeTaskId.value, routeProjectId.value] as const,
   async ([taskId, projectId]) => {
+    detailUnavailable.value = false
+    const attempt = deepLinkResolveSeq.value + 1
     if (taskId) {
-      if (store.currentTask?.id === taskId && readTaskDetailSnapshot(taskId)) {
-        store.currentTaskId = taskId
-        issuePanelStore.openWorkspace(taskId)
+      // 路由切换时先撤下旧详情，按真实任务重新鉴权，避免借用另一空间的缓存。
+      if (store.currentTaskId !== taskId) store.currentTaskId = null
+      const task = await ensureTaskProjectResolved(taskId, projectId)
+      if (routeTaskId.value !== taskId || attempt !== deepLinkResolveSeq.value) return
+      if (task == null) {
+        detailUnavailable.value = true
+        store.currentTaskId = null
         return
       }
-      const task = await ensureTaskProjectResolved(taskId, projectId)
-      if (task == null || routeTaskId.value !== taskId) return
+      detailUnavailable.value = false
 
       // 任务主体只依赖单任务接口；评论、附件、活动和子任务属于详情附属数据，
       // 不能让其中任一请求阻塞编辑器挂载，否则深链页面会长期停留在空白加载态。
@@ -334,8 +364,10 @@ async function loadProjectMembers(projectId: number | null) {
     return
   }
   try {
-    users.value = await projectApi.listMembers(projectId)
+    const list = await projectApi.listMembers(projectId)
+    if (projectStore.activeProjectId === projectId) users.value = list
   } catch (e) {
+    if (projectStore.activeProjectId !== projectId) return
     console.error('Failed to load project members:', e)
     users.value = []
   }
@@ -350,38 +382,42 @@ async function loadProjectAssignees(projectId: number | null) {
   }
 }
 
-onMounted(async () => {
-  store.fetchTasks()
-  await Promise.all([loadProjectMembers(projectStore.activeProjectId), loadProjectAssignees(projectStore.activeProjectId)])
-})
-
+// 全局仅依据 URL 和当前身份查询。项目筛选不改变写入目标。
+watch(
+  [global, () => projectStore.activeProjectId, () => route.query.scope, () => route.query.projectIds,
+    () => global.value ? JSON.stringify([projectStore.loaded, projectStore.activeProjects.map(p => [p.id, p.name])]) : ''],
+  ([aggregate, id]) => {
+    if (aggregate) {
+      const ids = route.query.projectIds == null ? [] : String(route.query.projectIds).split(',').map(Number)
+      store.setGlobalView(route.query.scope === 'all' ? 'all' : 'mine', ids)
+    }
+    if (aggregate || id != null) void store.fetchTasks()
+  },
+  { immediate: true }
+)
 watch(
   () => projectStore.activeProjectId,
-  (id) => {
-    if (id != null) store.fetchTasks()
-    loadProjectMembers(id)
-    loadProjectAssignees(id)
-  }
-)
-
-watch(
-  () => viewModeStore.viewConfig.showSubIssues,
-  () => {
-    if (projectStore.activeProjectId != null) store.fetchTasks()
-  }
+  id => {
+    void loadProjectMembers(id)
+    void loadProjectAssignees(id)
+  }, { immediate: true }
 )
 
 watch(
   () => projectStore.activeProjectId,
   (id, prev) => {
+    if (boardPrefsSaveTimer != null) clearTimeout(boardPrefsSaveTimer)
+    boardProjectId = id
     if (prev != null && prev !== id) flushSaveProjectBoard(prev)
     if (id == null) {
       resetBoardFiltersForProject()
+      if (global.value) viewModeStore.setScope('all')
       return
     }
     const snap = readProjectBoard(id)
+    store.filterLabelNames = []
     if (snap) applyBoardSnapshot(snap)
-    else if (prev != null) resetBoardFiltersForProject()
+    else resetBoardFiltersForProject()
   },
   { immediate: true }
 )
@@ -419,13 +455,10 @@ watch(displayPopoverOpen, (open) => {
   })
 })
 
-/** P4-6.5: defaultStatus 用于列头 + 新建时指定默认状态；parentNumericId 用于列表行「Add sub-issue」 */
-function openCreateEditor(defaultStatus?: import('../types/domain').Status, parentNumericId?: number) {
-  issuePanelStore.openComposer({
-    status: defaultStatus,
-    projectId: projectStore.activeProjectId ?? undefined,
-    parentNumericId
-  })
+function openCreateEditor() {
+  if (global.value) return newPersonalTask?.()
+  if (readOnly.value || projectStore.activeProjectId == null) return
+  issuePanelStore.openComposer({ projectId: projectStore.activeProjectId })
 }
 
 const viewType = computed(() => viewModeStore.viewType)
@@ -434,23 +467,17 @@ function setView(v: ViewType) {
   viewModeStore.setView(v)
 }
 
-// P4-7.2: Command Palette / 快捷键 C 新建任务
-function onNewTaskCommand() {
-  openCreateEditor()
-}
-
 onMounted(() => {
-  window.addEventListener('command-palette:new-task', onNewTaskCommand)
   window.addEventListener('click', onClickOutsideFilter, true)
   window.addEventListener('click', onClickOutsideDisplay, true)
 })
 onUnmounted(() => {
+  deepLinkResolveSeq.value += 1
   if (boardPrefsSaveTimer != null) {
     clearTimeout(boardPrefsSaveTimer)
     boardPrefsSaveTimer = null
   }
-  flushSaveProjectBoard(projectStore.activeProjectId)
-  window.removeEventListener('command-palette:new-task', onNewTaskCommand)
+  flushSaveProjectBoard(boardProjectId)
   window.removeEventListener('click', onClickOutsideFilter, true)
   window.removeEventListener('click', onClickOutsideDisplay, true)
 })
@@ -510,7 +537,14 @@ function onClickOutsideDisplay(event: MouseEvent) {
       class="board-toolbar board-toolbar--single-row"
     >
       <div class="toolbar-scope">
-        <div class="scope-tabs">
+        <div v-if="global" class="scope-tabs">
+          <button v-for="scope in workspaceScopes" :key="scope" type="button" class="scope-tab"
+            :class="{ active: scope === store.globalScope }" :aria-pressed="scope === store.globalScope"
+            @click="changeWorkspace(scope, store.globalProjectIds)">
+            {{ t('taskWorkspace.' + scope) }}
+          </button>
+        </div>
+        <div v-else class="scope-tabs">
           <button
             type="button"
             class="scope-tab"
@@ -540,8 +574,8 @@ function onClickOutsideDisplay(event: MouseEvent) {
           </button>
         </div>
       </div>
-      <div class="toolbar-actions">
-        <button class="btn-create" @click="() => openCreateEditor()">
+      <div v-if="!readOnly" class="toolbar-actions">
+        <button class="btn-create" :disabled="global && !projectStore.personalProject" @click="openCreateEditor">
           <Plus class="icon-14" stroke-width="2.2" aria-hidden="true" />
           <span>{{ t('boardView.newIssue') }}</span>
         </button>
@@ -576,9 +610,11 @@ function onClickOutsideDisplay(event: MouseEvent) {
               ref="addIssueFilterMenuRef"
               :project-id="projectStore.activeProjectId"
               :assignees="assignees"
+              :projects="global ? projectOptions : undefined"
+              @projects="setProjectFilter"
             />
             <div v-if="activeFilterCount > 0" class="popover-section popover-section-clear">
-              <button type="button" class="btn-clear-issue-filters" @click="clearIssueFiltersPanel">
+              <button type="button" class="btn-clear-issue-filters" @click="clearAllFilters">
                 {{ t('boardView.clearIssueFilters') }}
               </button>
             </div>
@@ -757,6 +793,13 @@ function onClickOutsideDisplay(event: MouseEvent) {
               <X class="icon-12" />
             </button>
           </div>
+          <div v-if="selectedProjects.length" class="filter-condition">
+            <span class="filter-condition-dim">{{ t('common.project') }}</span>
+            <span class="filter-condition-value" :title="projectNames">{{ projectNames }}</span>
+            <button type="button" class="filter-condition-remove" :aria-label="t('boardView.removeFilter', { field: t('common.project') })" @click="setProjectFilter([])">
+              <X class="icon-12" />
+            </button>
+          </div>
           <div v-if="store.filterStatusList.length > 0" class="filter-condition">
             <Circle class="filter-condition-icon" />
             <span class="filter-condition-dim">{{ t('common.status') }}</span>
@@ -784,7 +827,7 @@ function onClickOutsideDisplay(event: MouseEvent) {
               <X class="icon-12" />
             </button>
           </div>
-          <div v-if="store.filterLabelIds.length > 0" class="filter-condition">
+          <div v-if="store.labelFilterCount > 0" class="filter-condition">
             <Tag class="filter-condition-icon" />
             <span class="filter-condition-dim">{{ t('boardView.labels') }}</span>
             <span class="filter-condition-op">{{ t('boardView.filterOp.includeAnyOf') }}</span>
@@ -795,9 +838,9 @@ function onClickOutsideDisplay(event: MouseEvent) {
                 class="filter-label-dot"
                 :style="{ background: labelColor(lid) }"
               />
-              <span>{{ store.filterLabelIds.length }} {{ t('boardView.labelsCount') }}</span>
+              <span>{{ global ? store.filterLabelNames.join(', ') : store.labelFilterCount + ' ' + t('boardView.labelsCount') }}</span>
             </span>
-            <button type="button" class="filter-condition-remove" :aria-label="t('boardView.removeFilter', { field: t('boardView.labels') })" @click="store.filterLabelIds = []">
+            <button type="button" class="filter-condition-remove" :aria-label="t('boardView.removeFilter', { field: t('boardView.labels') })" @click="clearLabelFilters">
               <X class="icon-12" />
             </button>
           </div>
@@ -813,7 +856,11 @@ function onClickOutsideDisplay(event: MouseEvent) {
       </div>
     </div>
 
-    <Suspense>
+    <div v-if="detailUnavailable" class="board-content board-content--loading" role="alert">
+      <p>{{ t('taskWorkspace.unavailable') }}</p>
+      <router-link to="/tasks">{{ t('taskWorkspace.mine') }}</router-link>
+    </div>
+    <Suspense v-else>
       <BoardViewContent :users="users" />
       <template #fallback>
         <div class="board-content board-content--loading">

@@ -69,11 +69,13 @@ public class TaskImportService {
         }
         requireUserId(creatorId);
 
-        Project project = projectMapper.selectById(request.getProjectId());
+        Project project = projectMapper.selectByIdForUpdate(request.getProjectId());
         if (project == null) {
             throw new ResourceNotFoundException("项目不存在: " + request.getProjectId());
         }
         taskPermissionGuard.requireProjectMember(request.getProjectId(), creatorId);
+        ProjectAccessGuard.requireStandard(project);
+        ProjectAccessGuard.requireActive(project);
 
         List<TaskImportRowRequest> rows = request.getRows() == null ? List.of() : request.getRows();
         if (rows.isEmpty()) {
@@ -122,7 +124,8 @@ public class TaskImportService {
             task.setPriority(defaultPriority(row.getPriority()));
             task.setProjectId(request.getProjectId());
             task.setCreatorId(creatorId);
-            task.setAssigneeKey(resolveAssignee(request.getProjectId(), row.getAssignee()));
+            List<String> assigneeKeys = row.getAssignees().stream()
+                    .map(assignee -> resolveAssignee(request.getProjectId(), assignee)).distinct().sorted().toList();
             task.setDueDate(row.getDueDate());
             task.setPlannedStartDate(row.getPlannedStartDate());
             task.setProgressPercent(clampProgressPercent(row.getProgressPercent()));
@@ -131,8 +134,9 @@ public class TaskImportService {
                 task.setCompletedAt(LocalDateTime.now());
             }
             taskMapper.insert(task);
+            assigneeService.insertTaskAssignees(task.getId(), assigneeKeys);
             taskActivityService.recordAction(task.getId(), creatorId, "created");
-            inAppNotificationService.notifyTaskAssignment(task);
+            inAppNotificationService.notifyTaskAssignment(task, assigneeKeys);
             createdTaskByImportId.put(row.getImportId().trim(), task);
             createdTaskKeys.add(task.getTaskKey());
         }
@@ -198,8 +202,13 @@ public class TaskImportService {
                 throw new IllegalArgumentException("Progress must be between 0 and 100: " + p);
             }
         }
-        TaskAssigneeImport assignee = row.getAssignee();
-        if (assignee != null) {
+        if (row.getAssignees() == null) {
+            throw new IllegalArgumentException("导入负责人须为数组");
+        }
+        for (TaskAssigneeImport assignee : row.getAssignees()) {
+            if (assignee == null) {
+                throw new IllegalArgumentException("导入负责人不能为空");
+            }
             if ("reference".equals(assignee.getKind())) {
                 if (assignee.getKey() == null || assignee.getDisplayName() != null) {
                     throw new IllegalArgumentException("导入负责人引用格式无效");
@@ -215,7 +224,6 @@ public class TaskImportService {
     }
 
     private String resolveAssignee(Long projectId, TaskAssigneeImport assignee) {
-        if (assignee == null) return null;
         if ("reference".equals(assignee.getKind())) {
             return assigneeService.requireProjectAssignee(projectId, assignee.getKey());
         }

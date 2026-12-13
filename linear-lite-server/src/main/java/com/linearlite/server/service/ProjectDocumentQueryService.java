@@ -2,6 +2,8 @@ package com.linearlite.server.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.linearlite.server.dto.ProjectDocumentResponse;
+import com.linearlite.server.dto.DocumentIndexPage;
+import com.linearlite.server.mapper.ProjectDocumentMapper.IndexQuery;
 import com.linearlite.server.dto.ProjectDocumentRevisionResponse;
 import com.linearlite.server.dto.ProjectDocumentRevisionSummary;
 import com.linearlite.server.dto.ProjectDocumentTreeNode;
@@ -15,12 +17,15 @@ import com.linearlite.server.mapper.ProjectDocumentFavoriteMapper;
 import com.linearlite.server.mapper.ProjectDocumentRevisionMapper;
 import com.linearlite.server.mapper.UserMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 @Service
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class ProjectDocumentQueryService {
     private final ProjectDocumentMapper documentMapper;
     private final ProjectDocumentFavoriteMapper favoriteMapper;
@@ -53,8 +58,29 @@ public class ProjectDocumentQueryService {
     }
 
     public List<ProjectDocumentTreeNode> listTree(Long projectId, Long userId, boolean archived) {
-        projectAccessGuard.requireMember(projectId, userId);
-        return documentMapper.selectTreeNodes(projectId, userId, archived);
+        return listIndex(userId, List.of(projectId), "tree", null, null, null, archived).items();
+    }
+
+    public DocumentIndexPage listIndex(Long userId, List<Long> projectIds, String view,
+                                       Long parentDocumentId, Integer page, Integer pageSize, boolean archived) {
+        boolean recent = "recent".equals(view);
+        if (!recent && !"tree".equals(view)) throw new IllegalArgumentException("view 必须为 tree 或 recent");
+        if (parentDocumentId != null && parentDocumentId < 0) throw new IllegalArgumentException("父文档 ID 无效");
+        if (page != null && page < 1 || pageSize != null && (pageSize < 1 || pageSize > 500)) {
+            throw new IllegalArgumentException("页码必须为正数，每页 1 至 500 条");
+        }
+        if (projectIds != null && (projectIds.isEmpty() || projectIds.stream().anyMatch(id -> id == null || id <= 0))) {
+            throw new IllegalArgumentException("项目 ID 列表无效");
+        }
+        List<Long> ids = projectIds == null ? List.of() : projectIds.stream().distinct().toList();
+        for (Long id : ids) projectAccessGuard.requireMember(id, userId);
+        boolean singleTree = !recent && ids.size() == 1;
+        Integer limit = pageSize;
+        if (limit == null && (!singleTree || page != null)) limit = 50;
+        long offset = page == null ? 0L : (page - 1L) * limit;
+        IndexQuery query = new IndexQuery(userId, ids, parentDocumentId, recent, archived, singleTree, limit, offset);
+        List<ProjectDocumentTreeNode> items = documentMapper.selectIndex(query);
+        return new DocumentIndexPage(items, limit == null ? items.size() : documentMapper.countIndex(query));
     }
 
     public List<ProjectDocumentTreeNode> listFavorites(Long userId) {

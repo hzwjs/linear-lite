@@ -74,6 +74,7 @@ class LabelServiceTest {
     @Test
     void deleteLabelDefinitionRemovesTaskLinksAndLabelRow() {
         when(projectMemberMapper.selectCount(any())).thenReturn(1L);
+        when(projectMemberMapper.lockActiveProject(1L)).thenReturn(1L);
         Label label = new Label();
         label.setId(5L);
         label.setProjectId(1L);
@@ -89,6 +90,7 @@ class LabelServiceTest {
     @Test
     void deleteLabelDefinitionRejectsLabelFromOtherProject() {
         when(projectMemberMapper.selectCount(any())).thenReturn(1L);
+        when(projectMemberMapper.lockActiveProject(1L)).thenReturn(1L);
         Label label = new Label();
         label.setId(5L);
         label.setProjectId(99L);

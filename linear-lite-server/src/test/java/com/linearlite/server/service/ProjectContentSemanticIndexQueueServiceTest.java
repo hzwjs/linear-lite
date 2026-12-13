@@ -97,6 +97,22 @@ class ProjectContentSemanticIndexQueueServiceTest {
     }
 
     @Test
+    void queuesAllProjectResourcesWithTheArchiveOperationOnlyWhenEnabled() {
+        var properties = enabledProperties();
+        var jobs = mock(ProjectContentSemanticIndexJobMapper.class);
+        var service = service(properties, jobs, mock(ProjectContentSearchMapper.class), mock(ProjectContentSearchIndex.class));
+        service.onProjectArchiveChanged(new ProjectArchiveChangedEvent(5L, true));
+        verify(jobs).enqueueProjectTasks(eq(5L), eq("DELETE"), any());
+        verify(jobs).enqueueProjectDocuments(eq(5L), eq("DELETE"), any());
+        service.onProjectArchiveChanged(new ProjectArchiveChangedEvent(5L, false));
+        verify(jobs).enqueueProjectTasks(eq(5L), eq("UPSERT"), any());
+        verify(jobs).enqueueProjectDocuments(eq(5L), eq("UPSERT"), any());
+        properties.setEnabled(false);
+        service.onProjectArchiveChanged(new ProjectArchiveChangedEvent(6L, true));
+        org.mockito.Mockito.verifyNoMoreInteractions(jobs);
+    }
+
+    @Test
     void synchronousListenersRequireExistingBusinessTransaction() throws Exception {
         Transactional changed = ProjectContentSemanticIndexQueueService.class
                 .getMethod("onContentChanged", ProjectContentSemanticIndexRequestedEvent.class)
@@ -107,6 +123,9 @@ class ProjectContentSemanticIndexQueueServiceTest {
 
         assertEquals(Propagation.MANDATORY, changed.propagation());
         assertEquals(Propagation.MANDATORY, deleted.propagation());
+        assertEquals(Propagation.MANDATORY, ProjectContentSemanticIndexQueueService.class
+                .getMethod("onProjectArchiveChanged", ProjectArchiveChangedEvent.class)
+                .getAnnotation(Transactional.class).propagation());
     }
 
     @Test

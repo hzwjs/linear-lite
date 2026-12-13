@@ -1,8 +1,12 @@
 import { createApp, defineComponent, h, watch, type App } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import { YSyncConfig } from 'y-codemirror.next'
 import { ySyncPluginKey } from 'y-prosemirror'
+import { createPinia } from 'pinia'
+import { useDocumentTabsStore } from '../store/documentTabsStore'
+import { useProjectStore } from '../store/projectStore'
 import { attachSessionCounterTracking, acknowledgeCounters, useDocumentCollaboration } from './useDocumentCollaboration'
 
 const { mockProviders, MockProvider, retrySockets, MockSocket } = vi.hoisted(() => {
@@ -141,6 +145,61 @@ describe('document collaboration transaction tracking', () => {
 })
 
 describe('document collaboration epoch lifecycle', () => {
+  it('detaches the old provider and counter listener, and resumes only after fresh authorization', async () => {
+    localStorage.clear()
+    const pinia = createPinia()
+    const projects = useProjectStore(pinia)
+    projects.projects = [{ id: 1, name: 'Project', identifier: 'P', kind: 'STANDARD', creatorId: 7, createdAt: '' }]
+    projects.loaded = true
+    const tabs = useDocumentTabsStore(pinia)
+    tabs.openTab({ id: 19, projectId: 1, title: 'Draft', contentFormat: 'BLOCKNOTE' })
+    const tab = { projectId: 1, capture: vi.fn(), resume: vi.fn() }
+    const mount = () => {
+      app = createApp(defineComponent({ setup() {
+        state = useDocumentCollaboration(19, 'BLOCKNOTE', { tab })
+        return () => h('div')
+      } })).use(pinia)
+      app.mount(document.createElement('div'))
+      return state!
+    }
+    const first = mount()
+    await first.start(Promise.resolve(makeSession('1')))
+    const original = first.ydoc.value
+    const observer = new Awareness(new Y.Doc())
+    const announce = (source: Awareness) =>
+      applyAwarenessUpdate(observer, encodeAwarenessUpdate(source, [source.clientID]), null)
+    const firstPresence = new Awareness(original)
+    firstPresence.setLocalState({ name: 'Ada' })
+    announce(firstPresence)
+    firstPresence.setLocalState(null)
+    announce(firstPresence)
+    firstPresence.destroy()
+    app!.unmount()
+    expect(mockProviders[0]!.destroy).toHaveBeenCalledOnce()
+    expect(original.isDestroyed).toBe(false)
+    const second = mount()
+    expect(second.ydoc.value).not.toBe(original)
+    await second.start(Promise.resolve({ ...makeSession('1'), sessionId: 'new-session' }))
+    expect(second.ydoc.value).toBe(original)
+    expect(mockProviders[1]!.config.document).toBe(original)
+    const resumed = mockProviders[1]!.config.awareness as Awareness
+    expect(resumed.clientID).toBe(original.clientID)
+    resumed.setLocalState({ name: 'Ada' })
+    announce(resumed)
+    expect(observer.getStates().get(resumed.clientID)).toEqual({ name: 'Ada' })
+    observer.doc.destroy()
+    original.transact(() => original.getXmlFragment('document-store').insert(0, [new Y.XmlElement('paragraph')]), ySyncPluginKey)
+    expect([...original.getMap('session-counters')]).toEqual([['new-session', 1]])
+    app!.unmount()
+    expect(resumed.doc.isDestroyed).toBe(true)
+    const denied = mount()
+    await denied.start(Promise.reject({ isAxiosError: true, response: { status: 403 } }))
+    expect(original.isDestroyed).toBe(true)
+    expect(denied.authFailed.value).toBe(true)
+    expect(mockProviders).toHaveLength(2)
+    expect(localStorage.getItem(draftKey)).not.toBeNull()
+  })
+
   it('retries a silent first room join on a fresh transport without recreating the session or draft', async () => {
     localStorage.clear()
     vi.useFakeTimers()

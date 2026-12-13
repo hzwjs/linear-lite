@@ -1,50 +1,23 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, onScopeDispose } from 'vue'
 import type { Task, Status, Priority } from '../types/domain'
 
 /** 负责人筛选使用身份键；unassigned 表示空负责人。 */
 export type AssigneeFilterItem = string
 import { taskApi } from '../services/api/task'
-import type { TaskAncestorStateChange } from '../services/api/task'
+import type { TaskAncestorStateChange, TaskListQuery } from '../services/api/task'
+import { useAuthStore } from './authStore'
+import { useAssigneeStore } from './assigneeStore'
+import { userAssigneeKey } from '../utils/assigneeKey'
 import type { TaskLabelWriteItem, UpdateTaskRequest } from '../services/api/types'
+import { AUTH_SESSION_CHANGED_EVENT } from '../services/api/constants'
 import { useProjectStore } from './projectStore'
 import { useFavoriteStore } from './favoriteStore'
 import { useViewModeStore } from './viewModeStore'
-import { useAssigneeStore } from './assigneeStore'
 import { applyTaskScope, scopeStatuses } from '../utils/taskScope'
 import { toApiDate } from '../utils/taskDate'
 import { translate } from '../utils/i18n'
 import { invalidateTaskDetailSnapshot } from '../utils/taskDetailPreload'
-
-const TASK_SNAPSHOT_PREFIX = 'linear-lite:tasks:v2:'
-
-function taskSnapshotKey(projectId: number): string {
-  return `${TASK_SNAPSHOT_PREFIX}${projectId}`
-}
-
-function readTaskSnapshot(projectId: number): Task[] | null {
-  try {
-    const raw = localStorage.getItem(taskSnapshotKey(projectId))
-    if (!raw) return null
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return null
-    return parsed as Task[]
-  } catch {
-    return null
-  }
-}
-
-function writeTaskSnapshot(projectId: number, list: Task[]): void {
-  try {
-    localStorage.setItem(taskSnapshotKey(projectId), JSON.stringify(list))
-  } catch {
-    // Cache persistence is best-effort. The network response remains source of truth.
-  }
-}
-
-function createOptimisticTaskId(projectId: number): string {
-  return `optimistic-${projectId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-}
 
 export interface TaskStatusUpdate {
   task: Task
@@ -57,8 +30,39 @@ export interface TaskStatusUpdate {
 export const useTaskStore = defineStore('taskStore', () => {
   const tasks = ref<Task[]>([])
   const taskByKeyCache = ref<Record<string, Task>>({})
-  const taskListSnapshots = new Map<number, Task[]>()
-  const loadedTaskProjectId = ref<number | null>(null)
+  const globalScope = ref<TaskListQuery['scope']>('mine')
+  const globalProjectIds = ref<number[]>([])
+  const query = computed<TaskListQuery>(() => {
+    const id = useProjectStore().activeProjectId
+    return id != null
+      ? { scope: 'all', projectIds: [id] }
+      : { scope: globalScope.value, projectIds: globalProjectIds.value }
+  })
+  const viewKey = computed(() => JSON.stringify([
+    useAuthStore().currentUser?.id, useProjectStore().activeProjectId, query.value.scope, query.value.projectIds,
+    // 未限制项目时，成员资格或归档状态的变化也会改变可见集合。
+    query.value.projectIds?.length ? null : useProjectStore().activeProjects.map(p => p.id).sort((a, b) => a - b)
+  ]))
+  // 只在同一用户、同一视角内复用内存快照，避免跨账户持久化私人内容。
+  let snapshot: { key: string; tasks: Task[] } | null = null
+  let requestVersion = 0
+  let accountVersion = 0
+  let moveVersion = 0
+  const loadedViewKey = ref<string | null>(null)
+
+  function setGlobalView(scope: TaskListQuery['scope'], projectIds: number[] = []) {
+    globalScope.value = scope
+    globalProjectIds.value = [...new Set(projectIds)].sort((a, b) => a - b)
+  }
+
+  function belongsToView(task: Task) {
+    const { projectIds, scope } = query.value
+    if (projectIds?.length && (task.projectId == null || !projectIds.includes(task.projectId))) return false
+    if (useProjectStore().activeProjectId == null && useProjectStore().isArchived(task.projectId)) return false
+    if (scope === 'all' || task.projectKind === 'PERSONAL') return true
+    const user = useAuthStore().currentUser
+    return user != null && task.assignees.some(a => a.key === userAssigneeKey(user.id))
+  }
   const isLoading = ref(false)
   const error = ref<string | null>(null)
   /** 状态操作进度与服务端结果，供任务工作区反馈与定位。 */
@@ -74,8 +78,11 @@ export const useTaskStore = defineStore('taskStore', () => {
   const filterAssigneeList = ref<AssigneeFilterItem[]>([])
   /** 按标签 id 多选筛选，语义为 OR（至少命中其一） */
   const filterLabelIds = ref<number[]>([])
-  type TaskUpdatePatch = Partial<Omit<Task, 'id' | 'createdAt' | 'labels'>> & {
-    clearAssignee?: boolean
+  // 跨项目同名标签只参与筛选。写入仍由单条任务的项目级标签选择器提供真实 ID。
+  const filterLabelNames = ref<string[]>([])
+  const labelFilterCount = computed(() => filterLabelNames.value.length + filterLabelIds.value.length)
+  type TaskUpdatePatch = Partial<Omit<Task, 'id' | 'createdAt' | 'labels' | 'assignees'>> & {
+    assigneeKeys?: string[]
     clearPlannedStart?: boolean
     clearDueDate?: boolean
     clearParent?: boolean
@@ -104,6 +111,28 @@ export const useTaskStore = defineStore('taskStore', () => {
   }
 
   const saveLanes = new Map<string, TaskSaveLane>()
+
+  // 同一浏览器退出后再登录时，旧账号的任务不能参与深链命中或首屏快照。
+  function clearSessionTasks() {
+    tasks.value = []
+    currentTaskId.value = null
+    lastStatusUpdate.value = null
+    requestVersion++
+    accountVersion++
+    loadedViewKey.value = null
+    isLoading.value = false
+    error.value = null
+    setGlobalView('mine')
+    taskByKeyCache.value = {}
+    snapshot = null
+    saveLanes.clear()
+    clearIssueFilters()
+    searchQuery.value = ''
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener(AUTH_SESSION_CHANGED_EVENT, clearSessionTasks)
+    onScopeDispose(() => window.removeEventListener(AUTH_SESSION_CHANGED_EVENT, clearSessionTasks))
+  }
 
   function mergeTaskWithCachedDetail(task: Task): Task {
     const cached = taskByKeyCache.value[task.id]
@@ -137,37 +166,20 @@ export const useTaskStore = defineStore('taskStore', () => {
     taskByKeyCache.value = nextCache
   }
 
-  function rememberProjectTasks(projectId: number, list: Task[]) {
-    const cloned = list.map(cloneTask)
-    taskListSnapshots.set(projectId, cloned)
-    writeTaskSnapshot(projectId, cloned)
-  }
-
-  function getProjectSnapshot(projectId: number): Task[] | null {
-    const cached = taskListSnapshots.get(projectId)
-    if (cached != null) return cached.map(cloneTask)
-    const persisted = readTaskSnapshot(projectId)
-    if (persisted == null) return null
-    taskListSnapshots.set(projectId, persisted.map(cloneTask))
-    return persisted.map(cloneTask)
-  }
-
   function syncCurrentProjectSnapshot() {
-    const projectId = useProjectStore().activeProjectId
-    if (projectId == null) return
-    rememberProjectTasks(projectId, tasks.value)
+    if (loadedViewKey.value === viewKey.value) snapshot = { key: viewKey.value, tasks: tasks.value.map(cloneTask) }
   }
 
   function cloneTask(task: Task): Task {
     return {
       ...task,
+      assignees: task.assignees.map((assignee) => ({ ...assignee })),
       labels: task.labels?.map((l) => ({ ...l }))
     }
   }
 
   function normalizePatch(patch: TaskUpdatePatch): TaskUpdatePatch {
     const next: TaskUpdatePatch = { ...patch }
-    if (next.clearAssignee === true) delete next.assigneeKey
     if (next.clearDueDate === true) delete next.dueDate
     if (next.clearPlannedStart === true) delete next.plannedStartDate
     if (next.clearParent === true) delete next.parentId
@@ -181,18 +193,7 @@ export const useTaskStore = defineStore('taskStore', () => {
     if (patch.description !== undefined) next.description = patch.description
     if (patch.status !== undefined) next.status = patch.status
     if (patch.priority !== undefined) next.priority = patch.priority
-    if (patch.clearAssignee === true) {
-      next.assigneeKey = null
-      next.assigneeName = null
-    } else if (patch.assigneeKey !== undefined) {
-      next.assigneeKey = patch.assigneeKey
-      const projectId = base.projectId
-      const option = projectId == null ? undefined : useAssigneeStore().optionsByProject[projectId]?.find(
-        (candidate) => candidate.key === patch.assigneeKey
-      )
-      // 名称来自同一身份键对应的负责人目录，服务端确认后替换整条任务。
-      next.assigneeName = option?.name ?? null
-    }
+    // 负责人名称只使用任务接口的结果，保存期间保留服务端确认的负责人。
     if (patch.clearDueDate === true) next.dueDate = undefined
     else if (patch.dueDate !== undefined) next.dueDate = patch.dueDate
     if (patch.clearPlannedStart === true) next.plannedStartDate = undefined
@@ -200,7 +201,6 @@ export const useTaskStore = defineStore('taskStore', () => {
     if (patch.clearParent === true) next.parentId = null
     else if (patch.parentId !== undefined) next.parentId = patch.parentId
     if (patch.progressPercent !== undefined) next.progressPercent = patch.progressPercent
-    if (patch.projectId !== undefined) next.projectId = patch.projectId
     if (patch.creatorId !== undefined) next.creatorId = patch.creatorId
     if (patch.completedAt !== undefined) next.completedAt = patch.completedAt
     if (patch.labels !== undefined) {
@@ -250,10 +250,14 @@ export const useTaskStore = defineStore('taskStore', () => {
 
   function upsertTaskRow(id: string, next: Task) {
     const index = getTaskIndexById(id)
-    if (index === -1) return
+    if (index === -1) {
+      if (taskByKeyCache.value[id]) cacheTask(next)
+      return
+    }
     const prev = tasks.value[index]
     if (prev == null) return
-    tasks.value[index] = next
+    if (loadedViewKey.value === viewKey.value && !belongsToView(next)) tasks.value.splice(index, 1)
+    else tasks.value[index] = next
     cacheTask(next)
     recomputeParentSubIssueProgress(prev.parentId)
     recomputeParentSubIssueProgress(next.parentId)
@@ -302,8 +306,7 @@ export const useTaskStore = defineStore('taskStore', () => {
       description: patch.description,
       status: patch.status,
       priority: patch.priority,
-      assigneeKey: patch.assigneeKey,
-      clearAssignee: patch.clearAssignee,
+      assigneeKeys: patch.assigneeKeys,
       dueDate: toApiDate(patch.dueDate),
       clearDueDate: patch.clearDueDate,
       clearParent: patch.clearParent,
@@ -334,7 +337,13 @@ export const useTaskStore = defineStore('taskStore', () => {
     const assigneeList = filterAssigneeList.value
     if (assigneeList.length > 0) {
       const wanted = new Set(assigneeList)
-      result = result.filter((task) => wanted.has(task.assigneeKey == null ? 'unassigned' : task.assigneeKey))
+      result = result.filter((task) => task.assignees.length === 0
+        ? wanted.has('unassigned')
+        : task.assignees.some((assignee) => wanted.has(assignee.key)))
+    }
+    if (filterLabelNames.value.length) {
+      const names = new Set(filterLabelNames.value)
+      result = result.filter(task => task.labels?.some(label => names.has(label.name)))
     }
     const labelIds = filterLabelIds.value
     if (labelIds.length > 0) {
@@ -401,6 +410,11 @@ export const useTaskStore = defineStore('taskStore', () => {
 
   function recomputeParentSubIssueProgress(parentNumericId: string | number | null | undefined) {
     if (parentNumericId == null) return
+    // 我的任务可能只含部分子任务，不能用不完整的结果覆盖服务端进度。
+    if (query.value.scope === 'mine' && loadedViewKey.value === viewKey.value) {
+      invalidateAncestorDetailSnapshots(parentNumericId)
+      return
+    }
     const parentIdStr = String(parentNumericId)
     const parentIndex = tasks.value.findIndex((task) => String(task.numericId) === parentIdStr)
     if (parentIndex === -1) return
@@ -454,59 +468,55 @@ export const useTaskStore = defineStore('taskStore', () => {
   }
 
   async function fetchTasks() {
-    const projectStore = useProjectStore()
-    const projectId = projectStore.activeProjectId
-    if (projectId == null) {
-      saveLanes.clear()
+    const version = ++requestVersion
+    const projects = useProjectStore()
+    const unavailableFilter = projects.activeProjectId == null && globalProjectIds.value.some(id =>
+      !Number.isSafeInteger(id) || id <= 0 || projects.isArchived(id)
+      || (projects.loaded && !projects.activeProjects.some(project => project.id === id)))
+    if (unavailableFilter) {
       tasks.value = []
-      loadedTaskProjectId.value = null
-      error.value = null
+      snapshot = null
+      loadedViewKey.value = null
       isLoading.value = false
+      error.value = translate('taskWorkspace.unavailableFilter')
       return
     }
-    /** 本次请求对应的项目；切换项目后迟到的响应不得写回列表或关掉新请求的 loading */
-    const requestedProjectId = projectId
+    const key = viewKey.value
+    const current = () => version === requestVersion && key === viewKey.value
     isLoading.value = true
     error.value = null
-    saveLanes.clear()
-    tasks.value = []
-    // 先发起新项目请求；跨项目不挂载大快照，避免任务列表渲染阻塞菜单首帧。
-    const request = taskApi.list(requestedProjectId, { topLevelOnly: false })
-    const snapshot = loadedTaskProjectId.value === requestedProjectId
-      ? getProjectSnapshot(requestedProjectId)
-      : null
-    if (snapshot != null) {
-      tasks.value = snapshot
-      cacheTasks(snapshot)
-    }
+    tasks.value = snapshot?.key === key ? snapshot.tasks.map(cloneTask) : []
     try {
-      const list = await request
-      if (useProjectStore().activeProjectId !== requestedProjectId) return
+      const list = await taskApi.list({ ...query.value, topLevelOnly: false })
+      if (!current()) return
       const mergedList = list.map(mergeTaskWithCachedDetail)
       tasks.value = mergedList
-      loadedTaskProjectId.value = requestedProjectId
-      rememberProjectTasks(requestedProjectId, mergedList)
+      loadedViewKey.value = key
       cacheTasks(mergedList)
       for (const task of mergedList) {
         const lane = saveLanes.get(task.id)
-        if (lane) lane.ackBase = cloneTask(task)
+        if (!lane) continue
+        if (lane.inFlightPatch || lane.pendingPatch) syncLaneRow(task.id)
+        else lane.ackBase = cloneTask(task)
       }
+      syncCurrentProjectSnapshot()
     } catch (err: unknown) {
-      if (useProjectStore().activeProjectId !== requestedProjectId) return
-      error.value =
-        err instanceof Error
-          ? err.message
-          : translate('taskStore.errors.loadFailed', undefined, 'Failed to load tasks.')
+      if (!current()) return
+      error.value = err instanceof Error
+        ? err.message
+        : translate('taskStore.errors.loadFailed', undefined, 'Failed to load tasks.')
     } finally {
-      if (useProjectStore().activeProjectId === requestedProjectId) {
-        isLoading.value = false
-      }
+      if (current()) isLoading.value = false
     }
   }
 
   async function fetchTaskByKey(taskKey: string): Promise<Task> {
+    const account = accountVersion
+    const move = moveVersion
     const task = await taskApi.get(taskKey)
+    if (account !== accountVersion || move !== moveVersion) throw new Error(translate('taskWorkspace.unavailable'))
     cacheTask(task)
+    if (!belongsToView(task) || (loadedViewKey.value != null && loadedViewKey.value !== viewKey.value)) return task
     const index = tasks.value.findIndex((item) => item.id === task.id)
     if (index === -1) {
       tasks.value = [task, ...tasks.value]
@@ -526,91 +536,86 @@ export const useTaskStore = defineStore('taskStore', () => {
     const projectStore = useProjectStore()
     const projectId = projectIdOverride ?? projectStore.activeProjectId
     if (projectId == null) return []
-    const list = await taskApi.list(projectId, { parentId: parentNumericId })
+    const list = await taskApi.list({ scope: 'all', projectIds: [projectId], parentId: parentNumericId })
     return list
   }
 
   /** parentId 为父任务数据库 id（number），非 task_key */
   async function createTask(
-    data: Omit<Task, 'id' | 'createdAt' | 'updatedAt' | 'parentId' | 'labels'> & {
+    data: Omit<Task, 'id' | 'createdAt' | 'updatedAt' | 'parentId' | 'labels' | 'assignees'> & {
+      projectId: number
+      assigneeKeys: string[]
       parentId?: number | null
       labels?: TaskCreateLabel[]
     }
   ) {
-    const projectStore = useProjectStore()
-    const projectId = projectStore.activeProjectId
-    if (projectId == null) {
-      const e = new Error(translate('taskStore.errors.noProject', undefined, 'No project selected.'))
-      error.value = e.message
-      throw e
-    }
-    if (!data.title.trim()) {
-      const e = new Error(translate('taskStore.errors.titleRequired', undefined, 'Task title is required.'))
-      error.value = e.message
-      throw e
-    }
-    error.value = null
-    const createdAt = Date.now()
-    const optimisticTask: Task = {
-      id: createOptimisticTaskId(projectId),
+    const projectId = data.projectId
+    if (projectId == null) throw new Error(translate('taskStore.errors.noProject', undefined, 'No project selected.'))
+    if (!data.title.trim()) throw new Error(translate('taskStore.errors.titleRequired', undefined, 'Task title is required.'))
+    // 创建错误交给发起表单处理，不覆盖后台空间的加载状态。
+    if (useProjectStore().isArchived(projectId)) throw new Error(translate('taskWorkspace.readOnly'))
+    const account = accountVersion
+    const mutation = await taskApi.create({
+      projectId,
       title: data.title,
       description: data.description,
       status: data.status,
       priority: data.priority,
-      projectId,
-      creatorId: data.creatorId,
-      assigneeKey: data.assigneeKey ?? null,
-      assigneeName: data.assigneeKey == null ? null
-        : useAssigneeStore().optionsByProject[projectId]?.find((option) => option.key === data.assigneeKey)?.name ?? null,
-      dueDate: data.dueDate,
-      plannedStartDate: data.plannedStartDate,
-      parentId: data.parentId != null ? String(data.parentId) : undefined,
+      assigneeKeys: data.assigneeKeys,
+      dueDate: toApiDate(data.dueDate),
+      plannedStartDate: toApiDate(data.plannedStartDate),
+      parentId: data.parentId ?? undefined,
       progressPercent: data.progressPercent ?? 0,
-      completedAt: data.completedAt,
-      createdAt,
-      updatedAt: createdAt,
-      favorited: false,
-      // 使用标签名称生成临时 id，让创建请求完成前的乐观行也能立即展示标签。
-      labels: data.labels?.map((l) => ({ id: l.id ?? toOptimisticLabelId(l.name), name: l.name }))
-    }
-    tasks.value = [optimisticTask, ...tasks.value]
-    cacheTask(optimisticTask)
-    syncCurrentProjectSnapshot()
-    try {
-      const mutation = await taskApi.create({
-        projectId,
-        title: data.title,
-        description: data.description,
-        status: data.status,
-        priority: data.priority,
-        assigneeKey: data.assigneeKey ?? null,
-        dueDate: toApiDate(data.dueDate),
-        plannedStartDate: toApiDate(data.plannedStartDate),
-        parentId: data.parentId ?? undefined,
-        progressPercent: data.progressPercent ?? 0,
-        labels: data.labels?.map((label) => (label.id != null ? { id: label.id } : { name: label.name }))
-      })
-      const newTask = mutation.task
-      const optimisticIndex = tasks.value.findIndex((task) => task.id === optimisticTask.id)
-      if (optimisticIndex === -1) {
-        tasks.value = [newTask, ...tasks.value]
-      } else {
-        tasks.value[optimisticIndex] = newTask
-      }
-      cacheTask(newTask)
-      recomputeParentSubIssueProgress(newTask.parentId)
-      mergeAutoCompletedAncestors(mutation.autoCompletedAncestors)
-      syncCurrentProjectSnapshot()
+      labels: data.labels?.map((label) => (label.id != null ? { id: label.id } : { name: label.name }))
+    })
+    const newTask = mutation.task
+    if (account !== accountVersion || !belongsToView(newTask)) return newTask
+    if (loadedViewKey.value != null && loadedViewKey.value !== viewKey.value) {
+      if (isLoading.value) void fetchTasks()
       return newTask
-    } catch (err: unknown) {
-      tasks.value = tasks.value.filter((task) => task.id !== optimisticTask.id)
-      syncCurrentProjectSnapshot()
-      error.value =
-        err instanceof Error
-          ? err.message
-          : translate('taskStore.errors.createFailed', undefined, 'Failed to create task.')
-      throw err
     }
+    tasks.value = [newTask, ...tasks.value.filter(row => row.id !== newTask.id)]
+    cacheTask(newTask)
+    recomputeParentSubIssueProgress(newTask.parentId)
+    mergeAutoCompletedAncestors(mutation.autoCompletedAncestors)
+    syncCurrentProjectSnapshot()
+    if (isLoading.value) void fetchTasks()
+    return newTask
+  }
+
+  async function moveTask(taskKey: string, targetProjectId: number) {
+    const account = accountVersion
+    const sourceProjectId = taskByKeyCache.value[taskKey]?.projectId ?? tasks.value.find(task => task.id === taskKey)?.projectId
+    const projects = useProjectStore()
+    if (projects.isArchived(sourceProjectId) || projects.isArchived(targetProjectId)) {
+      throw new Error(translate('taskWorkspace.readOnly'))
+    }
+    const result = await taskApi.move(taskKey, targetProjectId)
+    if (account !== accountVersion) throw new Error(translate('taskWorkspace.unavailable'))
+    moveVersion++
+    requestVersion++
+    snapshot = null
+    loadedViewKey.value = null
+    isLoading.value = false
+    const keys = new Set(result.tasks.map(task => task.oldTaskKey))
+    const favorites = useFavoriteStore()
+    for (const key of keys) {
+      invalidateAncestorDetailSnapshots(taskByKeyCache.value[key]?.parentId)
+      invalidateTaskDetailSnapshot(key)
+      delete taskByKeyCache.value[key]
+      saveLanes.delete(key)
+      favorites.removeFavorite(key)
+    }
+    tasks.value = tasks.value.filter(task => !keys.has(task.id))
+    if (currentTaskId.value && keys.has(currentTaskId.value)) currentTaskId.value = null
+    lastStatusUpdate.value = null
+    const assignees = useAssigneeStore()
+    assignees.invalidateProjectAssignees(result.sourceProjectId)
+    assignees.invalidateProjectAssignees(result.targetProjectId)
+    // 导航到新编号时会拉取目标项目；原视角和收藏独立刷新。
+    void fetchTasks()
+    void favorites.fetchFavorites().catch(() => undefined)
+    return result
   }
 
   /**
@@ -644,13 +649,17 @@ export const useTaskStore = defineStore('taskStore', () => {
 
     // 前一笔标题保存失败后，负责人请求须按服务端确认的标题重新校验。
     const title = requestBody.title !== undefined ? requestBody.title : lane.ackBase.title
-    const needsTitle = requestBody.title !== undefined || requestBody.assigneeKey != null
+    const needsTitle = requestBody.title !== undefined || requestBody.assigneeKeys !== undefined
     const request = needsTitle && !title.trim()
       ? Promise.reject(new Error(translate('taskStore.errors.titleRequired', undefined, 'Task title is required.')))
       : taskApi.update(id, requestBody)
     lane.inFlightPromise = request
       .then((mutation) => {
         const updated = mutation.task
+        if (saveLanes.get(id) !== lane) {
+          lane.inFlightIntents.splice(0).forEach(intent => intent.resolve(updated))
+          return
+        }
         mergeAutoCompletedAncestors(mutation.autoCompletedAncestors)
         lane.ackBase = cloneTask(updated)
         if (isStatusChange || updated.status !== previousStatus) {
@@ -684,7 +693,9 @@ export const useTaskStore = defineStore('taskStore', () => {
         lane.inFlightPromise = null
         syncLaneRow(id)
         // 清除乐观补丁后发布结果，定位使用服务端确认后的排序与筛选结果。
+        if (saveLanes.get(id) !== lane) return
         if (statusUpdate != null) lastStatusUpdate.value = statusUpdate
+        if (isLoading.value) void fetchTasks()
       })
 
     await lane.inFlightPromise
@@ -710,12 +721,15 @@ export const useTaskStore = defineStore('taskStore', () => {
         lane.ackBase = cloneTask(tasks.value[index]!)
       }
     }
+    if (useProjectStore().isArchived(lane.ackBase.projectId)) {
+      return Promise.reject(new Error(translate('taskWorkspace.readOnly')))
+    }
     // 合并队列中的标题，校验负责人变更对应的任务标题。
     let title = lane.ackBase.title
     if (lane.inFlightPatch?.title !== undefined) title = lane.inFlightPatch.title
     if (lane.pendingPatch?.title !== undefined) title = lane.pendingPatch.title
     if (updates.title !== undefined) title = updates.title
-    if ((updates.title !== undefined || (updates.assigneeKey != null && updates.clearAssignee !== true)) && !title.trim()) {
+    if ((updates.title !== undefined || updates.assigneeKeys !== undefined) && !title.trim()) {
       return Promise.reject(new Error(translate('taskStore.errors.titleRequired', undefined, 'Task title is required.')))
     }
     lane.pendingPatch = mergePatches(lane.pendingPatch, updates)
@@ -738,7 +752,7 @@ export const useTaskStore = defineStore('taskStore', () => {
   async function drainTask(id: string, opts?: { timeoutMs?: number }): Promise<DrainResult> {
     const lane = saveLanes.get(id)
     const index = getTaskIndexById(id)
-    if (!lane || index === -1) {
+    if (!lane) {
       const fallback = index === -1 ? taskByKeyCache.value[id] : tasks.value[index]
       if (fallback == null) {
         throw new Error(`Task not found: ${id}`)
@@ -844,6 +858,7 @@ export const useTaskStore = defineStore('taskStore', () => {
     filterPriorityList.value = []
     filterAssigneeList.value = []
     filterLabelIds.value = []
+    filterLabelNames.value = []
   }
 
   return {
@@ -858,12 +873,18 @@ export const useTaskStore = defineStore('taskStore', () => {
     filterPriorityList,
     filterAssigneeList,
     filterLabelIds,
+    filterLabelNames,
+    labelFilterCount,
     currentTask,
     filteredTasks,
     statusStatistics,
     groupedTasks,
     isEmpty,
     isFilterEmpty,
+    globalScope,
+    globalProjectIds,
+    setGlobalView,
+    moveTask,
     fetchTasks,
     fetchTaskByKey,
     fetchSubIssues,

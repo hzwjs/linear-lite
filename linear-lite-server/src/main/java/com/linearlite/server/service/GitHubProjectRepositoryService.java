@@ -70,6 +70,11 @@ public class GitHubProjectRepositoryService {
 
     public List<ProjectGitHubRepository> listAll() { return repositoryMapper.selectList(null); }
 
+    boolean lockForWebhook(ProjectGitHubRepository repository) {
+        return projectAccessGuard.lockStandardOwner(repository.getProjectId(), repository.getCreatedBy())
+                .getArchivedAt() == null;
+    }
+
     public static RepositoryIdentity normalizeRepositoryUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.isBlank()) throw new IllegalArgumentException("GitHub 仓库地址不能为空");
         try {

@@ -21,6 +21,7 @@ import com.linearlite.server.mapper.ProjectMapper;
 import com.linearlite.server.mapper.ProjectMemberMapper;
 import com.linearlite.server.mapper.TaskMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -38,6 +39,7 @@ public class AgentTaskOrchestrationService {
     private final AgentTaskSessionMapper sessionMapper;
     private final AgentTaskJobMapper jobMapper;
     private final TaskPermissionGuard taskPermissionGuard;
+    private final AssigneeService assigneeService;
 
     public AgentTaskOrchestrationService(
             TaskMapper taskMapper,
@@ -45,22 +47,23 @@ public class AgentTaskOrchestrationService {
             ProjectMemberMapper projectMemberMapper,
             AgentTaskSessionMapper sessionMapper,
             AgentTaskJobMapper jobMapper,
-            TaskPermissionGuard taskPermissionGuard) {
+            TaskPermissionGuard taskPermissionGuard,
+            AssigneeService assigneeService) {
         this.taskMapper = taskMapper;
         this.projectMapper = projectMapper;
         this.projectMemberMapper = projectMemberMapper;
         this.sessionMapper = sessionMapper;
         this.jobMapper = jobMapper;
         this.taskPermissionGuard = taskPermissionGuard;
+        this.assigneeService = assigneeService;
     }
 
     /** 负责人显式准备上下文；此操作不创建 Job，也不启动 Pi。 */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public AgentTaskStatusResponse prepare(Long ownerUserId, String taskKey) {
-        Task task = taskPermissionGuard.requireTaskAccessByKey(taskKey, ownerUserId);
-        requireOwner(task, ownerUserId);
+        Task task = lockTaskForOwner(taskKey, ownerUserId);
         // 任务流程状态与 Pi 会话生命周期相互独立；已完成任务仍需恢复原会话继续处理反馈。
-        AgentTaskSession session = activeSession(task.getId());
+        AgentTaskSession session = sessionMapper.selectLatestForOwner(task.getId(), ownerUserId, true);
         if (session == null) {
             session = new AgentTaskSession();
             session.setExecutionId(UUID.randomUUID().toString().replace("-", ""));
@@ -76,11 +79,10 @@ public class AgentTaskOrchestrationService {
     }
 
     /** 负责人提交一轮补充内容后才创建 queued Job；普通评论不会走此入口。 */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public AgentTaskStatusResponse submitTurn(Long ownerUserId, String taskKey, String executionId,
                                               String idempotencyKey, String prompt) {
-        Task task = taskPermissionGuard.requireTaskAccessByKey(taskKey, ownerUserId);
-        requireOwner(task, ownerUserId);
+        Task task = lockTaskForOwner(taskKey, ownerUserId);
         if (prompt == null || prompt.isBlank()) {
             throw new IllegalArgumentException("本轮补充内容不能为空");
         }
@@ -96,16 +98,16 @@ public class AgentTaskOrchestrationService {
             }
             return taskStatus(session, existing);
         }
-        // Bridge 失联后租约不会再续期；提交新一轮前先收敛旧 Job，避免 session 永久卡在 running。
-        reconcileExpiredJob(session, currentTurnJob(session.getId()));
+        // 同一任务只能存在一轮活跃执行；先收敛任一负责人会话中已经过期的 Job。
+        for (AgentTaskJob active : jobMapper.selectActiveTurnsForTaskForUpdate(task.getId())) {
+            AgentTaskSession activeOwnerSession = session.getId().equals(active.getSessionId())
+                    ? session : sessionMapper.selectById(active.getSessionId());
+            if (!"stalled".equals(reconcileExpiredJob(activeOwnerSession, active).getStatus())) {
+                throw new ConflictOperationException("当前任务正在使用本地 Pi，请等待本轮完成");
+            }
+        }
         if (!"waiting_input".equals(session.getStatus())) {
             throw new ConflictOperationException("当前本地 Pi 正在执行，请等待本轮完成");
-        }
-        if (jobMapper.selectCount(new LambdaQueryWrapper<AgentTaskJob>()
-                .eq(AgentTaskJob::getSessionId, session.getId())
-                .eq(AgentTaskJob::getSourceType, "turn")
-                .in(AgentTaskJob::getStatus, "queued", "leased", "running")) > 0) {
-            throw new ConflictOperationException("当前执行上下文已有未完成轮次");
         }
         AgentTaskJob job = newJob(session, task, "turn");
         job.setIdempotencyKey(idempotencyKey.trim());
@@ -114,24 +116,19 @@ public class AgentTaskOrchestrationService {
         return taskStatus(session, job);
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public AgentJobClaimResponse claim(Long ownerUserId, String executionId) {
+        LockedExecution execution = lockExecution(ownerUserId, executionId);
+        AgentTaskSession session = execution.session();
+        Task task = execution.task();
         // 领取查询在数据库层绑定负责人，避免某个 Bridge 先拿到其他负责人的 Job 再取消它。
         // Job 时间由 Java 统一写入，领取比较也使用同一时钟，避免数据库 UTC 与应用本地时区造成 8 小时漂移。
         AgentTaskJob job = jobMapper.selectClaimableForExecution(ownerUserId, executionId, LocalDateTime.now());
         if (job == null) {
             return null;
         }
-        AgentTaskSession session = sessionMapper.selectById(job.getSessionId());
-        Task task = taskMapper.selectById(job.getTaskId());
-        if (session == null || task == null || !ownerUserId.equals(session.getAgentUserId())
-                || (!"waiting_input".equals(session.getStatus()) && !"running".equals(session.getStatus()))
-                || !AssigneeService.userKey(ownerUserId).equals(task.getAssigneeKey())) {
-            job.setStatus("canceled");
-            job.setFinishedAt(LocalDateTime.now());
-            job.setErrorMessage("任务负责人或会话已变化");
-            jobMapper.updateById(job);
-            return null;
+        if (!matchesJob(job, session) || !isActiveSession(session)) {
+            throw new ConflictOperationException("Agent Job 不属于当前执行会话");
         }
         Project project = projectMapper.selectById(task.getProjectId());
         if (project == null) {
@@ -157,29 +154,32 @@ public class AgentTaskOrchestrationService {
                 job.getSourceType(), job.getSourceCommentId(), prompt, leaseUntil);
     }
 
-    public List<AgentProjectResponse> listEnabledProjects(Long agentUserId) {
+    public List<AgentProjectResponse> listEnabledProjects(Long agentUserId, String executionId) {
+        requireAssignedSession(agentUserId, executionId);
         List<Long> projectIds = projectMemberMapper.selectList(new LambdaQueryWrapper<ProjectMember>()
                 .eq(ProjectMember::getUserId, agentUserId)
                 .orderByAsc(ProjectMember::getProjectId))
                 .stream().map(ProjectMember::getProjectId).distinct().toList();
         return projectMapper.selectBatchIds(projectIds).stream()
+                .filter(project -> project.getKind() == Project.Kind.STANDARD && project.getArchivedAt() == null)
                 .sorted(java.util.Comparator.comparing(Project::getName).thenComparing(Project::getId))
                 .map(project -> new AgentProjectResponse(project.getId(), project.getName()))
                 .toList();
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void heartbeat(Long ownerUserId, Long jobId, String executionId) {
-        AgentTaskJob job = requireOwnedJob(ownerUserId, jobId, executionId);
+        AgentTaskJob job = lockRunningJob(ownerUserId, jobId, executionId).job();
         job.setStatus("running");
         job.setLeaseUntil(LocalDateTime.now().plusMinutes(5));
         jobMapper.updateById(job);
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void succeed(Long ownerUserId, Long jobId, String executionId, String result,
                         TaskCommentWriter commentWriter) {
-        AgentTaskJob job = requireOwnedJob(ownerUserId, jobId, executionId);
+        LockedJob execution = lockRunningJob(ownerUserId, jobId, executionId);
+        AgentTaskJob job = execution.job();
         job.setStatus("succeeded");
         job.setLeaseUntil(null);
         job.setFinishedAt(LocalDateTime.now());
@@ -187,46 +187,38 @@ public class AgentTaskOrchestrationService {
         if (result != null && !result.isBlank()) {
             commentWriter.write(job.getTaskKey(), ownerUserId, result.trim());
         }
-        AgentTaskSession session = sessionMapper.selectById(job.getSessionId());
-        session.setStatus("waiting_input");
-        sessionMapper.updateById(session);
+        execution.session().setStatus("waiting_input");
+        sessionMapper.updateById(execution.session());
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void fail(Long ownerUserId, Long jobId, String executionId, String errorMessage,
                      TaskCommentWriter commentWriter) {
-        AgentTaskJob job = requireOwnedJob(ownerUserId, jobId, executionId);
+        LockedJob execution = lockRunningJob(ownerUserId, jobId, executionId);
+        AgentTaskJob job = execution.job();
         job.setStatus("failed");
         job.setLeaseUntil(null);
         job.setErrorMessage(errorMessage == null ? "Pi 执行失败" : errorMessage.trim());
         job.setFinishedAt(LocalDateTime.now());
         jobMapper.updateById(job);
         commentWriter.write(job.getTaskKey(), ownerUserId, "本地 Pi 执行失败：" + job.getErrorMessage());
-        AgentTaskSession session = sessionMapper.selectById(job.getSessionId());
-        session.setStatus("waiting_input");
-        sessionMapper.updateById(session);
+        execution.session().setStatus("waiting_input");
+        sessionMapper.updateById(execution.session());
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void cancel(Long agentUserId, String executionId) {
-        AgentTaskSession session = sessionMapper.selectOne(new LambdaQueryWrapper<AgentTaskSession>()
-                .eq(AgentTaskSession::getExecutionId, executionId)
-                .eq(AgentTaskSession::getAgentUserId, agentUserId));
-        if (session == null) {
-            throw new ResourceNotFoundException("执行会话不存在");
-        }
-        cancelSession(session);
+        cancelSession(lockExecution(agentUserId, executionId).session());
     }
 
     /** 人类用户先通过任务权限校验，再复用同一会话取消逻辑。 */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void cancelTask(Long userId, String taskKey, String executionId) {
-        Task task = taskPermissionGuard.requireTaskAccessByKey(taskKey, userId);
-        requireOwner(task, userId);
+        Task task = lockTaskForOwner(taskKey, userId);
         if (executionId == null || executionId.isBlank()) {
             throw new IllegalArgumentException("executionId 不能为空");
         }
-        AgentTaskSession session = activeSession(task.getId());
+        AgentTaskSession session = sessionMapper.selectLatestForOwner(task.getId(), userId, true);
         if (session == null) {
             throw new ConflictOperationException("当前任务没有可取消的执行");
         }
@@ -237,23 +229,15 @@ public class AgentTaskOrchestrationService {
     }
 
     public AgentSessionResponse getSession(Long agentUserId, String executionId) {
-        AgentTaskSession session = sessionMapper.selectOne(new LambdaQueryWrapper<AgentTaskSession>()
-                .eq(AgentTaskSession::getExecutionId, executionId)
-                .eq(AgentTaskSession::getAgentUserId, agentUserId));
-        if (session == null) {
-            throw new ResourceNotFoundException("执行会话不存在");
-        }
+        AgentTaskSession session = requireAssignedSession(agentUserId, executionId);
         return new AgentSessionResponse(session.getExecutionId(), session.getTaskKey(), session.getStatus(),
                 session.getSessionId(),
                 session.getCreatedAt(), session.getUpdatedAt(), session.getCompletedAt());
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void updateSessionState(Long agentUserId, String executionId, AgentSessionStateRequest request) {
-        AgentTaskSession session = sessionMapper.selectOne(new LambdaQueryWrapper<AgentTaskSession>()
-                .eq(AgentTaskSession::getExecutionId, executionId)
-                .eq(AgentTaskSession::getAgentUserId, agentUserId));
-        if (session == null) throw new ResourceNotFoundException("执行会话不存在");
+        AgentTaskSession session = lockExecution(agentUserId, executionId).session();
         // sessionId 只作为不透明的会话身份保存；本地 session 文件路径始终由 Bridge 自己管理。
         if (request.getSessionId() == null || request.getSessionId().isBlank()) {
             throw new IllegalArgumentException("Pi sessionId 不能为空");
@@ -262,15 +246,12 @@ public class AgentTaskOrchestrationService {
         sessionMapper.updateById(session);
     }
 
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public AgentTaskStatusResponse getTaskStatus(String taskKey, Long userId) {
-        Task task = taskPermissionGuard.requireTaskAccessByKey(taskKey, userId);
-        requireOwner(task, userId);
-        AgentTaskSession session = activeSession(task.getId());
+        Task task = lockTaskForOwner(taskKey, userId);
+        AgentTaskSession session = sessionMapper.selectLatestForOwner(task.getId(), userId, true);
         if (session == null) {
-            session = sessionMapper.selectOne(new LambdaQueryWrapper<AgentTaskSession>()
-                    .eq(AgentTaskSession::getTaskId, task.getId())
-                    .orderByDesc(AgentTaskSession::getCreatedAt)
-                    .last("LIMIT 1"));
+            session = sessionMapper.selectLatestForOwner(task.getId(), userId, false);
         }
         if (session == null) return new AgentTaskStatusResponse(null, null, null, null, null, null, null, false);
         AgentTaskJob job = reconcileExpiredJob(session, currentTurnJob(session.getId()));
@@ -281,8 +262,11 @@ public class AgentTaskOrchestrationService {
 
     /** Bridge 专用状态查询允许读取 canceled 终态，但仍必须校验 Agent、Job、会话和任务归属。 */
     public AgentTaskStatusResponse getAgentJobStatus(Long agentUserId, Long jobId, String executionId) {
-        AgentTaskJob job = requireAgentJob(agentUserId, jobId, executionId);
-        AgentTaskSession session = sessionMapper.selectById(job.getSessionId());
+        AgentTaskSession session = requireAssignedSession(agentUserId, executionId);
+        AgentTaskJob job = jobMapper.selectById(jobId);
+        if (!matchesJob(job, session)) {
+            throw new ConflictOperationException("Agent Job 不属于当前执行会话");
+        }
         return new AgentTaskStatusResponse(session.getExecutionId(), job.getId(), session.getStatus(), job.getStatus(),
                 job.getSourceType(), job.getErrorMessage(), session.getUpdatedAt(), jobMapper.existsTurn(session.getId()));
     }
@@ -300,16 +284,65 @@ public class AgentTaskOrchestrationService {
         return job;
     }
 
-    private AgentTaskSession activeSession(Long taskId) {
-        return sessionMapper.selectOne(new LambdaQueryWrapper<AgentTaskSession>()
-                .eq(AgentTaskSession::getTaskId, taskId)
-                .in(AgentTaskSession::getStatus, "waiting_input", "running")
-                .orderByDesc(AgentTaskSession::getCreatedAt)
-                .last("LIMIT 1"));
+    AgentTaskSession requireTaskSession(String taskKey, Long userId, String executionId) {
+        Task task = taskPermissionGuard.requireTaskAccessByKey(taskKey, userId);
+        AgentTaskSession session = requireAssignedSession(userId, executionId);
+        if (!task.getId().equals(session.getTaskId())) {
+            throw new ConflictOperationException("执行会话已变化，请重新打开面板");
+        }
+        return session;
+    }
+
+    AgentTaskSession requireAssignedSession(Long ownerUserId, String executionId) {
+        AgentTaskSession session = sessionMapper.selectAssignedSession(executionId, ownerUserId);
+        if (session == null) {
+            throw new ResourceNotFoundException("执行会话不存在");
+        }
+        return session;
+    }
+
+    private Task lockTaskForOwner(String taskKey, Long ownerUserId) {
+        Task allowedTask = taskPermissionGuard.requireTaskAccessByKey(taskKey, ownerUserId);
+        return lockTaskForOwner(allowedTask.getId(), allowedTask.getProjectId(), allowedTask.getTaskKey(), ownerUserId);
+    }
+
+    // 与跨项目移动一致，先锁项目再锁任务，禁止沿移动前的编号启动自动化。
+    private Task lockTaskForOwner(Long taskId, Long projectId, String taskKey, Long ownerUserId) {
+        Project project = projectMapper.selectByIdForUpdate(projectId);
+        if (project == null) throw new ResourceNotFoundException("任务所属项目不存在");
+        ProjectAccessGuard.requireActive(project);
+        ProjectAccessGuard.requireStandard(project);
+        Task task = taskMapper.selectByIdForUpdate(taskId);
+        if (task == null) {
+            throw new ResourceNotFoundException("任务不存在");
+        }
+        if (!projectId.equals(task.getProjectId()) || !taskKey.equals(task.getTaskKey())) {
+            throw new ConflictOperationException("任务归属已变化，请刷新后重试");
+        }
+        requireOwner(task, ownerUserId);
+        return task;
+    }
+
+    private LockedExecution lockExecution(Long ownerUserId, String executionId) {
+        if (executionId == null || executionId.isBlank()) {
+            throw new IllegalArgumentException("executionId 不能为空");
+        }
+        AgentTaskSession locator = requireAssignedSession(ownerUserId, executionId);
+        Task task = lockTaskForOwner(locator.getTaskId(), locator.getProjectId(), locator.getTaskKey(), ownerUserId);
+        AgentTaskSession current = sessionMapper.selectByIdForUpdate(locator.getId());
+        if (current == null) {
+            throw new ResourceNotFoundException("执行会话不存在");
+        }
+        return new LockedExecution(task, current);
+    }
+
+    void cancelUnassignedQueuedJobs(Long taskId) {
+        // 已领取的 Job 仍占据租约，直到确认结束或租约过期；新负责人此间不能开始下一轮。
+        jobMapper.cancelQueuedForUnassignedOwners(taskId, LocalDateTime.now());
     }
 
     private void requireOwner(Task task, Long ownerUserId) {
-        if (ownerUserId == null || !AssigneeService.userKey(ownerUserId).equals(task.getAssigneeKey())) {
+        if (ownerUserId == null || !assigneeService.isAssignedToUser(task.getId(), ownerUserId)) {
             throw new ConflictOperationException("只有任务负责人可以安排本地 Pi");
         }
     }
@@ -331,19 +364,19 @@ public class AgentTaskOrchestrationService {
                 .eq(AgentTaskJob::getSourceType, "turn")
                 .in(AgentTaskJob::getStatus, "queued", "leased", "running", "stalled")
                 .orderByDesc(AgentTaskJob::getCreatedAt, AgentTaskJob::getId)
-                .last("LIMIT 1"));
+                .last("LIMIT 1 FOR UPDATE"));
     }
 
     private AgentTaskJob reconcileExpiredJob(AgentTaskSession session, AgentTaskJob job) {
-        if (job == null || job.getLeaseUntil() == null
-                || !job.getLeaseUntil().isBefore(LocalDateTime.now())
+        LocalDateTime now = LocalDateTime.now();
+        if (job == null || job.getLeaseUntil() == null || job.getLeaseUntil().isAfter(now)
                 || !List.of("queued", "leased", "running").contains(job.getStatus())) {
             return job;
         }
         // 租约过期是 Bridge 已失去执行能力的确定信号；持久化 stalled 让前端和下一轮提交都能看到同一终态。
         job.setStatus("stalled");
         job.setLeaseUntil(null);
-        job.setFinishedAt(LocalDateTime.now());
+        job.setFinishedAt(now);
         job.setErrorMessage(STALLED_JOB_ERROR);
         jobMapper.updateById(job);
         session.setStatus("waiting_input");
@@ -370,39 +403,32 @@ public class AgentTaskOrchestrationService {
                 .set("finished_at", LocalDateTime.now()));
     }
 
-    /** Agent 事件与结果回报必须复用同一 Job 所有权校验。 */
-    AgentTaskJob requireOwnedJob(Long agentUserId, Long jobId, String executionId) {
-        AgentTaskJob job = requireAgentJob(agentUserId, jobId, executionId);
-        AgentTaskSession session = sessionMapper.selectById(job.getSessionId());
-        if (!("waiting_input".equals(session.getStatus()) || "running".equals(session.getStatus()))
-                || !("leased".equals(job.getStatus()) || "running".equals(job.getStatus()))) {
+    private LockedJob lockRunningJob(Long ownerUserId, Long jobId, String executionId) {
+        AgentTaskSession session = lockExecution(ownerUserId, executionId).session();
+        AgentTaskJob job = jobMapper.selectSessionJobForUpdate(jobId, session.getId());
+        // 取消和过期回收是终态，不允许迟到的 heartbeat、runtime 或结果恢复旧 Job。
+        if (!matchesJob(job, session) || !isActiveSession(session) || !isLeasedJob(job)
+                || job.getLeaseUntil() == null || !job.getLeaseUntil().isAfter(LocalDateTime.now())) {
             throw new ConflictOperationException("Agent Job 已过期或不属于当前执行会话");
         }
-        return job;
+        return new LockedJob(job, session);
     }
 
-    private AgentTaskJob requireAgentJob(Long agentUserId, Long jobId, String executionId) {
-        if (executionId == null || executionId.isBlank()) {
-            throw new IllegalArgumentException("executionId 不能为空");
-        }
-        AgentTaskJob job = jobMapper.selectById(jobId);
-        AgentTaskSession session = job == null ? null : sessionMapper.selectById(job.getSessionId());
-        Task task = job == null ? null : taskMapper.selectById(job.getTaskId());
-        if (job == null || session == null || !agentUserId.equals(session.getAgentUserId())
-                || !executionId.equals(job.getExecutionId())
-                || task == null || !AssigneeService.userKey(agentUserId).equals(task.getAssigneeKey())
-                || !executionId.equals(session.getExecutionId())) {
-            throw new ConflictOperationException("Agent Job 已过期或不属于当前执行会话");
-        }
-        return job;
+    private static boolean isActiveSession(AgentTaskSession session) {
+        return "waiting_input".equals(session.getStatus()) || "running".equals(session.getStatus());
     }
 
-    /** 首个进度事件即表示 Bridge 已开始执行，立即把租约状态推进为 running。 */
-    void markJobRunning(AgentTaskJob job) {
-        job.setStatus("running");
-        job.setLeaseUntil(LocalDateTime.now().plusMinutes(5));
-        jobMapper.updateById(job);
+    private static boolean isLeasedJob(AgentTaskJob job) {
+        return "leased".equals(job.getStatus()) || "running".equals(job.getStatus());
     }
+
+    private static boolean matchesJob(AgentTaskJob job, AgentTaskSession session) {
+        return job != null && session.getId().equals(job.getSessionId())
+                && session.getTaskId().equals(job.getTaskId()) && session.getExecutionId().equals(job.getExecutionId());
+    }
+
+    private record LockedExecution(Task task, AgentTaskSession session) {}
+    private record LockedJob(AgentTaskJob job, AgentTaskSession session) {}
 
     @FunctionalInterface
     public interface TaskCommentWriter {

@@ -12,8 +12,10 @@ import com.linearlite.server.dto.ProjectDocumentAttachmentResponse;
 import com.linearlite.server.dto.CreateProjectDocumentRequest;
 import com.linearlite.server.dto.TaskChangeRecord;
 import com.linearlite.server.dto.TaskAttachmentResponse;
+import com.linearlite.server.dto.TaskAssignee;
 import com.linearlite.server.dto.TaskListItemResponse;
 import com.linearlite.server.dto.UpdateProjectDocumentRequest;
+import com.linearlite.server.dto.UpdateTaskRequest;
 import com.linearlite.server.service.ProjectDocumentCommandService;
 import com.linearlite.server.service.ProjectDocumentQueryService;
 import com.linearlite.server.service.ProjectDocumentAttachmentService;
@@ -63,6 +65,7 @@ class McpDispatcherTest {
     private ProjectDocumentAttachmentService projectDocumentAttachmentService;
     private ProjectDocumentQueryService projectDocumentQueryService;
     private com.linearlite.server.service.McpDocumentPatchService documentPatchService;
+    private TaskCommandService taskCommandService;
     private TaskQueryService taskQueryService;
     private TaskActivityService taskActivityService;
     private TaskAttachmentService taskAttachmentService;
@@ -75,6 +78,7 @@ class McpDispatcherTest {
         projectDocumentAttachmentService = mock(ProjectDocumentAttachmentService.class);
         projectDocumentQueryService = mock(ProjectDocumentQueryService.class);
         documentPatchService = mock(com.linearlite.server.service.McpDocumentPatchService.class);
+        taskCommandService = mock(TaskCommandService.class);
         taskQueryService = mock(TaskQueryService.class);
         taskActivityService = mock(TaskActivityService.class);
         taskAttachmentService = mock(TaskAttachmentService.class);
@@ -88,7 +92,7 @@ class McpDispatcherTest {
                 new McpDocumentImageContentService(
                         new MarkdownToBlockNoteConverter(objectMapper), projectDocumentAttachmentService),
                 projectService,
-                mock(TaskCommandService.class),
+                taskCommandService,
                 taskQueryService,
                 taskActivityService,
                 taskAttachmentService,
@@ -124,7 +128,7 @@ class McpDispatcherTest {
         uploaded.setFileName("验收.pdf");
         uploaded.setFileSize(4L);
         uploaded.setContentType("application/pdf");
-        uploaded.setUrl("https://files.example.test/attachments/23/report.pdf");
+        uploaded.setUrl("/api/tasks/ENG-1/attachments/41/download");
         when(taskAttachmentService.upload(eq("ENG-1"), any(MultipartFile.class), eq(7L)))
                 .thenReturn(uploaded);
 
@@ -283,6 +287,12 @@ class McpDispatcherTest {
         assertEquals("upload_task_attachment", tools.get(17).path("name").asText());
         assertTrue(tools.get(16).path("inputSchema").path("properties").has("username"));
         assertTrue(tools.get(3).path("inputSchema").path("properties").has("projectId"));
+        for (JsonNode taskWriteTool : List.of(tools.get(3), tools.get(4))) {
+            JsonNode fields = taskWriteTool.path("inputSchema").path("properties");
+            assertEquals("array", fields.path("assigneeKeys").path("type").asText());
+            assertFalse(fields.has("assigneeKey"));
+            assertFalse(fields.has("clearAssignee"));
+        }
         assertEquals("array", tools.get(13).path("inputSchema").path("properties").path("images").path("type").asText());
         assertEquals(8, tools.get(13).path("inputSchema").path("properties").path("images").path("maxItems").asInt());
         JsonNode imageSchema = tools.get(13).path("inputSchema").path("properties").path("images").path("items");
@@ -300,6 +310,23 @@ class McpDispatcherTest {
                 .path("items").path("oneOf");
         assertEquals(8, patchOperations.size());
         assertEquals("insert_table_row", patchOperations.get(5).path("properties").path("op").path("enum").get(0).asText());
+    }
+
+    @Test
+    void updateTaskDistinguishesTwoAssigneesFromEmptyAndOmittedArrays() throws Exception {
+        for (String assigneeJson : List.of(",\"assigneeKeys\":[\"user:4\",\"external:5\"]",
+                ",\"assigneeKeys\":[]", "")) {
+            McpDispatcher.DispatchResponse response = dispatch(request("update-assignees", "tools/call",
+                    "{\"name\":\"update_task\",\"arguments\":{\"taskKey\":\"ENG-1\"" + assigneeJson + "}}"),
+                    null, null, null, null, 9L);
+            assertEquals(200, response.status());
+            assertFalse(response.body().path("result").path("isError").asBoolean());
+        }
+        ArgumentCaptor<UpdateTaskRequest> requests = ArgumentCaptor.forClass(UpdateTaskRequest.class);
+        verify(taskCommandService, org.mockito.Mockito.times(3)).update(eq("ENG-1"), requests.capture(), eq(9L));
+        assertEquals(List.of("user:4", "external:5"), requests.getAllValues().get(0).getAssigneeKeys());
+        assertEquals(List.of(), requests.getAllValues().get(1).getAssigneeKeys());
+        assertEquals(null, requests.getAllValues().get(2).getAssigneeKeys());
     }
 
     @Test
@@ -346,7 +373,10 @@ class McpDispatcherTest {
         assertEquals("2", firstContent.path("nextCursor").asText());
         assertEquals(2, firstContent.path("items").size());
         assertEquals(0, firstContent.path("items").get(1).path("progressPercent").asInt());
-        assertTrue(firstContent.path("items").get(1).path("assigneeKey").isNull());
+        assertTrue(firstContent.path("items").get(1).path("assignees").isArray());
+        assertEquals(0, firstContent.path("items").get(1).path("assignees").size());
+        assertEquals("user:3", firstContent.path("items").get(0).path("assignees").get(0).path("key").asText());
+        assertFalse(firstContent.path("items").get(0).has("assigneeKey"));
 
         McpDispatcher.DispatchResponse second = dispatch(request("tasks-2", "tools/call",
                 "{\"name\":\"list_project_tasks\",\"arguments\":{\"projectId\":37,\"limit\":2,\"cursor\":\"2\"}}"),
@@ -529,7 +559,8 @@ class McpDispatcherTest {
         project.setId(11L);
         project.setName("Engineering");
         project.setIdentifier("ENG");
-        when(projectService.create("Engineering", "ENG", 7L)).thenReturn(project);
+        when(projectService.create("Engineering", "ENG", 7L)).thenReturn(
+                com.linearlite.server.dto.ProjectSummaryResponse.of(project, true));
 
         String body = request("5", "tools/call",
                 "{\"name\":\"create_project\",\"arguments\":{\"name\":\"Engineering\",\"identifier\":\"ENG\"}}");
@@ -548,7 +579,8 @@ class McpDispatcherTest {
         project.setId(11L);
         project.setName("Engineering");
         project.setIdentifier("ENG");
-        when(projectService.list(7L)).thenReturn(java.util.List.of(project));
+        when(projectService.list(7L)).thenReturn(java.util.List.of(
+                com.linearlite.server.dto.ProjectSummaryResponse.of(project, true)));
 
         String body = request("6", "tools/call",
                 "{\"name\":\"list_projects\",\"arguments\":{}}");
@@ -802,8 +834,7 @@ class McpDispatcherTest {
         item.setTitle(taskKey);
         item.setStatus(status);
         item.setProgressPercent(progress);
-        item.setAssigneeKey(assigneeKey);
-        item.setAssigneeName(assigneeKey == null ? null : "member");
+        if (assigneeKey != null) item.setAssignees(List.of(new TaskAssignee(assigneeKey, "member")));
         item.setUpdatedAt(LocalDateTime.of(2026, 10, 14, 16, 30));
         return item;
     }

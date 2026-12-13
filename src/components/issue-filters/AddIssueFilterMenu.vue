@@ -5,6 +5,7 @@ import {
   BarChart3,
   Check,
   ChevronRight,
+  Folder,
   CircleDashed,
   Search,
   Tag,
@@ -26,14 +27,15 @@ import {
 import { getInitials, getAvatarColorByUsername } from '../../utils/avatar'
 import TaskStatusIcon from '../TaskStatusIcon.vue'
 
-type SubKey = 'title' | 'status' | 'priority' | 'assignee' | 'labels'
+type SubKey = 'project' | 'title' | 'status' | 'priority' | 'assignee' | 'labels'
 
 const props = defineProps<{
   projectId: number | null
+  projects?: Array<{ id: number; name: string }>
   assignees: AssigneeOption[]
 }>()
 
-defineEmits<{ clear: [] }>()
+const emit = defineEmits<{ clear: []; projects: [ids: number[]] }>()
 
 const store = useTaskStore()
 const { t } = useI18n()
@@ -207,7 +209,26 @@ function onSubmenuKeydown(event: KeyboardEvent) {
 
 type DimRow = { key: SubKey; label: string; icon: Component }
 
+function toggleProject(id: number) {
+  const ids = store.globalProjectIds
+  emit('projects', ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id])
+}
+
+const aggregateLabels = computed(() => {
+  const labels = new Map<string, number>()
+  for (const task of store.tasks) {
+    for (const label of task.labels ?? []) labels.set(label.name, label.id)
+  }
+  return [...labels].sort(([a], [b]) => a.localeCompare(b))
+})
+
+function toggleGlobalLabel(name: string) {
+  const names = store.filterLabelNames
+  store.filterLabelNames = names.includes(name) ? names.filter(item => item !== name) : [...names, name]
+}
+
 const allDimensions = computed<DimRow[]>(() => [
+  ...(props.projects ? [{ key: 'project' as const, label: t('common.project'), icon: Folder }] : []),
   { key: 'title', label: t('common.title'), icon: TypeIcon },
   { key: 'status', label: t('common.status'), icon: CircleDashed },
   { key: 'priority', label: t('common.priority'), icon: BarChart3 },
@@ -456,7 +477,17 @@ defineExpose({
             @click.stop
           />
         </div>
-        <template v-if="activeSub === 'status'">
+        <ul v-if="activeSub === 'project'" class="filter-submenu-list">
+          <li v-for="project in projects" :key="project.id">
+            <button type="button" class="filter-submenu-item"
+              :class="{ selected: store.globalProjectIds.includes(project.id) }"
+              :aria-pressed="store.globalProjectIds.includes(project.id)" @click="toggleProject(project.id)">
+              <span class="filter-submenu-label">{{ project.name }}</span>
+              <Check v-if="store.globalProjectIds.includes(project.id)" class="filter-submenu-check" />
+            </button>
+          </li>
+        </ul>
+        <template v-else-if="activeSub === 'status'">
           <ul class="filter-submenu-list">
             <li v-for="status in statusOptions" :key="status">
               <button type="button" class="filter-submenu-item" :class="{ selected: isStatusChecked(status) }" :aria-pressed="isStatusChecked(status)" @click="selectStatus(status)">
@@ -568,7 +599,21 @@ defineExpose({
         </template>
 
         <template v-else-if="activeSub === 'labels'">
-          <div v-if="projectId == null" class="filter-submenu-empty">
+          <template v-if="projects">
+            <ul v-if="aggregateLabels.length" class="filter-submenu-list">
+              <li v-for="[name, id] in aggregateLabels" :key="name">
+                <button type="button" class="filter-submenu-item"
+                  :class="{ selected: store.filterLabelNames.includes(name) }"
+                  :aria-pressed="store.filterLabelNames.includes(name)" @click="toggleGlobalLabel(name)">
+                  <span class="filter-submenu-dot" :style="{ background: labelColor(id) }" />
+                  <span class="filter-submenu-label">{{ name }}</span>
+                  <Check v-if="store.filterLabelNames.includes(name)" class="filter-submenu-check" />
+                </button>
+              </li>
+            </ul>
+            <div v-else class="filter-submenu-empty">{{ t('boardView.noLabelsMatch') }}</div>
+          </template>
+          <div v-else-if="projectId == null" class="filter-submenu-empty">
             {{ t('boardView.labelsNeedProject') }}
           </div>
           <div v-else-if="labelsLoading" class="filter-submenu-empty">

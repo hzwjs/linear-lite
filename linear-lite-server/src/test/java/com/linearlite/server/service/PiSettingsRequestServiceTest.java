@@ -6,9 +6,8 @@ import com.linearlite.server.dto.PiSettingsRequest;
 import com.linearlite.server.dto.PiSettingsRequestClaimResponse;
 import com.linearlite.server.dto.PiSettingsState;
 import com.linearlite.server.entity.AgentTaskSession;
-import com.linearlite.server.entity.Task;
 import com.linearlite.server.exception.ConflictOperationException;
-import com.linearlite.server.mapper.AgentTaskSessionMapper;
+import com.linearlite.server.exception.ResourceNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -16,23 +15,19 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class PiSettingsRequestServiceTest {
-    private final AgentTaskSessionMapper sessionMapper = mock(AgentTaskSessionMapper.class);
-    private final TaskPermissionGuard taskPermissionGuard = mock(TaskPermissionGuard.class);
+    private final AgentTaskOrchestrationService orchestrationService = mock(AgentTaskOrchestrationService.class);
     private final ExecutionCredentialService credentialService = mock(ExecutionCredentialService.class);
     private final AgentSessionSseBroadcaster broadcaster = mock(AgentSessionSseBroadcaster.class);
     private final PiSettingsRequestService service = new PiSettingsRequestService(
-            sessionMapper, taskPermissionGuard, credentialService, broadcaster);
+            orchestrationService, credentialService, broadcaster);
 
     @BeforeEach
     void setUpSession() {
-        Task task = new Task();
-        task.setId(10L);
-        when(taskPermissionGuard.requireTaskAccessByKey("LINEAR-LITE-102", 7L)).thenReturn(task);
-        when(sessionMapper.selectOne(any())).thenReturn(session());
+        when(orchestrationService.requireTaskSession("LINEAR-LITE-102", 7L, "exec-1")).thenReturn(session());
+        when(orchestrationService.requireAssignedSession(7L, "exec-1")).thenReturn(session());
         when(credentialService.isOnline("exec-1")).thenReturn(true);
     }
 
@@ -52,15 +47,14 @@ class PiSettingsRequestServiceTest {
 
         verify(broadcaster).sendSettingsState(state);
         assertEquals(0, service.pendingRequestCount());
-        verify(sessionMapper, never()).insert(any());
-        verify(sessionMapper, never()).updateById(any());
+        verify(orchestrationService, times(2)).requireAssignedSession(7L, "exec-1");
     }
 
     @Test
     void rejectsModelSwitchWhenSessionIsNotWaitingForInput() {
         AgentTaskSession running = session();
         running.setStatus("running");
-        when(sessionMapper.selectOne(any())).thenReturn(running);
+        when(orchestrationService.requireTaskSession("LINEAR-LITE-102", 7L, "exec-1")).thenReturn(running);
         PiSettingsRequest request = new PiSettingsRequest();
         request.setAction("set_model");
         request.setProvider("anthropic");
@@ -82,6 +76,21 @@ class PiSettingsRequestServiceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> service.request("LINEAR-LITE-102", 7L, "exec-1", request));
         assertEquals(0, service.pendingRequestCount());
+    }
+
+    @Test
+    void removedAssigneeCannotReadOrPublishSettingsThroughOldExecution() {
+        var request = new PiSettingsRequest();
+        request.setAction("read");
+        String requestId = service.request("LINEAR-LITE-102", 7L, "exec-1", request);
+        var removed = new ResourceNotFoundException("执行会话不存在");
+        when(orchestrationService.requireTaskSession("LINEAR-LITE-102", 7L, "exec-1")).thenThrow(removed);
+        when(orchestrationService.requireAssignedSession(7L, "exec-1")).thenThrow(removed);
+
+        assertThrows(ResourceNotFoundException.class, () -> service.request("LINEAR-LITE-102", 7L, "exec-1", request));
+        assertThrows(ResourceNotFoundException.class, () -> service.claim(7L, "exec-1"));
+        assertThrows(ResourceNotFoundException.class, () -> service.complete(7L, requestId, state()));
+        verifyNoInteractions(broadcaster);
     }
 
     private static PiSettingsState state() {

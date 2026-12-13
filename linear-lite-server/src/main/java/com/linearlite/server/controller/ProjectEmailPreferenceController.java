@@ -3,10 +3,10 @@ package com.linearlite.server.controller;
 import com.linearlite.server.common.ApiResponse;
 import com.linearlite.server.dto.EmailSettingsResponse;
 import com.linearlite.server.dto.UpdateEmailSettingsRequest;
-import com.linearlite.server.entity.Project;
-import com.linearlite.server.exception.ForbiddenOperationException;
+import org.springframework.transaction.annotation.Transactional;
 import com.linearlite.server.filter.JwtAuthFilter;
 import com.linearlite.server.service.ProjectEmailPreferenceService;
+import com.linearlite.server.service.ProjectAccessGuard;
 import com.linearlite.server.service.ProjectService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
@@ -42,6 +42,7 @@ public class ProjectEmailPreferenceController {
             HttpServletRequest httpRequest) {
         Long userId = (Long) httpRequest.getAttribute(JwtAuthFilter.REQUEST_ATTR_USER_ID);
         projectService.requireProjectMember(projectId, userId);
+        ProjectAccessGuard.requireStandard(projectService.loadProject(projectId));
         return ResponseEntity.ok(ApiResponse.success(List.of(
                 new EmailSettingsResponse(
                         ProjectEmailPreferenceService.SCENARIO_DAILY_SUMMARY,
@@ -50,16 +51,13 @@ public class ProjectEmailPreferenceController {
     }
 
     @PutMapping
+    @Transactional(rollbackFor = Exception.class)
     public ResponseEntity<ApiResponse<Void>> update(
             @PathVariable("id") Long projectId,
             @RequestBody UpdateEmailSettingsRequest request,
             HttpServletRequest httpRequest) {
         Long userId = (Long) httpRequest.getAttribute(JwtAuthFilter.REQUEST_ATTR_USER_ID);
-        projectService.requireProjectMember(projectId, userId);
-        Project project = projectService.loadProject(projectId);
-        if (!userId.equals(project.getCreatorId())) {
-            throw new ForbiddenOperationException("只有项目创建者可以修改邮件设置");
-        }
+        projectService.requireProjectOwner(projectId, userId);
         if (request.getItems() == null) {
             throw new IllegalArgumentException("缺少邮件设置项");
         }

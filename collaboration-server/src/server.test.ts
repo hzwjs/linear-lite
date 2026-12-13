@@ -336,13 +336,13 @@ describe('document title metadata', () => {
 })
 
 describe('collaboration transition fence', () => {
-  it('accepts delete close-room transitions and rejects unsupported operations', () => {
+  it('accepts project move, archive and delete transitions and rejects unknown operations', () => {
     const node = new CollaborationNode(config)
     const internal = node as unknown as {
       validateCloseRoomInput(input: {
         epoch: string
         nextEpoch: string
-        operation: 'archive' | 'unarchive' | 'delete'
+        operation: 'archive' | 'unarchive' | 'delete' | 'move_project' | 'archive_project'
         transitionId: string
         deadlineEpochMs: number
       }): void
@@ -355,7 +355,9 @@ describe('collaboration transition fence', () => {
       deadlineEpochMs: Date.now() + 1000,
     }
 
-    assert.doesNotThrow(() => internal.validateCloseRoomInput(closeInput))
+    for (const operation of ['delete', 'move_project', 'archive_project'] as const) {
+      assert.doesNotThrow(() => internal.validateCloseRoomInput({ ...closeInput, operation }))
+    }
     assert.throws(
       () => internal.validateCloseRoomInput({ ...closeInput, operation: 'restore' as 'delete' }),
       /CLOSE_ROOM_FIELDS_INVALID/,
@@ -375,7 +377,7 @@ describe('collaboration transition fence', () => {
           unloadDocument(document: Y.Doc): Promise<void>
         },
       ): Promise<{ epoch: string; commitSeq: number; version: number; transitionId: string }>
-      transitionFences: Map<number, { transitionId: string; documentId: number; epoch: string; nextEpoch: string; operation: 'archive' | 'unarchive' | 'delete'; deadlineEpochMs: number; inFlight: number }>
+      transitionFences: Map<number, { transitionId: string; documentId: number; epoch: string; nextEpoch: string; operation: 'archive' | 'unarchive' | 'delete' | 'move_project' | 'archive_project'; deadlineEpochMs: number; inFlight: number }>
       java: {
         getTransition(transitionId: string): Promise<{ transitionId: string; status: 'FINALIZED'; documents: Array<{ documentId: number; epoch: string }> }>
         loadState(documentId: number, epoch: string, transitionId?: string): Promise<{ stateBase64: string; commitSeq: number; version: number; contentFormat: 'HTML' }>
@@ -443,6 +445,40 @@ describe('collaboration transition fence', () => {
     } finally {
       await node.destroy()
     }
+  })
+
+  it('discards an in-flight authorization and the old checkpoint when a project move drains', async () => {
+    const node = new CollaborationNode(config)
+    const internal = node as unknown as {
+      readBeforeTransition<T>(room: string, read: () => Promise<T>): Promise<T>
+      prefetchedStates: Map<string, unknown>
+      closeRoom(id: number, input: {
+        epoch: string; nextEpoch: string; operation: 'move_project'; transitionId: string; deadlineEpochMs: number
+      }, instance: typeof node.httpServer.hocuspocus): Promise<{ commitSeq: number }>
+      transitionFences: Map<number, { inFlight: number }>
+      releaseTransition(input: {
+        transitionId: string; status: 'FINALIZED'; documents: Array<{ documentId: number; epoch: string }>
+      }): Promise<void>
+    }
+    const room = roomName(11, 'old')
+    internal.prefetchedStates.set(room, { expiresAt: Date.now() + 5000 })
+    let authorize!: (state: string) => void
+    const pending = internal.readBeforeTransition(room, () => new Promise<string>(resolve => { authorize = resolve }))
+    node.java.loadState = async () => ({ contentFormat: 'HTML', stateBase64: '', commitSeq: 12, version: 4 })
+    const moving = internal.closeRoom(11, {
+      epoch: 'old', nextEpoch: 'next', operation: 'move_project',
+      transitionId: 'transfer', deadlineEpochMs: Date.now() + 1000,
+    }, node.httpServer.hocuspocus)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(internal.transitionFences.get(11)?.inFlight, 1)
+    authorize('stale')
+    await assert.rejects(pending, /ROOM_TRANSITION_ACTIVE/)
+    assert.equal((await moving).commitSeq, 12)
+    assert.equal(internal.prefetchedStates.has(room), false)
+    await internal.releaseTransition({
+      transitionId: 'transfer', status: 'FINALIZED', documents: [{ documentId: 11, epoch: 'next' }],
+    })
+    assert.equal(internal.transitionFences.has(11), false)
   })
 
   it('rejects room work and drains frames admitted before the fence', async () => {

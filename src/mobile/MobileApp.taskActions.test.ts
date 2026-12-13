@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import MobileApp from './MobileApp.vue'
 
 const fixtures = vi.hoisted(() => ({
-  task: { id: 'PROJ-1', title: '项目任务', status: 'todo', priority: 'medium', assigneeKey: 'user:1' },
+  task: { id: 'PROJ-1', projectId: 1, title: '项目任务', status: 'todo', priority: 'medium', assignees: [{ key: 'user:2', name: '同事' }, { key: 'user:1', name: '用户' }] },
   toggleFavorite: vi.fn(),
   isFavorite: vi.fn(() => false)
 }))
@@ -16,10 +16,10 @@ vi.mock('../store/authStore', () => ({
   useAuthStore: () => ({ isLoggedIn: false, currentUser: { id: 1, username: '用户' } })
 }))
 vi.mock('../store/projectStore', () => ({
-  useProjectStore: () => ({ activeProjectId: 1, projects: [{ id: 1, name: '项目', identifier: 'PROJ' }] })
+  useProjectStore: () => ({ loaded: true, resetSession: vi.fn(), isArchived: () => false, setActiveProject: vi.fn(), activeProjectId: 1, projects: [{ id: 1, name: '项目', identifier: 'PROJ' }] })
 }))
 vi.mock('../store/taskStore', () => ({
-  useTaskStore: () => ({ isLoading: false, error: '', tasks: [fixtures.task] })
+  useTaskStore: () => ({ fetchTasks: vi.fn(), isLoading: false, error: '', tasks: [fixtures.task] })
 }))
 vi.mock('../store/favoriteStore', () => ({
   useFavoriteStore: () => ({ isFavorite: fixtures.isFavorite, toggleFavorite: fixtures.toggleFavorite })

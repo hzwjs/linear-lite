@@ -3,6 +3,7 @@ package com.linearlite.server.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.linearlite.server.dto.DocumentCollaborationDtos;
 import com.linearlite.server.entity.ProjectDocument;
+import com.linearlite.server.entity.Project;
 import com.linearlite.server.mapper.CommentMentionMapper;
 import com.linearlite.server.mapper.InAppNotificationMapper;
 import com.linearlite.server.mapper.LabelMapper;
@@ -16,6 +17,7 @@ import com.linearlite.server.mapper.ProjectMapper;
 import com.linearlite.server.mapper.ProjectMemberMapper;
 import com.linearlite.server.mapper.ProjectTaskSeqMapper;
 import com.linearlite.server.mapper.TaskActivityMapper;
+import com.linearlite.server.mapper.TaskAssigneeMapper;
 import com.linearlite.server.mapper.TaskAttachmentMapper;
 import com.linearlite.server.mapper.TaskCommentMapper;
 import com.linearlite.server.mapper.TaskFavoriteMapper;
@@ -48,6 +50,7 @@ class ProjectLifecycleServiceTest {
     @Mock private ProjectDocumentRevisionMapper revisionMapper;
     @Mock private ProjectDocumentAttachmentService documentAttachmentService;
     @Mock private TaskMapper taskMapper;
+    @Mock private TaskAssigneeMapper taskAssigneeMapper;
     @Mock private TaskCommentMapper taskCommentMapper;
     @Mock private CommentMentionMapper mentionMapper;
     @Mock private InAppNotificationMapper notificationMapper;
@@ -72,7 +75,7 @@ class ProjectLifecycleServiceTest {
     void setUp() {
         service = new ProjectLifecycleService(
                 accessGuard, projectMapper, documentMapper, revisionMapper, documentFavoriteMapper, documentAttachmentService,
-                taskMapper, taskCommentMapper,
+                taskMapper, taskAssigneeMapper, taskCommentMapper,
                 mentionMapper, notificationMapper, activityMapper, favoriteMapper, attachmentMapper,
                 labelService, labelMapper, invitationMapper, memberMapper, emailPreferenceMapper,
                 gitLabRepositoryMapper,
@@ -80,13 +83,68 @@ class ProjectLifecycleServiceTest {
     }
 
     @Test
-    void deleteProjectRemovesRevisionsBeforeDocumentsAndPublishesDocumentDeletion() {
+    void archiveIsAtomicAndRestoreDoesNotRepinOrDeleteContent() {
+        Project project = new Project();
+        when(accessGuard.lockStandardOwner(3L, 7L)).thenReturn(project);
+        when(documentMapper.selectProjectDocumentIds(3L)).thenReturn(List.of());
+        service.setArchived(3L, 7L, true);
+        InOrder writes = inOrder(projectMapper, memberMapper);
+        writes.verify(projectMapper).setArchivedAt(eq(3L), any(java.time.LocalDateTime.class));
+        writes.verify(memberMapper).clearPins(3L);
+        verify(eventPublisher).publishEvent(new ProjectArchiveChangedEvent(3L, true));
+        project.setArchivedAt(java.time.LocalDateTime.now());
+        service.setArchived(3L, 7L, false);
+        writes.verify(projectMapper).setArchivedAt(3L, null);
+        verify(eventPublisher).publishEvent(new ProjectArchiveChangedEvent(3L, false));
+        org.mockito.Mockito.verifyNoMoreInteractions(memberMapper);
+        org.mockito.Mockito.verifyNoInteractions(taskMapper, collaborationService, nodeClient);
+    }
+
+    @Test
+    void unchangedArchiveStateDoesNotInvalidateSearchOrNotifications() {
+        Project project = new Project();
+        when(accessGuard.lockStandardOwner(3L, 7L)).thenReturn(project);
+        service.setArchived(3L, 7L, false);
+        project.setArchivedAt(java.time.LocalDateTime.now());
+        service.setArchived(3L, 7L, true);
+        org.mockito.Mockito.verifyNoInteractions(eventPublisher, projectMapper, memberMapper);
+    }
+
+    @Test
+    void archiveWithDocumentsCommitsOnlyAfterDrainingAndCheckingMembershipAgain() {
+        when(accessGuard.lockStandardOwner(3L, 7L)).thenReturn(new Project());
+        when(documentMapper.selectProjectDocumentIds(3L)).thenReturn(List.of(21L));
+        var prepared = new DocumentCollaborationDtos.ArchiveTransitionPrepared("archive-3", 1_900_000_000_000L,
+                List.of(new DocumentCollaborationDtos.ArchiveTransitionDocument(21L, "old", "next", 4L, 2L)));
+        when(collaborationService.prepareArchiveTransition(3L, 21L, List.of(21L), "archive_project"))
+                .thenReturn(prepared);
+        when(nodeClient.closeRoom(eq(21L), any())).thenReturn(
+                new CollaborationNodeClient.CloseRoomResponse("old", 4L, 2L, "archive-3"));
+        when(collaborationService.finalizeProjectArchiveTransition(eq("archive-3"), any(), any()))
+                .thenAnswer(call -> {
+                    Runnable archive = call.getArgument(2);
+                    archive.run();
+                    return new DocumentCollaborationDtos.TransitionState("archive-3", "FINALIZED", List.of());
+                });
+        service.setArchived(3L, 7L, true);
+        InOrder flow = inOrder(accessGuard, nodeClient, projectMapper, memberMapper);
+        flow.verify(accessGuard).lockStandardOwner(3L, 7L);
+        flow.verify(nodeClient).closeRoom(eq(21L), any());
+        flow.verify(accessGuard).lockStandardOwner(3L, 7L);
+        flow.verify(projectMapper).setArchivedAt(eq(3L), any(java.time.LocalDateTime.class));
+        flow.verify(memberMapper).clearPins(3L);
+        verify(eventPublisher).publishEvent(new ProjectArchiveChangedEvent(3L, true));
+        verify(nodeClient).releaseTransition(any());
+    }
+
+    @Test
+    void deleteProjectRemovesTaskAssignmentsAndDocumentRevisionsBeforeDeletingParents() {
         ProjectDocument document = new ProjectDocument();
         document.setId(21L);
         document.setProjectId(3L);
         when(documentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(document));
         when(documentMapper.selectProjectDocumentIds(3L)).thenReturn(List.of(21L));
-        when(taskMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
+        when(taskMapper.selectProjectTaskIdsForUpdate(3L)).thenReturn(List.of(11L, 12L));
         when(collaborationService.prepareArchiveTransition(3L, 21L, List.of(21L), "delete"))
                 .thenReturn(new DocumentCollaborationDtos.ArchiveTransitionPrepared("transition-delete", 1_900_000_000_000L,
                         List.of(new DocumentCollaborationDtos.ArchiveTransitionDocument(
@@ -110,9 +168,12 @@ class ProjectLifecycleServiceTest {
         verify(collaborationService).prepareArchiveTransition(3L, 21L, List.of(21L), "delete");
         verify(nodeClient).closeRoom(21L, new CollaborationNodeClient.CloseRoomRequest(
                 "epoch-21", "next-21", "delete", "transition-delete", 1_900_000_000_000L));
-        InOrder deletionOrder = inOrder(revisionMapper, documentMapper, projectMapper);
+        InOrder deletionOrder = inOrder(revisionMapper, documentMapper, taskMapper, taskAssigneeMapper, projectMapper);
         deletionOrder.verify(revisionMapper).delete(any(LambdaQueryWrapper.class));
         deletionOrder.verify(documentMapper).deleteBatchIds(List.of(21L));
+        deletionOrder.verify(taskMapper).selectProjectTaskIdsForUpdate(3L);
+        deletionOrder.verify(taskAssigneeMapper).deleteForTasks(List.of(11L, 12L));
+        deletionOrder.verify(taskMapper).delete(any(LambdaQueryWrapper.class));
         verify(gitLabRepositoryMapper).delete(any(LambdaQueryWrapper.class));
         deletionOrder.verify(projectMapper).deleteById(3L);
         verify(nodeClient).releaseTransition(any(CollaborationNodeClient.TransitionReleaseRequest.class));
@@ -144,5 +205,6 @@ class ProjectLifecycleServiceTest {
         verify(nodeClient).releaseTransition(any(CollaborationNodeClient.TransitionReleaseRequest.class));
         verify(documentMapper, org.mockito.Mockito.never()).deleteBatchIds(any());
         verify(projectMapper, org.mockito.Mockito.never()).deleteById(3L);
+        verify(taskAssigneeMapper, org.mockito.Mockito.never()).deleteForTasks(any());
     }
 }

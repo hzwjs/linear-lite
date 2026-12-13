@@ -64,7 +64,7 @@ describe('taskImport helpers', () => {
     expect(getTaskImportTemplateCsv()).toBe(
       [
         'title,importId,parentImportId,description,status,priority,assignee,plannedStartDate,dueDate,progressPercent',
-        'Project kickoff,T-1,,Top-level issue,todo,high,alice,2026-03-18,2026-03-20,0',
+        'Project kickoff,T-1,,Top-level issue,todo,high,alice;bob,2026-03-18,2026-03-20,0',
         'Write checklist,T-2,T-1,Child issue,in_progress,medium,bob,,2026-03-21,40'
       ].join('\n')
     )
@@ -287,7 +287,7 @@ describe('taskImport helpers', () => {
         description: 'Parent description',
         status: 'todo',
         priority: 'high',
-        assignee: { kind: 'reference', key: 'user:1' },
+        assignees: [{ kind: 'reference', key: 'user:1' }],
         dueDate: '2026-03-20T00:00:00',
         plannedStartDate: '2026-03-18T00:00:00',
         progressPercent: 0
@@ -300,7 +300,7 @@ describe('taskImport helpers', () => {
         description: '',
         status: 'in_progress',
         priority: 'medium',
-        assignee: { kind: 'reference', key: 'user:2' },
+        assignees: [{ kind: 'reference', key: 'user:2' }],
         dueDate: null,
         plannedStartDate: null,
         progressPercent: 40
@@ -330,6 +330,21 @@ describe('taskImport helpers', () => {
 
     expect(preview.rowErrors).toEqual([])
     expect(preview.rows).toHaveLength(1)
-    expect(preview.rows[0]?.assignee).toEqual({ kind: 'external', displayName: '外部姓名' })
+    expect(preview.rows[0]?.assignees).toEqual([{ kind: 'external', displayName: '外部姓名' }])
+  })
+
+  it('imports multiple distinct owners and preserves commas inside a quoted external name', async () => {
+    const csv = 'title,importId,assignee\nAssign,T-1,"Alice; Bob；alice; Smith, June"\nUnassigned,T-2,\n'
+    const file = await parseTaskImportFile(new File([csv], 'owners.csv', { type: 'text/csv' }))
+    const preview = buildTaskImportPreview(file.rows, {
+      mapping: autoMapTaskImportColumns(file.headers),
+      users
+    })
+
+    expect(preview.rowErrors).toEqual([])
+    expect(preview.rows.map(({ assignees }) => assignees)).toEqual([
+      [{ kind: 'reference', key: 'user:1' }, { kind: 'reference', key: 'user:2' }, { kind: 'external', displayName: 'Smith, June' }],
+      []
+    ])
   })
 })
