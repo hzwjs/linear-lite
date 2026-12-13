@@ -16,7 +16,7 @@ public interface ProjectContentSearchIndex {
 
     void ensureCollection();
 
-    void upsert(SearchableProjectContent content);
+    void upsert(SearchableProjectContent content, Runnable renewLease);
 
     void delete(String contentType, Long numericId);
 

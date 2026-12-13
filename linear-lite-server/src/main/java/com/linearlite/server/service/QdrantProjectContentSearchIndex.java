@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,8 @@ import java.util.UUID;
 @Component
 public class QdrantProjectContentSearchIndex implements ProjectContentSearchIndex {
     private static final Logger log = LoggerFactory.getLogger(QdrantProjectContentSearchIndex.class);
+    // 按 UTF-8 字节限制单次输入，为模型的 128K token 和网关的 1 MiB JSON 上限留出余量。
+    private static final int EMBEDDING_CHUNK_BYTES = 120_000;
     private static final List<String> RESULT_PAYLOAD = List.of(
             "contentType", "numericId", "resourceId", "projectId", "title", "excerpt", "sourceUpdatedAtEpoch");
 
@@ -131,7 +134,7 @@ public class QdrantProjectContentSearchIndex implements ProjectContentSearchInde
     }
 
     @Override
-    public void upsert(SearchableProjectContent content) {
+    public void upsert(SearchableProjectContent content, Runnable renewLease) {
         String visibleText = visibleText(content);
         String title = content.getTitle() == null ? "" : content.getTitle().trim();
         String searchableText = (title + "\n" + visibleText).trim();
@@ -140,6 +143,7 @@ public class QdrantProjectContentSearchIndex implements ProjectContentSearchInde
             return;
         }
 
+        List<Double> vector = contentEmbedding(searchableText, renewLease);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("contentType", content.getContentType());
         payload.put("numericId", content.getNumericId());
@@ -155,7 +159,7 @@ public class QdrantProjectContentSearchIndex implements ProjectContentSearchInde
 
         Map<String, Object> point = Map.of(
                 "id", pointId(content.getContentType(), content.getNumericId()),
-                "vector", embedding(searchableText),
+                "vector", vector,
                 "payload", payload);
         qdrant("PUT", collectionPath("/points?wait=true"), Map.of("points", List.of(point)));
     }
@@ -206,6 +210,25 @@ public class QdrantProjectContentSearchIndex implements ProjectContentSearchInde
     private void createPayloadIndex(String field, Object schema) {
         qdrant("PUT", collectionPath("/index?wait=true"),
                 Map.of("field_name", field, "field_schema", schema));
+    }
+
+    private List<Double> contentEmbedding(String text, Runnable renewLease) {
+        byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+        if (utf8.length <= EMBEDDING_CHUNK_BYTES) return embedding(text);
+
+        // 每份资源保留一个余弦检索点。按片段字节数加权，避免短尾段获得与整段相同的权重。
+        double[] mean = new double[properties.getDimension()];
+        for (int start = 0; start < utf8.length; ) {
+            int end = Math.min(start + EMBEDDING_CHUNK_BYTES, utf8.length);
+            // 边界落在 UTF-8 续字节上时，将完整字符放入下一段。
+            while (end < utf8.length && (utf8[end] & 0xc0) == 0x80) end--;
+            if (start > 0) renewLease.run();
+            List<Double> chunk = embedding(new String(utf8, start, end - start, StandardCharsets.UTF_8));
+            double weight = (double) (end - start) / utf8.length;
+            for (int i = 0; i < mean.length; i++) mean[i] += chunk.get(i) * weight;
+            start = end;
+        }
+        return Arrays.stream(mean).boxed().toList();
     }
 
     private List<Double> embedding(String input) {

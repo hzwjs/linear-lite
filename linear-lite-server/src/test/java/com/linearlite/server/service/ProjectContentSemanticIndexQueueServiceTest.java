@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -38,7 +39,7 @@ class ProjectContentSemanticIndexQueueServiceTest {
 
         service(properties, jobs, contents, semantic).processDueJobs();
 
-        verify(semantic).upsert(document);
+        verify(semantic).upsert(eq(document), any());
         verify(jobs).deleteIfGeneration("DOCUMENT", 12L, 4L);
     }
 
@@ -55,7 +56,7 @@ class ProjectContentSemanticIndexQueueServiceTest {
         service(properties, jobs, contents, semantic).processDueJobs();
 
         verify(contents, never()).selectTask(3L);
-        verify(semantic, never()).upsert(any());
+        verify(semantic, never()).upsert(any(), any());
         verify(jobs, never()).deleteIfGeneration(any(), any(), any());
     }
 
@@ -73,7 +74,7 @@ class ProjectContentSemanticIndexQueueServiceTest {
         service(properties, jobs, contents, semantic).processDueJobs();
 
         verify(semantic).delete("TASK", 8L);
-        verify(semantic, never()).upsert(any());
+        verify(semantic, never()).upsert(any(), any());
         verify(jobs).deleteIfGeneration("TASK", 8L, 3L);
     }
 
@@ -88,12 +89,34 @@ class ProjectContentSemanticIndexQueueServiceTest {
         when(jobs.selectDue(any(), eq(20))).thenReturn(List.of(job));
         when(jobs.claimLease(eq("TASK"), eq(5L), eq(9L), any(), any())).thenReturn(1);
         when(contents.selectTask(5L)).thenReturn(task);
-        doThrow(new IllegalStateException("qdrant unavailable")).when(semantic).upsert(task);
+        doThrow(new IllegalStateException("qdrant unavailable")).when(semantic).upsert(eq(task), any());
 
         service(properties, jobs, contents, semantic).processDueJobs();
 
         verify(jobs).rescheduleIfGeneration(eq("TASK"), eq(5L), eq(9L), any(LocalDateTime.class));
         verify(jobs, never()).deleteIfGeneration(any(), any(), any());
+    }
+
+    @Test
+    void staleDocumentStopsAtNextChunkWithoutCompletingTheJob() {
+        var jobs = mock(ProjectContentSemanticIndexJobMapper.class);
+        var contents = mock(ProjectContentSearchMapper.class);
+        var index = mock(ProjectContentSearchIndex.class);
+        var document = content("DOCUMENT", 12L);
+        when(contents.selectDocument(12L)).thenReturn(document);
+        when(jobs.selectDue(any(), eq(20))).thenReturn(List.of(job("DOCUMENT", 12L, "UPSERT", 4L, 0)));
+        when(jobs.claimLease(eq("DOCUMENT"), eq(12L), eq(4L), any(), any())).thenReturn(1);
+        when(jobs.renewLease(eq("DOCUMENT"), eq(12L), eq(4L), any(), any())).thenReturn(0);
+        doAnswer(invocation -> {
+            invocation.getArgument(1, Runnable.class).run();
+            return null;
+        }).when(index).upsert(eq(document), any());
+
+        service(enabledProperties(), jobs, contents, index).processDueJobs();
+
+        verify(jobs).renewLease(eq("DOCUMENT"), eq(12L), eq(4L), any(), any());
+        verify(jobs, never()).deleteIfGeneration(any(), any(), any());
+        verify(jobs, never()).rescheduleIfGeneration(any(), any(), any(), any());
     }
 
     @Test

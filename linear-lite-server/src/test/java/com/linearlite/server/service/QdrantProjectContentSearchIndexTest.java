@@ -15,16 +15,20 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class QdrantProjectContentSearchIndexTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final List<CapturedRequest> requests = new ArrayList<>();
+    private final ArrayDeque<String> embeddingResponses = new ArrayDeque<>();
     private HttpServer server;
     private QdrantProjectContentSearchIndex index;
 
@@ -123,7 +127,7 @@ class QdrantProjectContentSearchIndexTest {
         content.setSourceContent("执行任务");
         content.setSourceUpdatedAt(LocalDateTime.of(2026, 7, 30, 12, 0));
 
-        index.upsert(content);
+        index.upsert(content, () -> { throw new AssertionError("短文本无需续租"); });
 
         JsonNode payload = requests.stream().filter(request -> request.path().contains("/points?wait=true"))
                 .map(request -> read(request.body())).findFirst().orElseThrow()
@@ -133,11 +137,66 @@ class QdrantProjectContentSearchIndexTest {
         assertFalse(payload.has("sourceContent"));
     }
 
+    @Test
+    void largeHtmlCombinesAllUtf8ChunksIntoOnePointAndKeepsLiteralSearchComplete() {
+        SearchableProjectContent content = longHtml();
+        embeddingResponses.add("{\"data\":[{\"embedding\":[1,0]}]}");
+        embeddingResponses.add("{\"data\":[{\"embedding\":[0,1]}]}");
+        AtomicInteger renewals = new AtomicInteger();
+        index.upsert(content, renewals::incrementAndGet);
+        assertEquals(1, renewals.get());
+
+        List<String> inputs = requests.stream().filter(r -> r.path().equals("/embeddings"))
+                .map(r -> read(r.body()).path("input").asText()).toList();
+        assertEquals(2, inputs.size());
+        String body = "中".repeat(39999) + "🌍" + "结尾".repeat(5000);
+        assertEquals("T\n" + body, String.join("", inputs));
+        assertTrue(inputs.stream().allMatch(s -> s.getBytes(StandardCharsets.UTF_8).length <= 120_000));
+        assertTrue(inputs.get(1).startsWith("🌍"));
+        assertEquals(3, requests.size());
+        assertTrue(requests.get(2).path().endsWith("/points?wait=true"));
+        JsonNode points = read(requests.get(2).body()).path("points");
+        assertEquals(1, points.size());
+        JsonNode point = points.get(0);
+        assertEquals(119999.0 / 150003, point.path("vector").get(0).asDouble(), 1e-10);
+        assertEquals(30004.0 / 150003, point.path("vector").get(1).asDouble(), 1e-10);
+        assertEquals(new ProjectContentLiteralCodec().encode(body),
+                point.path("payload").path("bodyLiteralTokens").asText());
+    }
+
+    @Test
+    void failedChunkLeavesExistingPointIntact() {
+        embeddingResponses.add("{\"data\":[{\"embedding\":[1,0]}]}");
+        embeddingResponses.add("{\"data\":[{\"embedding\":[1]}]}");
+        assertThrows(IllegalStateException.class, () -> index.upsert(longHtml(), () -> {}));
+        assertEquals(List.of("/embeddings", "/embeddings"), requests.stream().map(CapturedRequest::path).toList());
+    }
+
+    @Test
+    void lostLeaseStopsBeforeSendingMoreTextOrPublishingAPoint() {
+        assertThrows(IllegalStateException.class, () -> index.upsert(longHtml(), () -> {
+            throw new IllegalStateException("lease lost");
+        }));
+        assertEquals(List.of("/embeddings"), requests.stream().map(CapturedRequest::path).toList());
+    }
+
+    private SearchableProjectContent longHtml() {
+        SearchableProjectContent content = new SearchableProjectContent();
+        content.setContentType("DOCUMENT");
+        content.setNumericId(9L);
+        content.setResourceId("9");
+        content.setProjectId(7L);
+        content.setTitle("T");
+        content.setContentFormat("HTML");
+        content.setSourceContent("<p>" + "中".repeat(39999) + "🌍" + "结尾".repeat(5000) + "</p>");
+        return content;
+    }
+
     private void handle(HttpExchange exchange) throws IOException {
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         requests.add(new CapturedRequest(exchange.getRequestMethod(), exchange.getRequestURI().toString(), body));
         String response = exchange.getRequestURI().getPath().endsWith("/embeddings")
-                ? "{\"data\":[{\"embedding\":[0.1,0.2]}]}"
+                ? nextEmbeddingResponse()
                 : exchange.getRequestURI().getPath().endsWith("/points/query")
                     || exchange.getRequestURI().getPath().endsWith("/points/scroll")
                     ? "{\"result\":{\"points\":[]}}" : "{\"result\":{}}";
@@ -146,6 +205,10 @@ class QdrantProjectContentSearchIndexTest {
         exchange.sendResponseHeaders(200, bytes.length);
         exchange.getResponseBody().write(bytes);
         exchange.close();
+    }
+
+    private String nextEmbeddingResponse() {
+        return embeddingResponses.isEmpty() ? "{\"data\":[{\"embedding\":[0.1,0.2]}]}" : embeddingResponses.remove();
     }
 
     private JsonNode read(String value) {

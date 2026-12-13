@@ -57,6 +57,13 @@ public interface ProjectContentSemanticIndexJobMapper {
                    @Param("generation") Long generation, @Param("now") LocalDateTime now,
                    @Param("leaseUntil") LocalDateTime leaseUntil);
 
+    @Update("UPDATE project_content_semantic_index_jobs SET lease_until = #{leaseUntil} "
+            + "WHERE content_type = #{contentType} AND resource_id = #{resourceId} "
+            + "AND generation = #{generation} AND lease_until > #{now}")
+    int renewLease(@Param("contentType") String contentType, @Param("resourceId") Long resourceId,
+                   @Param("generation") Long generation, @Param("now") LocalDateTime now,
+                   @Param("leaseUntil") LocalDateTime leaseUntil);
+
     @Delete("DELETE FROM project_content_semantic_index_jobs WHERE content_type = #{contentType} "
             + "AND resource_id = #{resourceId} AND generation = #{generation}")
     int deleteIfGeneration(@Param("contentType") String contentType, @Param("resourceId") Long resourceId,
