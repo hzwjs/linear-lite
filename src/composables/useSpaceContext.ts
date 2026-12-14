@@ -3,7 +3,7 @@ import { useRoute } from 'vue-router'
 import { useAuthStore } from '../store/authStore'
 import { useProjectStore } from '../store/projectStore'
 
-// 工作空间只由路由和当前账户的项目列表决定，不从浏览器恢复写入目标。
+// 浏览空间由路由和当前账户的项目列表决定，与新建任务表单的归属选择分开。
 export function useSpaceContext() {
   const auth = useAuthStore()
   const store = useProjectStore()

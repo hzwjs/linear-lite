@@ -408,6 +408,7 @@
 .mobile-form-section input:not([type='checkbox']),
 .mobile-property-list select,
 .mobile-property-list input { max-width: 58%; min-height: 44px !important; padding: 0 24px 0 8px !important; border: 0; background: transparent; color: var(--m-ink); font-size: 15px; text-align: right; }
+.mobile-form-section select.mobile-destination { max-width: calc(100% - 48px); text-overflow: ellipsis; }
 .mobile-assignee-field summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 54px; padding: 0 14px; color: var(--m-secondary); list-style: none; cursor: pointer; font-size: 15px; }
 .mobile-assignee-field summary::-webkit-details-marker { display: none; }
 .mobile-assignee-field summary:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }

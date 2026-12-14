@@ -140,6 +140,7 @@ const { t } = useI18n()
 
 const readOnly = computed(() => projectStore.isArchived(props.task?.projectId))
 const personal = computed(() => props.task?.projectKind === 'PERSONAL')
+const moveLabel = computed(() => t(personal.value ? 'taskWorkspace.fileInProject' : 'taskWorkspace.move'))
 const canMove = computed(() => {
   const user = authStore.currentUser
   const source = projectStore.activeProjects.find(p => p.id === props.task?.projectId)
@@ -1757,8 +1758,9 @@ async function toggleDescriptionFullscreen() {
         </div>
         <button v-if="canMove" type="button" class="header-icon-btn"
           :disabled="attachmentUploadInProgress || descriptionUploadState.hasPending || descriptionUploadState.hasFailed || !formTitle.trim()"
-          :aria-label="t('taskWorkspace.move')" :title="t('taskWorkspace.move')" @click="emit('move')">
+          :aria-label="moveLabel" :title="moveLabel" @click="emit('move')">
           <FolderInput class="icon-16" aria-hidden="true" />
+          <span v-if="personal">{{ moveLabel }}</span>
         </button>
         <div v-if="workspaceSourceLabel" class="issue-source">{{ workspaceSourceLabel }}</div>
         <button
@@ -2659,6 +2661,8 @@ async function toggleDescriptionFullscreen() {
 }
 .header-icon-btn {
   display: flex;
+  gap: 4px;
+  white-space: nowrap;
   align-items: center;
   justify-content: center;
   padding: 4px;

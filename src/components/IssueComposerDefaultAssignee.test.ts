@@ -28,10 +28,6 @@ vi.mock('./BlockNoteEditorWrapper.vue', () => ({
   })
 }))
 
-vi.mock('./ui/CustomSelect.vue', () => ({
-  default: defineComponent({ name: 'CustomSelectStub', template: '<button type="button" class="custom-select-stub" />' })
-}))
-
 vi.mock('./ui/CustomDatePicker.vue', () => ({
   default: defineComponent({ name: 'CustomDatePickerStub', template: '<button type="button" class="custom-date-stub" />' })
 }))
@@ -40,7 +36,8 @@ vi.mock('./TaskLabelCombobox.vue', () => ({
   default: defineComponent({
     name: 'TaskLabelComboboxStub',
     props: { labels: { type: Array, default: () => [] } },
-    template: '<button type="button" class="label-stub" />'
+    emits: ['pick'],
+    template: `<button type="button" class="label-stub" @click="$emit('pick', { id: 42, name: '旧标签' })">{{ labels.length }}</button>`
   })
 }))
 
@@ -56,23 +53,32 @@ function tokenFor(id: number) {
 
 let app: ReturnType<typeof createApp> | null = null
 
-async function mountComposer(activeId = 1) {
+async function mountComposer(activeId = 1, {
+  projectId = 1, global = false, parentNumericId = null as number | null, userId = SELF_ID, archived = false
+} = {}) {
+  app?.unmount()
   localStorage.clear()
   const pinia = createPinia()
   setActivePinia(pinia)
-  useAuthStore().setSession(tokenFor(SELF_ID), SELF_ID, '黄志文')
+  useAuthStore().setSession(tokenFor(userId), userId, '黄志文')
+  const base = { creatorId: userId, pinned: false, createdAt: '', archivedAt: null }
+  useProjectStore().projects = [
+    { ...base, id: 1, name: '个人空间', identifier: 'P', kind: 'PERSONAL' },
+    { ...base, id: 2, name: 'EasyGo', identifier: 'EG', kind: 'STANDARD', archivedAt: archived ? '2026-12-14' : null },
+    { ...base, id: 3, name: '运营', identifier: 'OP', kind: 'STANDARD' }
+  ]
   useProjectStore().setActiveProject(activeId)
-  useAssigneeStore().optionsByProject = { 1: assignees }
+  useAssigneeStore().optionsByProject = { 1: assignees, 2: [assignees[0]!], 3: [] }
   const created: Parameters<ReturnType<typeof useTaskStore>['createTask']>[0][] = []
   const taskStore = useTaskStore()
   vi.spyOn(taskStore, 'createTask').mockImplementation(async (data) => {
     created.push(data)
-    return { id: 'LL-1', numericId: 1 } as Task
+    return { id: 'LL-1', numericId: 1, projectId: data.projectId } as Task
   })
 
   const host = document.createElement('div')
   document.body.appendChild(host)
-  app = createApp(IssueComposer, { open: true, projectId: 1 })
+  app = createApp(IssueComposer, { open: true, projectId, global, parentNumericId })
   app.use(pinia)
   app.use(i18n)
   app.mount(host)
@@ -95,13 +101,123 @@ async function submit(title: string) {
 }
 
 beforeEach(() => {
+  sessionStorage.clear()
   document.body.innerHTML = ''
 })
 
 afterEach(() => {
   app?.unmount()
   app = null
+  vi.unstubAllGlobals()
   document.body.innerHTML = ''
+})
+
+function destination() {
+  return document.querySelector('.composer-title')?.textContent
+}
+
+async function chooseDestination(id: number) {
+  const button = document.querySelector<HTMLButtonElement>('.composer-destination button')!
+  button.click()
+  await nextTick()
+  document.getElementById(button.getAttribute('aria-controls') + '-opt-' + id)!.click()
+  await nextTick()
+}
+
+describe('新建任务归属', () => {
+  it('切换后保留标题、清除原空间的标签和负责人，继续创建和重开沿用成功归属', async () => {
+    const { created } = await mountComposer()
+    expect(destination()).toContain('个人 · 仅自己')
+    const input = document.querySelector<HTMLInputElement>('.composer-title-input')!
+    input.value = '任务一'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    document.querySelector<HTMLButtonElement>('.label-stub')!.click()
+    await nextTick()
+    expect(document.querySelector('.label-stub')?.textContent).toBe('1')
+    await chooseDestination(2)
+    expect(input.value).toBe('任务一')
+    expect(triggerLabel()).toBe('未分配')
+    expect(destination()).toContain('EasyGo · 项目成员可见')
+    expect(useProjectStore().activeProjectId).toBe(1)
+    document.querySelector<HTMLInputElement>('.composer-more input')!.click()
+    await submit(input.value)
+    expect(input.value).toBe('')
+    expect(destination()).toContain('EasyGo')
+    await submit('任务二')
+    expect(created.map(data => data.projectId)).toEqual([2, 2])
+    expect(created[0]).toMatchObject({ title: '任务一', labels: [], assigneeKeys: [] })
+    await mountComposer()
+    expect(destination()).toContain('EasyGo')
+    await chooseDestination(1)
+    await submit('个人记录')
+    await mountComposer()
+    expect(destination()).toContain('个人 · 仅自己')
+  })
+
+  it('全局、个人、各项目和各账号隔离，子任务继承父任务且不更新缓存', async () => {
+    await mountComposer()
+    await chooseDestination(2)
+    await submit('记入项目')
+    await mountComposer(1, { global: true })
+    expect(destination()).toContain('个人 · 仅自己')
+    await mountComposer(3, { projectId: 3 })
+    expect(destination()).toContain('运营')
+    await mountComposer(1, { userId: 8 })
+    expect(destination()).toContain('个人 · 仅自己')
+    const { created } = await mountComposer(1, { parentNumericId: 21 })
+    expect(document.querySelector('.composer-destination')).toBeNull()
+    expect(destination()).toContain('个人 · 仅自己')
+    await submit('子任务')
+    expect(created[0]).toMatchObject({ projectId: 1, parentId: 21 })
+    await mountComposer()
+    expect(destination()).toContain('EasyGo')
+  })
+
+  it('取消或失败保留上一次成功归属，归档后清理过期选择', async () => {
+    await mountComposer()
+    await chooseDestination(2)
+    await submit('成功')
+    await chooseDestination(3)
+    document.querySelector<HTMLButtonElement>('.composer-close')!.click()
+    await mountComposer()
+    expect(destination()).toContain('EasyGo')
+    await chooseDestination(3)
+    vi.mocked(useTaskStore().createTask).mockRejectedValueOnce(new Error('创建失败'))
+    await submit('失败')
+    await mountComposer()
+    expect(destination()).toContain('EasyGo')
+    await mountComposer(1, { archived: true })
+    expect(destination()).toContain('个人 · 仅自己')
+    await mountComposer()
+    expect(destination()).toContain('个人 · 仅自己')
+  })
+
+  it('浏览器禁用缓存时，继续创建保留本次选择', async () => {
+    vi.stubGlobal('sessionStorage', {
+      getItem: () => { throw new DOMException('Storage disabled') },
+      setItem: () => { throw new DOMException('Storage disabled') }
+    })
+    const { created } = await mountComposer()
+    await chooseDestination(2)
+    document.querySelector<HTMLInputElement>('.composer-more input')!.click()
+    await submit('第一条')
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    await submit('第二条')
+    expect(created.map(data => data.projectId)).toEqual([2, 2])
+  })
+
+  it('编辑中失去项目访问权时保留草稿并要求选择新归属', async () => {
+    const { created } = await mountComposer()
+    await chooseDestination(2)
+    useProjectStore().projects = useProjectStore().projects.filter(p => p.id !== 2)
+    await submit('草稿')
+    expect(created).toHaveLength(0)
+    expect(destination()).toContain('选择目标空间')
+    await chooseDestination(1)
+    document.querySelector<HTMLButtonElement>('.composer-submit')!.click()
+    await nextTick()
+    expect(created[0]).toMatchObject({ title: '草稿', projectId: 1 })
+  })
 })
 
 describe('新建任务面板的默认负责人', () => {

@@ -6,6 +6,7 @@ const en = {
     mine: 'My tasks',
     all: 'All tasks',
     move: 'Move task',
+    fileInProject: 'Move to project',
     unavailableFilter: 'A selected project is unavailable. Clear the project filter to continue.',
     readOnly: 'Read-only project',
     parent: 'Parent task',
@@ -161,7 +162,7 @@ const en = {
     private: 'Personal · Only you',
     personalMissing: 'Personal space is unavailable. Private creation is disabled.',
     captureError: 'Could not open the new document. Check your personal documents.',
-    saved: 'Personal task created',
+    saved: 'Task created',
     favorites: 'Favorites',
     workspace: 'Workspace',
     projects: 'Projects',
@@ -590,6 +591,9 @@ const en = {
     ganttEmpty: 'No top-level tasks in the current result can be shown on the Gantt chart.'
   },
   issueComposer: {
+    destination: 'Task destination',
+    unavailable: 'Tasks cannot be created in this project.',
+    team: '{name} · Visible to project members',
     dialogLabel: 'Create issue',
     title: 'New issue',
     issueTitlePlaceholder: 'Issue title',

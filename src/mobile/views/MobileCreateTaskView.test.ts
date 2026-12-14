@@ -9,7 +9,7 @@ const fixtures = vi.hoisted(() => ({
 }))
 
 vi.mock('../../store/authStore', () => ({ useAuthStore: () => ({ currentUser: { id: 1 } }) }))
-vi.mock('../../store/projectStore', () => ({ useProjectStore: () => ({ activeProjectId: 7, projects: [{ id: 7, name: 'Background', kind: 'STANDARD' }, { id: 1, kind: 'STANDARD', name: 'Team' }] }) }))
+vi.mock('../../store/projectStore', () => ({ useProjectStore: () => ({ activeProjectId: 7, activeProjects: [{ id: 7, name: 'Background', kind: 'STANDARD' }, { id: 1, kind: 'STANDARD', name: 'Team' }] }) }))
 vi.mock('../../store/taskStore', () => ({ useTaskStore: () => ({ createTask: fixtures.createTask }) }))
 vi.mock('../../store/assigneeStore', () => ({ useAssigneeStore: () => fixtures.assigneeStore }))
 

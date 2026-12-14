@@ -107,7 +107,7 @@ const COMPOSER_OVERLAY_ID = 'issue-composer'
 
 const global = computed(() => route.name === 'global-tasks')
 const readOnly = computed(() => projectStore.isArchived(projectStore.activeProjectId))
-const newPersonalTask = inject<(() => void) | undefined>('newPersonalTask', undefined)
+const newTask = inject<((status?: Status) => void) | undefined>('newTask', undefined)
 const moving = ref<{ id: string; title: string; projectId: number } | null>(null)
 
 async function beginMove() {
@@ -308,10 +308,10 @@ const emptyFilterHint = computed(() => {
 })
 
 function openCreateEditor(defaultStatus?: Status, parent?: Task) {
-  if (!parent && global.value) return newPersonalTask?.()
-  const projectId = parent ? parent.projectId : projectStore.activeProjectId
-  if (projectId == null || readOnly.value || (parent && parent.numericId == null)) return
-  issuePanelStore.openComposer({ status: defaultStatus, projectId, parentNumericId: parent?.numericId })
+  if (readOnly.value) return
+  if (!parent) return newTask?.(defaultStatus)
+  if (parent.projectId == null || parent.numericId == null) return
+  issuePanelStore.openComposer({ status: defaultStatus, projectId: parent.projectId, parentNumericId: parent.numericId })
 }
 
 function taskLocation(taskId: string, projectId?: number) {
@@ -375,8 +375,7 @@ function closeComposer() {
   issuePanelStore.closeComposer()
 }
 
-function handleCreated(taskId: string) {
-  const projectId = issuePanelStore.composerDefaults.projectId
+function handleCreated(taskId: string, projectId: number) {
   void store.fetchTasks()
   issuePanelStore.openWorkspace(taskId)
   void router.push(taskLocation(taskId, projectId))

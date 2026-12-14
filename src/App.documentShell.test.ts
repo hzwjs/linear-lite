@@ -9,7 +9,7 @@ vi.mock('./components/IssueComposer.vue', () => ({
   __esModule: true,
   default: {
     props: ['projectId'],
-    template: '<button data-composer @click="$emit(\'created\', \'TEST-1\'); $emit(\'close\')">{{ projectId }}</button>'
+    template: '<button data-composer @click="$emit(\'created\', \'TEST-1\', projectId); $emit(\'close\')">{{ projectId }}</button>'
   }
 }))
 import { i18n } from './i18n'
@@ -31,7 +31,7 @@ async function mountShell(path: string) {
     routes: [
       { path: '/personal/tasks/:taskId?', component: { template: '<main />' } },
       { path: '/personal/documents/:documentId', name: 'personal-documents', component: { template: '<article />' } },
-      { path: '/projects/:projectId/tasks', name: 'project-tasks', component: { template: '<main />' } },
+      { path: '/projects/:projectId/tasks/:taskId?', name: 'project-tasks', component: { template: '<main />' } },
       { path: '/', name: 'home', component: { template: '<div />' } },
       { path: '/projects/:projectId/documents/:documentId', name: 'project-document-detail', component: { template: '<article data-document />' } },
     ],
@@ -68,7 +68,7 @@ describe('desktop document shell', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps both global creation targets private on a team board', async () => {
+  it('uses the team for sidebar and C on its board, keeping document capture private', async () => {
     const { router, host } = await mountShell('/projects/37/tasks')
     const store = useProjectStore(pinia)
     const project = { creatorId: 1, createdAt: '' }
@@ -79,7 +79,13 @@ describe('desktop document shell', () => {
     await nextTick()
     const buttons = host.querySelectorAll<HTMLButtonElement>('.sidebar-nav__section--search button')
     buttons[1]!.click()
-    await vi.waitFor(() => expect(host.querySelector('[data-composer]')?.textContent).toBe('9'))
+    await vi.waitFor(() => expect(host.querySelector('[data-composer]')?.textContent).toBe('37'))
+    host.querySelector<HTMLButtonElement>('[data-composer]')!.click()
+    await nextTick()
+    expect(host.querySelector('.capture-toast a')?.getAttribute('href')).toBe('/projects/37/tasks/TEST-1')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' }))
+    await nextTick()
+    expect(host.querySelector('[data-composer]')?.textContent).toBe('37')
     host.querySelector<HTMLButtonElement>('[data-composer]')!.click()
     await nextTick()
     expect(store.activeProjectId).toBe(37)
@@ -101,7 +107,7 @@ describe('desktop document shell', () => {
     await nextTick()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' }))
     await nextTick()
-    expect(host.querySelector('.capture-toast')?.textContent).toContain(i18n.global.t('sidebar.personalMissing'))
+    expect(host.querySelector('.capture-toast')?.textContent).toContain(i18n.global.t('issueComposer.unavailable'))
     expect(create).not.toHaveBeenCalled()
     expect(host.querySelector('[data-composer]')).toBeNull()
     expect(host.querySelectorAll('.sidebar-nav__section--search button:disabled')).toHaveLength(4)

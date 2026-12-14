@@ -21,7 +21,7 @@ const emit = defineEmits<{
   'open-account': []
   'more-task': [task: Task]
   'filter-projects': [projectIds: number[]]
-  create: [projectId: number]
+  create: []
 }>()
 
 const authStore = useAuthStore()
@@ -118,7 +118,7 @@ function onEmptyAction() {
     query.value = ''
     clearFilters()
   } else if (createTarget.value && !readOnly.value) {
-    emit('create', createTarget.value.id)
+    emit('create')
   }
 }
 
@@ -136,7 +136,7 @@ watch(() => props.focusSearchToken, async (token) => {
         <span>{{ heading }}</span><ChevronDown :size="17" aria-hidden="true" />
       </button>
       <div class="mobile-nav-actions">
-        <button v-if="activeProject && !readOnly" type="button" class="mobile-icon-button" :aria-label="`在${activeProject.name}新建任务`" @click="emit('create', activeProject.id)">
+        <button v-if="activeProject && !readOnly" type="button" class="mobile-icon-button" aria-label="新建任务" @click="emit('create')">
           <Plus :size="21" aria-hidden="true" />
         </button>
         <button type="button" class="mobile-icon-button" aria-label="文档" @click="emit('open-documents')"><FileText :size="20" aria-hidden="true" /></button>

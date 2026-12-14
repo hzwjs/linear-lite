@@ -22,7 +22,8 @@ import { useI18n } from 'vue-i18n'
 import { useLocaleStore } from './store/localeStore'
 import { useNotificationStore } from './store/notificationStore'
 import { useIssuePanelStore } from './store/issuePanelStore'
-import { buildTaskRoute, getRouteTaskId } from './utils/taskRoute'
+import { buildTaskRoute, getRouteProjectId, getRouteTaskId } from './utils/taskRoute'
+import type { Status } from './types/domain'
 import {
   Plus,
   LayoutGrid,
@@ -130,7 +131,14 @@ function openActiveProjectSettings() {
 }
 
 const IssueComposer = defineAsyncComponent(() => import('./components/IssueComposer.vue'))
-const quickTask = ref<number | null>(null)
+const quickTask = ref<{ projectId: number; global: boolean; status?: Status } | null>(null)
+const taskOrigin = computed(() => {
+  if (route.params.projectId) {
+    const id = getRouteProjectId(route)
+    return projectStore.activeProjects.find(p => p.id === id)
+  }
+  return projectStore.personalProject
+})
 const creatingDocument = ref(false)
 const savedTask = ref('')
 const captureError = ref('')
@@ -142,18 +150,26 @@ function personalCreationTarget() {
   return space
 }
 
-function triggerNewTask() {
+function triggerNewTask(status?: Status) {
   if (issuePanelStore.isComposerOpen || quickTask.value != null) return
-  const space = personalCreationTarget()
-  if (!space) return
-  quickTask.value = space.id
+  const space = taskOrigin.value
+  if (!space) {
+    captureError.value = t(route.params.projectId ? 'issueComposer.unavailable' : 'sidebar.personalMissing')
+    return
+  }
+  captureError.value = ''
+  quickTask.value = {
+    projectId: space.id,
+    global: !route.params.projectId && !route.path.startsWith('/personal/'),
+    status
+  }
 }
 
-provide('newPersonalTask', triggerNewTask)
+provide('newTask', triggerNewTask)
 
-function showSavedTask(key: string) {
+function showSavedTask(key: string, projectId: number) {
   captureError.value = ''
-  savedTask.value = key
+  savedTask.value = buildTaskRoute(key, projectId, projectStore.personalProject?.id)
   window.clearTimeout(toastTimer)
   toastTimer = window.setTimeout(() => { savedTask.value = '' }, 6000)
 }
@@ -178,9 +194,9 @@ async function newPersonalDocument() {
   }
 }
 
-watch(quickTask, id => {
-  if (id != null) overlayStore.push('personal-composer', () => { quickTask.value = null })
-  else overlayStore.remove('personal-composer')
+watch(quickTask, origin => {
+  if (origin != null) overlayStore.push('task-composer', () => { quickTask.value = null })
+  else overlayStore.remove('task-composer')
 })
 watch(() => authStore.jwtToken, () => {
   favoriteStore.favorites = []
@@ -401,7 +417,7 @@ onMounted(() => {
 watch(sidebarMode, persistSidebarMode)
 onUnmounted(() => {
   window.clearTimeout(toastTimer)
-  overlayStore.remove('personal-composer')
+  overlayStore.remove('task-composer')
   document.removeEventListener('keydown', onGlobalKeydown)
   window.removeEventListener('global-search:open', triggerFocusSearch)
 })
@@ -427,6 +443,7 @@ onUnmounted(() => {
       :personal-project-id="projectStore.personalProject?.id"
       @navigate-workspace="router.push($event)"
       :personal-ready="!!projectStore.personalProject"
+      :task-ready="!!taskOrigin"
       :creating-document="creatingDocument"
       @quick-task="triggerNewTask"
       @quick-document="newPersonalDocument"
@@ -457,7 +474,9 @@ onUnmounted(() => {
     </SidebarNavigation>
     <IssueComposer
       v-if="quickTask != null"
-      :project-id="quickTask"
+      :project-id="quickTask.projectId"
+      :global="quickTask.global"
+      :default-status="quickTask.status"
       open
       @created="showSavedTask"
       @close="quickTask = null"
@@ -466,7 +485,7 @@ onUnmounted(() => {
       <template v-if="captureError">{{ captureError }}</template>
       <template v-else>
         {{ t('sidebar.saved') }}
-        <router-link :to="'/personal/tasks/' + savedTask" @click="savedTask = ''">{{ t('taskList.openTask') }}</router-link>
+        <router-link :to="savedTask" @click="savedTask = ''">{{ t('taskList.openTask') }}</router-link>
       </template>
       <button type="button" :aria-label="t('common.close')" @click="captureError = ''; savedTask = ''">×</button>
     </div>

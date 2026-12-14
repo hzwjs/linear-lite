@@ -247,6 +247,25 @@ describe('TaskEditor due state', () => {
     }
   })
 
+  it('offers personal task owners a visible action to file their task in a project', async () => {
+    const view = await mountEditor(createTask({ projectKind: 'PERSONAL', projectId: 20 }))
+    try {
+      const base = { pinned: false, creatorId: 8, createdAt: '2026-01-01', archivedAt: null }
+      useProjectStore().projects = [
+        { ...base, kind: 'PERSONAL', name: '个人空间', identifier: 'PER', id: 20 },
+        { ...base, kind: 'STANDARD', name: '研发', identifier: 'ENG', id: 10 }
+      ]
+      useAuthStore().currentUser = { id: 8, username: 'owner' }
+      await nextTick()
+      const button = view.container.querySelector<HTMLButtonElement>('button[aria-label="归入项目"]')!
+      expect(button.textContent).toContain('归入项目')
+      button.click()
+      expect(view.move).toHaveBeenCalledTimes(1)
+    } finally {
+      view.unmount()
+    }
+  })
+
   it('limits moves to the project owner and locks archived tasks', async () => {
     const view = await mountEditor(createTask())
     try {

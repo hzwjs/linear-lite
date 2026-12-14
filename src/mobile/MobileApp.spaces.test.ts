@@ -70,6 +70,7 @@ function click(selector: string) {
 }
 
 beforeEach(() => {
+  sessionStorage.clear()
   vi.spyOn(projectApi, 'list').mockResolvedValue([team, archive, personal])
   vi.spyOn(projectApi, 'listAssignees').mockResolvedValue([])
   vi.spyOn(taskApi, 'listFavorites').mockResolvedValue([])
@@ -118,7 +119,7 @@ describe('mobile workspaces', () => {
     click('.mobile-sheet-header button')
     await nextTick()
     click('.mobile-create-tab')
-    await vi.waitFor(() => expect(host.querySelector('.mobile-create-view strong')?.textContent).toContain('个人 · 仅自己'))
+    await vi.waitFor(() => expect(host.querySelector('.mobile-destination option:checked')?.textContent).toContain('个人 · 仅自己'))
     expect(projectApi.listAssignees).toHaveBeenCalledWith(4)
     const title = host.querySelector<HTMLTextAreaElement>('#mobile-task-title')!
     title.value = mine.title
@@ -137,14 +138,45 @@ describe('mobile workspaces', () => {
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/personal/tasks/' + mine.id))
   })
 
-  it('uses the project for its own add action, and disables global creation without a personal space', async () => {
+  it('shares successful choices between the two project buttons and opens the created task in its selected space', async () => {
+    const router = await mount('/projects/9/tasks')
+    const create = vi.spyOn(taskApi, 'create').mockResolvedValue({ task: mine, autoCompletedAncestors: [] })
+    click('.mobile-create-tab')
+    await vi.waitFor(() => expect(host.querySelector<HTMLSelectElement>('.mobile-destination')?.value).toBe('9'))
+    const select = host.querySelector<HTMLSelectElement>('.mobile-destination')!
+    expect([...select.options].map(o => o.value)).toEqual(['9', '4'])
+    const title = host.querySelector<HTMLTextAreaElement>('#mobile-task-title')!
+    title.value = mine.title
+    title.dispatchEvent(new Event('input', { bubbles: true }))
+    select.value = '4'
+    select.dispatchEvent(new Event('change'))
+    await nextTick()
+    expect(projectApi.listAssignees).toHaveBeenCalledWith(4)
+    click('.mobile-nav-save')
+    await vi.waitFor(() => expect(host.querySelector('.mobile-create-view')).toBeNull())
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ projectId: 4, title: mine.title }))
+    expect(router.currentRoute.value.path).toBe('/projects/9/tasks')
+    expect(host.querySelector('.mobile-created')).not.toBeNull()
+    click('.mobile-icon-button[aria-label="新建任务"]')
+    await vi.waitFor(() => expect(host.querySelector<HTMLSelectElement>('.mobile-destination')?.value).toBe('4'))
+    const nextTitle = host.querySelector<HTMLTextAreaElement>('#mobile-task-title')!
+    nextTitle.value = '个人记录二'
+    nextTitle.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    click('.mobile-nav-save')
+    await vi.waitFor(() => expect(host.querySelector('.mobile-create-view')).toBeNull())
+    click('.mobile-created button')
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/personal/tasks/' + mine.id))
+  })
+
+  it('enables both project actions without requiring a personal space', async () => {
     vi.mocked(projectApi.list).mockResolvedValue([team])
     vi.mocked(taskApi.list).mockResolvedValue([child])
     await mount('/projects/9/tasks')
     expect(taskApi.list).toHaveBeenCalledWith({ scope: 'all', projectIds: [9], topLevelOnly: false })
-    expect(host.querySelector<HTMLButtonElement>('.mobile-create-tab')?.disabled).toBe(true)
-    click('[aria-label="在产品新建任务"]')
-    await vi.waitFor(() => expect(host.querySelector('.mobile-create-view strong')?.textContent).toContain('产品'))
+    expect(host.querySelector<HTMLButtonElement>('.mobile-create-tab')?.disabled).toBe(false)
+    click('.mobile-icon-button[aria-label="新建任务"]')
+    await vi.waitFor(() => expect(host.querySelector('.mobile-destination option:checked')?.textContent).toContain('产品'))
     expect(projectApi.listAssignees).toHaveBeenCalledWith(9)
   })
 
@@ -154,7 +186,8 @@ describe('mobile workspaces', () => {
     expect(host.textContent).toContain('已归档 · 只读')
     expect(host.textContent).toContain('OLD-2')
     expect(host.querySelector('.mobile-task-row-more')).toBeNull()
-    expect(host.querySelector('[aria-label="在旧项目新建任务"]')).toBeNull()
+    expect(host.querySelector('.mobile-icon-button[aria-label="新建任务"]')).toBeNull()
+    expect(host.querySelector<HTMLButtonElement>('.mobile-create-tab')?.disabled).toBe(true)
   })
 
   it('never broadens an inaccessible project filter to all work', async () => {
@@ -173,32 +206,36 @@ describe('mobile workspaces', () => {
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/personal/tasks/' + mine.id))
   })
 
-  it('moves from the actual row project and routes to the server-assigned key, not the preview', async () => {
+  it.each([
+    { task: mine, target: team, action: '归入项目', key: 'APP-7', path: '/projects/9/tasks/APP-7' },
+    { task: child, target: personal, action: '移动至其他空间', key: mine.id, path: '/personal/tasks/' + mine.id }
+  ])('$action previews the change and opens the server-assigned key', async ({ task, target, action, key, path }) => {
     Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true } })
     Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.open = false } })
-    vi.mocked(taskApi.list).mockResolvedValue([child])
+    vi.mocked(taskApi.list).mockResolvedValue([task])
     const result = {
-      sourceProjectId: 9, targetProjectId: 4, descendantCount: 0, attachmentCount: 0, removedAssignees: [],
-      tasks: [{ id: 31, oldTaskKey: child.id, newTaskKey: mine.id, projectId: 4 }]
+      sourceProjectId: task.projectId!, targetProjectId: target.id, descendantCount: 0, attachmentCount: 0, removedAssignees: [],
+      tasks: [{ id: 31, oldTaskKey: task.id, newTaskKey: key, projectId: target.id }]
     }
     const preview = vi.spyOn(taskApi, 'previewMove').mockResolvedValue({
-      ...result, tasks: [{ ...result.tasks[0]!, newTaskKey: personal.identifier + '-5' }]
+      ...result, tasks: [{ ...result.tasks[0]!, newTaskKey: target.identifier + '-5' }]
     })
     const move = vi.spyOn(taskApi, 'move').mockResolvedValue(result)
     const router = await mount('/tasks')
     click('.mobile-task-row-more')
     await nextTick()
+    expect(document.querySelector('.mobile-task-action + .mobile-task-action')?.textContent).toContain(action)
     click('.mobile-task-action + .mobile-task-action')
     await vi.waitFor(() => expect(document.querySelector('dialog select')).not.toBeNull())
     const select = document.querySelector<HTMLSelectElement>('dialog select')!
-    select.value = '4'
+    select.value = String(target.id)
     select.dispatchEvent(new Event('change'))
     await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('dialog .confirm')?.disabled).toBe(false))
-    expect(preview).toHaveBeenCalledWith('APP-2', 4)
+    expect(preview).toHaveBeenCalledWith(task.id, target.id)
     expect(move).not.toHaveBeenCalled()
     click('dialog .confirm')
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/personal/tasks/' + mine.id))
-    expect(move).toHaveBeenCalledExactlyOnceWith(child.id, 4)
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe(path))
+    expect(move).toHaveBeenCalledExactlyOnceWith(task.id, target.id)
   })
 
   it('loads recent documents once, then expands only the requested trees and keeps equal titles separate', async () => {

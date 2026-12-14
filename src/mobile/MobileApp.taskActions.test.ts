@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import MobileApp from './MobileApp.vue'
 
 const fixtures = vi.hoisted(() => ({
+  projects: [{ id: 1, name: '项目', identifier: 'PROJ', kind: 'STANDARD', archivedAt: null }],
   task: { id: 'PROJ-1', projectId: 1, title: '项目任务', status: 'todo', priority: 'medium', assignees: [{ key: 'user:2', name: '同事' }, { key: 'user:1', name: '用户' }] },
   toggleFavorite: vi.fn(),
   isFavorite: vi.fn(() => false)
@@ -16,7 +17,7 @@ vi.mock('../store/authStore', () => ({
   useAuthStore: () => ({ isLoggedIn: false, currentUser: { id: 1, username: '用户' } })
 }))
 vi.mock('../store/projectStore', () => ({
-  useProjectStore: () => ({ loaded: true, resetSession: vi.fn(), isArchived: () => false, setActiveProject: vi.fn(), activeProjectId: 1, projects: [{ id: 1, name: '项目', identifier: 'PROJ' }] })
+  useProjectStore: () => ({ loaded: true, resetSession: vi.fn(), isArchived: () => false, setActiveProject: vi.fn(), activeProjectId: 1, projects: fixtures.projects, activeProjects: fixtures.projects })
 }))
 vi.mock('../store/taskStore', () => ({
   useTaskStore: () => ({ fetchTasks: vi.fn(), isLoading: false, error: '', tasks: [fixtures.task] })

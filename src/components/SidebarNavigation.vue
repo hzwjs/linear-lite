@@ -41,6 +41,7 @@ export type SidebarMode = 'expanded' | 'compact'
 const props = defineProps<{
   mode: SidebarMode
   personalReady?: boolean
+  taskReady?: boolean
   personalProjectId?: number
   spaces?: Project[]
   creatingDocument?: boolean
@@ -464,8 +465,8 @@ onUnmounted(() => {
       <button v-for="item in personalActions" :key="item.name" type="button"
         class="sidebar-nav__rail-item" :class="{ 'sidebar-nav__rail-item--active': item.path && routePath.startsWith(item.path) }"
         :aria-label="t('sidebar.' + item.name)"
-        :data-tooltip="personalReady ? t('sidebar.' + item.name) : t('sidebar.personalMissing')"
-        :disabled="!personalReady || (item.name === 'quickDocument' && creatingDocument)"
+        :data-tooltip="item.name === 'quickTask' || personalReady ? t('sidebar.' + item.name) : t('sidebar.personalMissing')"
+        :disabled="item.name === 'quickTask' ? !taskReady : !personalReady || (item.name === 'quickDocument' && creatingDocument)"
         @click="item.run">
         <component :is="item.icon" class="sidebar-nav__rail-icon" aria-hidden="true" />
       </button>
@@ -683,8 +684,8 @@ onUnmounted(() => {
 
           <button v-for="item in personalActions.slice(0, 2)" :key="item.name" type="button"
             class="sidebar-nav__item" :aria-label="t('sidebar.' + item.name)"
-            :title="personalReady ? t('sidebar.private') : t('sidebar.personalMissing')"
-            :disabled="!personalReady || (item.name === 'quickDocument' && creatingDocument)"
+            :title="item.name === 'quickTask' ? t('sidebar.quickTask') : personalReady ? t('sidebar.private') : t('sidebar.personalMissing')"
+            :disabled="item.name === 'quickTask' ? !taskReady : !personalReady || creatingDocument"
             @click="item.run">
             <component :is="item.icon" class="sidebar-nav__icon sidebar-nav__item-icon" aria-hidden="true" />
             <span class="sidebar-nav__item-label">{{ t('sidebar.' + item.name) }}</span>

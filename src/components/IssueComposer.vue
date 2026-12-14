@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTaskStore } from '../store/taskStore'
-import { useProjectStore } from '../store/projectStore'
 import type { Priority, Status } from '../types/domain'
-import { useAssigneeStore } from '../store/assigneeStore'
-import { useDefaultAssigneeToSelf } from '../composables/useDefaultAssigneeToSelf'
+import { useTaskDestination } from '../composables/useTaskDestination'
 import { parseDateInputValue, todayDateInputValue } from '../utils/taskDate'
 import { randomClientId } from '../utils/clientId'
 import { attachmentsApi } from '../services/api/attachments'
@@ -33,7 +31,9 @@ import {
   CircleX,
   Copy,
   Eye,
+  Folder,
   Loader2,
+  LockKeyhole,
   Paperclip,
   X
 } from 'lucide-vue-next'
@@ -41,6 +41,7 @@ import {
 const props = defineProps<{
   open: boolean
   projectId: number
+  global?: boolean
   defaultStatus?: Status
   /** Phase 7: 创建子任务时传入父任务数据库 id */
   parentNumericId?: number | null
@@ -48,18 +49,20 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  created: [taskId: string]
+  created: [taskId: string, projectId: number]
 }>()
 
 const store = useTaskStore()
-const projectStore = useProjectStore()
-const assigneeStore = useAssigneeStore()
 const { t } = useI18n()
-
-const destination = computed(() => {
-  const project = projectStore.projects.find(p => p.id === props.projectId)
-  return project?.kind === 'PERSONAL' ? t('sidebar.private') : project?.name
-})
+const {
+  destinations, destinationId, target, rememberDestination,
+  assignees, selectedAssignees, pickAssignees, resetAssigneeToDefault
+} = useTaskDestination(props)
+const destinationOptions = computed(() => destinations.value.map(project => ({
+  value: project.id,
+  label: project.kind === 'PERSONAL' ? t('sidebar.private') : t('issueComposer.team', { name: project.name }),
+  icon: project.kind === 'PERSONAL' ? LockKeyhole : Folder
+})))
 const title = ref('')
 const description = ref('')
 const descriptionUploadState = ref({ hasPending: false, hasFailed: false })
@@ -73,12 +76,6 @@ const labelInput = ref('')
 const createMore = ref(false)
 const isSaving = ref(false)
 const createError = ref('')
-const assignees = computed(() => {
-  const projectId = props.projectId
-  return projectId == null ? [] : assigneeStore.optionsByProject[projectId] ?? []
-})
-/** 新建任务的负责人默认为当前操作用户 */
-const { selectedAssignees, pickAssignees, resetAssigneeToDefault } = useDefaultAssigneeToSelf(() => assignees.value)
 const descriptionEditorRef = ref<InstanceType<typeof BlockNoteEditorWrapper> | null>(null)
 const composerAttachmentInputRef = ref<HTMLInputElement | null>(null)
 const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024
@@ -237,29 +234,15 @@ watch(
   }
 )
 
-async function loadProjectMembers() {
-  const projectId = props.projectId
-  if (projectId == null) return
-  try {
-    await assigneeStore.fetchProjectAssignees(projectId)
-  } catch (error) {
-    console.error('Failed to load project members:', error)
-  }
-}
-
-onMounted(async () => {
-  await loadProjectMembers()
+watch(() => target.value?.id, () => {
+  labels.value = []
+  labelInput.value = ''
+  createError.value = ''
 })
 
-watch(
-  () => props.projectId,
-  () => {
-    loadProjectMembers()
-  }
-)
-
 async function handleCreate() {
-  if (!title.value.trim() || isSaving.value) return
+  const projectId = target.value?.id
+  if (projectId == null || !title.value.trim() || isSaving.value) return
   if (descriptionUploadState.value.hasPending || descriptionUploadState.value.hasFailed) return
 
   createError.value = ''
@@ -269,7 +252,7 @@ async function handleCreate() {
 
   try {
     const task = await store.createTask({
-      projectId: props.projectId,
+      projectId,
       title: title.value.trim(),
       description: descriptionForSave(description.value) || undefined,
       status: status.value,
@@ -280,6 +263,7 @@ async function handleCreate() {
       labels: labels.value.map((label) => (label.id != null ? { id: label.id, name: label.name } : { name: label.name })),
       parentId: props.parentNumericId ?? undefined
     })
+    rememberDestination(projectId)
 
     let attachmentErr: string | null = null
     try {
@@ -298,7 +282,7 @@ async function handleCreate() {
     if (createMore.value) {
       resetForm()
     } else {
-      emit('created', task.id)
+      emit('created', task.id, projectId)
       emit('close')
     }
   } catch (error) {
@@ -320,7 +304,20 @@ async function handleCreate() {
     >
       <div class="composer-panel" @keydown.esc.prevent.stop="emit('close')">
         <div class="composer-header">
-          <div class="composer-title">{{ t('issueComposer.title') }} · {{ destination }}</div>
+          <div class="composer-title">
+            {{ t('issueComposer.title') }}
+            <CustomSelect
+              v-if="parentNumericId == null && !isSaving"
+              class="composer-destination"
+              :model-value="target?.id ?? null"
+              :options="destinationOptions"
+              :aria-label="t('issueComposer.destination')"
+              :placeholder="t('moveProject.choose')"
+              filterable
+              @update:model-value="id => { if (typeof id === 'number') destinationId = id }"
+            />
+            <span v-else class="composer-destination-label">{{ destinationOptions.find(p => p.value === destinationId)?.label }}</span>
+          </div>
           <button class="composer-close" type="button" :aria-label="t('common.close')" @click="emit('close')">
             <X :size="16" aria-hidden="true" />
             <span>{{ t('common.close') }}</span>
@@ -445,10 +442,12 @@ async function handleCreate() {
               trigger-class="composer-trigger"
             />
             <TaskLabelCombobox
+              v-if="target"
+              :key="target.id"
               class="composer-property composer-property--labels"
               v-model="labelInput"
               :labels="labels"
-              :project-id="props.projectId"
+              :project-id="target.id"
               :disabled="isSaving"
               task-id="new-task"
               :placeholder="t('taskEditor.addLabel')"
@@ -473,7 +472,7 @@ async function handleCreate() {
           <button
             class="composer-submit"
             type="button"
-            :disabled="!title.trim() || isSaving || descriptionUploadState.hasPending || descriptionUploadState.hasFailed"
+            :disabled="!target || !title.trim() || isSaving || descriptionUploadState.hasPending || descriptionUploadState.hasFailed"
             :aria-busy="isSaving"
             @click="handleCreate"
           >
@@ -530,12 +529,34 @@ async function handleCreate() {
 }
 
 .composer-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
   font-size: var(--font-size-body);
   font-weight: 600;
   color: var(--color-text-secondary);
 }
 
+.composer-destination {
+  min-width: 0;
+}
+
+.composer-destination :deep(.custom-select-trigger) {
+  max-width: 100%;
+  min-width: 0;
+  border-radius: var(--radius-md);
+}
+
+.composer-destination :deep(.trigger-label),
+.composer-destination-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .composer-close {
+  flex-shrink: 0;
   min-height: 44px;
   display: inline-flex;
   align-items: center;

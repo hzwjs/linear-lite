@@ -30,7 +30,7 @@ async function mountBoard(path = '/') {
   const pinia = createPinia()
   setActivePinia(pinia)
   const projectStore = useProjectStore()
-  const newPersonalTask = vi.fn()
+  const newTask = vi.fn()
   if (path.startsWith('/tasks')) {
     const base = { pinned: false, creatorId: 1, createdAt: '2026-01-01', archivedAt: null }
     projectStore.projects = [
@@ -60,11 +60,11 @@ async function mountBoard(path = '/') {
   document.body.appendChild(host)
   const app = createApp(BoardView)
   app.use(pinia).use(i18n).use(router)
-  app.provide('newPersonalTask', newPersonalTask)
+  app.provide('newTask', newTask)
   app.mount(host)
   cleanup = () => { app.unmount(); host.remove() }
   await flush()
-  return { host, taskStore, viewStore, projectStore, router, newPersonalTask }
+  return { host, taskStore, viewStore, projectStore, router, newTask }
 }
 
 function openDisplay(host: HTMLElement) {
@@ -84,8 +84,14 @@ describe('BoardView display controls', () => {
     vi.clearAllMocks()
   })
 
-  it('opens in mine, keeps the project filter in the URL and creates in personal space', async () => {
-    const { host, taskStore, viewStore, projectStore, router, newPersonalTask } = await mountBoard('/tasks')
+  it('uses the same create action on a project board and in the global view', async () => {
+    const { host, newTask } = await mountBoard()
+    host.querySelector<HTMLButtonElement>('.btn-create')!.click()
+    expect(newTask).toHaveBeenCalledExactlyOnceWith()
+  })
+
+  it('opens in mine, keeps the project filter in the URL and uses the shared create action', async () => {
+    const { host, taskStore, viewStore, projectStore, router, newTask } = await mountBoard('/tasks')
     const tabs = Array.from(host.querySelectorAll<HTMLButtonElement>('.scope-tab'))
     expect(tabs.map(tab => tab.textContent?.trim())).toEqual(['我的任务', '全部任务'])
     expect(tabs[0]?.getAttribute('aria-pressed')).toBe('true')
@@ -111,7 +117,7 @@ describe('BoardView display controls', () => {
     expect(router.currentRoute.value.query).toEqual({ scope: 'all', projectIds: '7' })
     expect(host.querySelector('.filter-condition-value')?.textContent).toBe('研发')
     host.querySelector<HTMLButtonElement>('.btn-create')!.click()
-    expect(newPersonalTask).toHaveBeenCalledTimes(1)
+    expect(newTask).toHaveBeenCalledTimes(1)
     expect(projectStore.activeProjectId).toBeNull()
     host.querySelector<HTMLButtonElement>('.filter-condition-remove')!.click()
     await flush()

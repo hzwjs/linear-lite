@@ -6,6 +6,7 @@ const zhCN = {
     mine: '我的任务',
     all: '全部任务',
     move: '移动任务',
+    fileInProject: '归入项目',
     unavailableFilter: '所选项目不可用，请清除项目筛选。',
     readOnly: '项目只读',
     parent: '父任务',
@@ -161,7 +162,7 @@ const zhCN = {
     private: '个人 · 仅自己',
     personalMissing: '个人空间尚未就绪，无法创建私人内容。',
     captureError: '无法打开新文档，请先查看个人目录。',
-    saved: '已创建个人任务',
+    saved: '任务已创建',
     favorites: '收藏',
     workspace: '工作区',
     projects: '项目',
@@ -590,6 +591,9 @@ const zhCN = {
     ganttEmpty: '当前筛选结果中没有可显示在甘特图上的顶层任务。'
   },
   issueComposer: {
+    destination: '任务归属',
+    unavailable: '当前项目无法创建任务',
+    team: '{name} · 项目成员可见',
     dialogLabel: '创建任务',
     title: '新建任务',
     issueTitlePlaceholder: '任务标题',

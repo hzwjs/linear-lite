@@ -63,7 +63,7 @@ const users = ref<User[]>([])
 const assigneeStore = useAssigneeStore()
 const global = computed(() => route.name === 'global-tasks')
 const readOnly = computed(() => projectStore.isArchived(projectStore.activeProjectId))
-const newPersonalTask = inject<(() => void) | undefined>('newPersonalTask', undefined)
+const newTask = inject<(() => void) | undefined>('newTask', undefined)
 const workspaceScopes = ['mine', 'all'] as const
 const projectOptions = computed(() => projectStore.activeProjects.map(p => ({
   id: p.id, name: p.kind === 'PERSONAL' ? t('sidebar.private') : p.name
@@ -456,9 +456,7 @@ watch(displayPopoverOpen, (open) => {
 })
 
 function openCreateEditor() {
-  if (global.value) return newPersonalTask?.()
-  if (readOnly.value || projectStore.activeProjectId == null) return
-  issuePanelStore.openComposer({ projectId: projectStore.activeProjectId })
+  if (!readOnly.value) newTask?.()
 }
 
 const viewType = computed(() => viewModeStore.viewType)

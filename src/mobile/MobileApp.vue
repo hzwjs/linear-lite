@@ -202,12 +202,16 @@ function activateSearch() {
   focusSearchToken.value += 1
 }
 
-// 在点击时锁定写入空间。全局加号和局部加号均不修改浏览中的项目。
-function openCreate(projectId: number | undefined) {
-  if (createProjectId.value != null || projectId == null || !projectStore.activeProjects.some(p => p.id === projectId)) return
+const globalCreate = computed(() => activeTab.value === 'notifications' || route.name === 'global-tasks')
+const createOrigin = computed(() => globalCreate.value
+  ? projectStore.personalProject
+  : projectStore.activeProjects.find(p => p.id === projectStore.activeProjectId))
+
+function openCreate() {
+  if (createProjectId.value != null || !createOrigin.value) return
   createDirty.value = false
   createdTask.value = null
-  createProjectId.value = projectId
+  createProjectId.value = createOrigin.value.id
   window.history.pushState({ ...window.history.state, mobileCreate: true }, '')
 }
 
@@ -229,7 +233,7 @@ function onPopState() {
 }
 
 function onCreated(task: Task) {
-  if (task.projectId !== createProjectId.value) return
+  if (createProjectId.value == null) return
   createDirty.value = false
   closeCreate()
   createdTask.value = task
@@ -331,13 +335,13 @@ onBeforeUnmount(() => {
               <ListTodo :size="21" /><span>任务</span>
             </button>
             <button type="button" @click="activateSearch"><Search :size="21" /><span>搜索</span></button>
-            <button type="button" class="mobile-create-tab" :disabled="!projectStore.personalProject" :aria-label="projectStore.personalProject ? '新建个人任务' : '个人空间尚未就绪'" @click="openCreate(projectStore.personalProject?.id)"><Plus :size="27" /></button>
+            <button type="button" class="mobile-create-tab" :disabled="!createOrigin" aria-label="新建任务" @click="openCreate"><Plus :size="27" /></button>
             <button type="button" :class="{ active: activeTab === 'notifications' }" :aria-current="activeTab === 'notifications' ? 'page' : undefined" @click="activeTab = 'notifications'">
               <span class="mobile-tab-icon"><Bell :size="21" /><i v-if="notificationStore.unreadCount">{{ notificationStore.unreadCount > 9 ? '9+' : notificationStore.unreadCount }}</i></span>
               <span>通知</span>
             </button>
           </nav>
-          <MobileCreateTaskView v-if="createProjectId != null" :project-id="createProjectId" @close="closeCreate" @created="onCreated" @dirty="createDirty = $event" />
+          <MobileCreateTaskView v-if="createProjectId != null" :project-id="createProjectId" :global="globalCreate" @close="closeCreate" @created="onCreated" @dirty="createDirty = $event" />
         </template>
       </template>
     </div>
@@ -380,7 +384,7 @@ onBeforeUnmount(() => {
         {{ favoriteStore.isFavorite(taskForActions.id) ? '取消收藏' : '收藏任务' }}
       </button>
       <button v-if="canMove" type="button" class="mobile-task-action" :disabled="favoritePending" @click="startMove">
-        <FolderInput :size="19" aria-hidden="true" />移动至其他空间
+        <FolderInput :size="19" aria-hidden="true" />{{ actionProject?.kind === 'PERSONAL' ? '归入项目' : '移动至其他空间' }}
       </button>
       <p v-if="favoriteError" class="mobile-form-error" role="alert">{{ favoriteError }}</p>
     </MobileBottomSheet>
